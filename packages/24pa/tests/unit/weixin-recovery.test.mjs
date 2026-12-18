@@ -1,5 +1,7 @@
+import { outboxForWeixinInput } from '../helpers/historical-ledger.mjs';
 import { expect, it, vi } from 'vitest';
 import { PaRuntime } from '../../lib/runtime.js';
+import { WeixinEntry } from '../../lib/weixin-entry.js';
 import { inspectWeixinInput, readWeixinSession } from '../../lib/weixin-session.js';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { createRepos } from '../../lib/repo.js';
@@ -24,7 +26,9 @@ for (const [scenario, adopted, status, outbox, generation, expected] of [
     repos: { triggerEvents: { byOrigin: async () => null }, inbox: { listAdmitted: async () => [row], get: async () => row, mark },
       weixin: { get: async () => ({ workspace_id: 'workspace-id', account_id: identity.accountId, owner_id: identity.ownerId, session_id: identity.sessionId, generation: identity.generation }) },
       workerRuns: { ownerInputResults: async () => [{ adopted, status, outbox_key: outbox, scope: { workspaceId: 'workspace-id', parentSessionId: 'original-local-entry', ownerInput: { kind: 'weixin', sourceId: 'input-b', remoteIdentity: { ...identity, generation } } } }] } } };
-  await PaRuntime.prototype.reconcileWeixinInputs.call(runtime);
+  const entry = new WeixinEntry({ context: () => ({ repos: runtime.repos, workspace: runtime.workspace, workspaceId: runtime.backupWorkspaceId }),
+    gate: runtime.gate, host: () => runtime.ctx, access: () => runtime.weixin, inbox: runtime.inboxLifecycle });
+  await entry.reconcile();
   expect(complete).toHaveBeenCalledTimes(expected ? 1 : 0); expect(enqueue).not.toHaveBeenCalled(); expect(close).toHaveBeenCalledOnce();
   if (!expected) expect(mark).toHaveBeenCalledWith('input-b', expect.objectContaining({ status: 'admitted' }));
 });
@@ -40,6 +44,7 @@ it('WX-05 同回合采用多条微信原文，逐条保留 Inbox 与宿主消息
   const runtime = { weixin: { remote: () => true, assertActive: async () => binding },
     repos: { inbox: { forRequest: async id => rows.find(row => id === `rpc-${row.event_id}`) } },
     ctx: { sessions: { flush: async () => true } }, planConversationAuthority: () => 'current-owner' };
+  runtime.weixinEntry = new WeixinEntry({ access: () => runtime.weixin, context: () => ({ repos: runtime.repos }), host: () => runtime.ctx });
   const agent = { id: identity.sessionId, session: { id: identity.sessionId, ownEvents: () => [
     { type: 'turn/start', data: { turn: 1 } }, ...rows.map(row => ({ type: 'user/message', data: { id: `native-${row.event_id}`,
       source: { kind: 'user', rpcId: `rpc-${row.event_id}` }, content: [{ type: 'text', text: '宿主展示文字' }] } })),
@@ -77,10 +82,10 @@ it.each([false, true])('微信补充已采用后中断，仅凭原运行及投�
     const scope = { workspaceId, parentSessionId: target.sessionId, childSessionId: 'child', input: 'followup',
       ownerInput: { kind: 'weixin', sourceId: original.origin_event_id, remoteIdentity: target } };
     await db.query("insert into pa24.worker_run_input (execution_id,run_id,scope,instruction,status,native_message_id) values ('exec','run',$1,'核对','adopted','native')", [scope]);
-    const runtime = { backupWorkspaceId: workspaceId, workspace: { statePath: LEDGER.workspacePath }, repos, gate: (_key, work) => work(),
-      inboxLifecycle: new InboxLifecycle({ repo: () => repos.inbox }) };
+    const entry = new WeixinEntry({ context: () => ({ workspaceId, workspace: { statePath: LEDGER.workspacePath }, repos }),
+      gate: (_key, work) => work(), inbox: new InboxLifecycle({ repo: () => repos.inbox }) });
     const reconcile = async () => {
-      await PaRuntime.prototype.reconcileWeixinInputs.call(runtime);
+      await entry.reconcile();
       return (await repos.inbox.get(eventId)).status;
     };
     expect(await reconcile()).toBe('admitted');
@@ -137,7 +142,7 @@ it.each(['idle', 'missing', 'unrecorded', 'running', 'queued', 'cold-queue', 'ot
       });
       const request = { workspaceBinding: rt.workspaceBinding, generation: target.generation, eventId, requestId: 'manual-review-12345',
         confirm: true, evidence: '已人工核对原交办，关闭补充，不重新执行。' };
-      const close = () => rt.weixinDesktop(request, 'input-close');
+      const close = () => rt.weixinEntry.panel(request, 'input-close');
       const allowed = ['idle', 'missing', 'unrecorded'].includes(scenario);
       if (allowed) {
         await close(); await close();
@@ -146,7 +151,7 @@ it.each(['idle', 'missing', 'unrecorded', 'running', 'queued', 'cold-queue', 'ot
       expect((await repos.inbox.get(eventId)).status).toBe(allowed ? 'rejected' : 'admitted');
       expect((await db.query('select event_id, request_id from pa24.weixin_input_review')).rows)
         .toEqual(allowed ? [{ event_id: eventId, request_id: request.requestId }] : []);
-      expect(await repos.outbox.byInbox(eventId)).toEqual([]); expect(f.prompts).toEqual([]);
+      expect(await outboxForWeixinInput(repos, eventId)).toEqual([]); expect(f.prompts).toEqual([]);
       if (allowed) await rt.bind(await f.workspace('next-workspace'));
     } finally { await f.cleanup(); }
   });

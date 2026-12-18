@@ -1,3 +1,5 @@
+import { action } from '../../lib/panel.js';
+import { projectControlResult, workVisibility } from '../../lib/work-visibility.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { localDay } from '../../lib/calendar-time.js';
 import { weixinIdentity } from '../../lib/repo/weixin.js';
@@ -37,7 +39,7 @@ async function completed() {
   const sample = await opened();
   const { item, workId, runId } = sample, action = { action: 'accepted_item_evidence' };
   const callId = await f.repos.workerRuns.call(runId, 'pa24_work', action);
-  const value = await f.rt.work(action, f.agents.get(item.child_session_id));
+  const value = await f.rt.workerActions.run(action, f.agents.get(item.child_session_id));
   expect(value.items[1]).toMatchObject({ title: '保密报价', ref: { itemId: 'price-doc-08' } });
   await f.repos.workerRuns.callResult(callId, 'succeeded', { value });
   await f.finishWork(workId);
@@ -90,7 +92,7 @@ describe('采纳计划核对交办的历史可见范围', () => {
     await f.repos.workPlanning.save(planId, 1, { date, timeZone, accepted,
       items: [...accepted.items, { id: 'legacy', title: '缺少历史观测', references: [{ kind: 'todo', id: 'old' }] }],
       decisions: ['保密报价'] }, 'proposal', 'proposal');
-    const before = (await f.rt.homeSnapshot()).workPlanning;
+    const before = (await f.rt.sourcePanel.home()).workPlanning;
     expect(before.plan.content.accepted.items).toMatchObject(accepted.items);
     expect(before.plan.content.accepted.items[0]).not.toHaveProperty('legacyGaps');
     expect(before.plan.content.accepted.items[1].legacyGaps).toEqual(['原记录缺少来源或观测依据。']);
@@ -121,13 +123,13 @@ describe('采纳计划核对交办的历史可见范围', () => {
       { action: 'planning_context', date: localDay(date, timeZone, 1).date });
     expect(tomorrow.value.previousDay.reviewedPlan.content.accepted.items).toEqual([accepted.items[0]]);
     expect(tomorrow.value.previousReview.content.results).toHaveLength(1);
-    const home = (await f.rt.homeSnapshot()).workPlanning;
+    const home = (await f.rt.sourcePanel.home()).workPlanning;
     expect(home.plan.content.accepted.items).toEqual([accepted.items[0]]);
     expect(JSON.stringify([tomorrow.value, home])).not.toMatch(restricted);
     expect((await f.repos.workPlanning.revision(planId, 1)).content.accepted.items).toEqual(accepted.items);
     await f.repos.workPlanning.save('review:' + timeZone + ':' + date, 1, { date, timeZone, acceptedRevision: 99,
       results: [{ itemId: 'outline', status: 'unknown', detail: '底价核对' }], adjustments: ['保密报价'] }, 'review', 'missing-original');
-    const orphan = (await f.rt.homeSnapshot()).workPlanning.review.content;
+    const orphan = (await f.rt.sourcePanel.home()).workPlanning.review.content;
     expect(orphan.results).toEqual([]);
     expect(orphan.missing.join('')).toContain('缺少复盘对应的原采纳项');
     expect(JSON.stringify(orphan)).not.toMatch(restricted);
@@ -144,18 +146,25 @@ describe('采纳计划核对交办的历史可见范围', () => {
       decisions: [{ quote: QUOTE_B, line: QUOTE_B, targets: { todo: list.id } }] });
     const task = await f.repos.workItems.get(routed.value.results[0].workId);
     f.endTurn(1, [EVENT_E], '已接单。');
-    expect((await f.rt.work({ action: 'task_list' }, f.agents.get(task.child_session_id))).fresh).toBe(true);
+    expect((await f.rt.workerActions.run({ action: 'task_list' }, f.agents.get(task.child_session_id))).fresh).toBe(true);
     await f.finishWork(task.id, '已核对清单。');
     await f.repos.workItems.update(task.id, { progress: '保密报价' });
     const parent = f.agents.get(await f.rt.openLocalSession());
     const reader = await f.rt.delegate({ worker: 'calendar', title: '周末安排', instruction: '读取周末计划' }, parent);
-    const context = () => f.rt.work({ action: 'planning_context', date: localDay(new Date(), f.rt.config.timeZone, 7).date }, f.agents.get(reader.workId));
+    const context = () => f.rt.workerActions.run({ action: 'planning_context', date: localDay(new Date(), f.rt.config.timeZone, 7).date }, f.agents.get(reader.workId));
     const before = await context();
     expect(before.plan).toBeNull();
     expect(before.work.find(row => row.id === task.id).progress).toBe('保密报价');
-    await f.rt.updateWorkspaceConfig({ sources: { ...sources, entries: [], defaults: { todo: null, calendar: null } } },
-      f.rt.workspaceBinding, (await f.rt.sourcesSnapshot()).configHash);
+    await f.rt.workspacePreferences.update({ sources: { ...sources, entries: [], defaults: { todo: null, calendar: null } } },
+      f.rt.workspaceBinding, (await f.rt.sourcePanel.sources()).configHash);
     expect((await f.repos.workItems.get(task.id)).mandate_state).toBe('active');
+    const binding = { workspaceBinding: f.rt.workspaceBinding };
+    const work = await f.rt.runHistory.work({ ...binding, workId: task.id });
+    const run = await f.rt.workerRuns.inspect({ ...binding, runId: task.active_worker_run_id });
+    const archive = await f.rt.runHistory.export({ ...binding, kind: 'work', range: 'all', workId: task.id });
+    expect(work.work).toMatchObject({ id: task.id, mandate_state: 'active', title: '受限助理交办' });
+    expect(JSON.stringify([work, run, archive])).not.toMatch(restricted);
+    expect((await f.rt.runHistory.list({ ...binding, kind: 'work', query: '保密报价' })).total).toBe(0);
     const after = await context();
     expect(after.work.map(row => row.id)).toContain(reader.workId);
     expect(after.work.map(row => row.id)).not.toContain(task.id);
@@ -167,7 +176,7 @@ describe('采纳计划核对交办的历史可见范围', () => {
     const { workId, workspaceBinding, call } = await completed();
     const control = { op: 'continue', confirm: true, workId, workspaceBinding, requestId: 'test-plan-control-123',
       instruction: '核对保密报价', expectedRevision: (await f.repos.workItems.get(workId)).revision };
-    const first = await f.rt.changeWork(control);
+    const first = await f.rt.workControls.change(control);
     expect(first.work).toMatchObject({ id: workId, status: 'running' });
     await f.finishWork(workId);
     const revoke = '撤回核对成果的授权';
@@ -175,7 +184,7 @@ describe('采纳计划核对交办的历史可见范围', () => {
     const next = await leadTurn(f, 2, EVENT_F);
     const answer = await next.call('pa24_route', { revokes: [{ quote: revoke, workId }] });
     expect(answer.value.revokes[0].outcome).toBe('revoked');
-    const repeated = await f.rt.changeWork(control);
+    const repeated = await f.rt.workControls.change(control);
     expect(repeated.repeated).toBe(true);
     const detail = await call('pa24_jobs', { action: 'inspect', workId });
     expect(detail.value.work.mandate_state).toBe('revoked');
@@ -208,4 +217,63 @@ describe('采纳计划核对交办的历史可见范围', () => {
     expect(await f.repos.workControls.history(workId)).toHaveLength(0);
     expect(f.sent).toEqual([]);
   });
+});
+
+
+it('failed private calendar delivery protects parameters and result across panels, pagination, export and replay without an outbox row', async () => {
+  f = await routingFixture({ stubLark: true });
+  const parent = f.agents.get(await f.rt.openLocalSession());
+  const secret = '保密日程和收件人-94f';
+  const { workId } = await f.rt.delegate({ worker: 'calendar', title: secret, instruction: secret }, parent);
+  const work = await f.repos.workItems.get(workId);
+  const runId = work.active_worker_run_id;
+  const visibility = { workspaceBinding: f.rt.workspaceBinding };
+  await f.repos.workItems.update(workId, { progress: secret, result: secret });
+  const query = await f.repos.workerRuns.call(runId, 'pa24_work', { action: 'calendar_query', query: secret });
+  await f.repos.workerRuns.callResult(query, 'succeeded', { value: secret, calendarRead: { private: secret } });
+  const denied = await f.repos.workerRuns.call(runId, 'send_message', { to: secret, text: secret });
+  await f.repos.workerRuns.callResult(denied, 'failed', { dispatch: 'denied', error: secret });
+  expect(await f.repos.outbox.hasCalendarResult(workId)).toBe(false);
+  const detail = await f.rt.workerRuns.inspect({ ...visibility, runId });
+  expect(detail.calls).toEqual(expect.arrayContaining([
+    { id: denied, tool: 'send_message', status: 'failed', result: { dispatch: 'denied' } },
+  ]));
+  const listed = await action(f.rt, { ...visibility, type: 'work.list' }, { runHistory: f.rt.runHistory });
+  const history = await f.rt.runHistory.work({ ...visibility, workId });
+  const diagnostic = await f.rt.runHistory.diagnostics({ ...visibility, runId });
+  const protection = await workVisibility(f.repos, work);
+  const replay = projectControlResult(protection, work, 'continue', { work, run: { result: secret } });
+  expect(JSON.stringify([detail, listed, history, diagnostic, replay])).not.toContain(secret);
+  for (const kind of ['work', 'runs']) {
+    const filter = { ...visibility, kind, range: 'all', workId };
+    expect((await f.rt.runHistory.list({ ...filter, query: secret })).total).toBe(0);
+    expect((await f.rt.runHistory.list({ ...filter, query: '日程查询' })).total).toBe(1);
+    expect((await f.rt.runHistory.list({ ...filter, offset: 20 })).rows).toHaveLength(0);
+    expect((await f.rt.runHistory.export(filter)).content).not.toContain(secret);
+  }
+  expect((await f.repos.workerRuns.detail(runId)).calls.find(row => row.id === denied).args.to).toBe(secret);
+});
+
+
+it('missing local material provenance also protects the archived work, its run and searchable fields', async () => {
+  f = await routingFixture({ stubLark: true });
+  const secret = '原听记录音文字-97b', noteId = 'local-material-missing';
+  await f.repos.notes.insertNote({ id: noteId, title: secret, origin: 'qwennote' });
+  const parent = await f.rt.openLocalSession();
+  const item = await f.repos.workItems.insert({ id: 'pa24-material-missing-provenance', title: secret, role: 'handwriting',
+    origin: 'local', parent_session_id: parent, delivery: 'local:' + parent, instruction: JSON.stringify({ noteId, instruction: secret }), status: 'running' });
+  const run = await f.repos.workerRuns.beginMaterial(item, f.rt.workspace, 'publish_draft');
+  await f.repos.workerRuns.finishMaterial(item.id, secret, { quote: secret });
+  const panel = { workspaceBinding: f.rt.workspaceBinding };
+  const filter = { ...panel, kind: 'work', range: 'all', workId: item.id };
+  const details = [
+    await action(f.rt, { ...panel, type: 'work.list' }, { runHistory: f.rt.runHistory }),
+    await f.rt.runHistory.work({ ...panel, workId: item.id }),
+    await f.rt.workerRuns.inspect({ ...panel, runId: run.id }),
+    await f.rt.runHistory.export(filter),
+  ];
+  expect(details[1].work).toMatchObject({ id: item.id, title: '受限助理交办', result: null });
+  expect(JSON.stringify(details)).not.toContain(secret);
+  expect((await f.rt.runHistory.list({ ...filter, query: secret })).total).toBe(0);
+  expect((await f.repos.workerRuns.detail(run.id)).run.result).toContain(secret);
 });

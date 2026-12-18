@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { PaDb, PaQueryer } from './db.js';
-import { isPilotPolicy, weixinGrantAllowed } from './ontology-worker.js';
+import { isPilotPolicy, weixinGrantAllowed } from './routed-authority.js';
 import type { Repos } from './repo/index.js';
-import { decisionItemId, type OwnerIntentRef, type RoutingEvalRow, type RoutingEvaluation, type RoutingItem, type RoutingItemRow } from './repo/routing-eval.js';
+import type { RoutingEvalRow, RoutingEvaluation, RoutingItem, RoutingItemRow } from './repo/routing-eval.js';
+import { decisionItemId, type OwnerIntentRef } from './work-authorization.js';
 import type { RoutingDecisionRow } from './repo/routing-decision.js';
 import type { CapabilityGrant, SkillRef, WorkMandate } from './repo/work-mandate.js';
 import type { SkillRunAdmission } from './repo/skill-run.js';
@@ -11,9 +12,10 @@ import type { TriggerEventRow, TriggerRegistration } from './repo/trigger-event.
 import type { WorkItemRow } from './repo/work.js';
 import type { ResolvedTaskSkill } from './skills.js';
 import type { WeixinIdentity } from './weixin-protocol.js';
-import { weixinWorkIds } from './weixin-reference.js';
-import { readOnlyWorkActions, taskPlanFingerprint } from './task-plan-access.js';
+import { weixinRevocationTarget } from './weixin-reference.js';
+import { taskPlanFingerprint } from './task-plan-access.js';
 import { skillHash } from './skill-package.js';
+import { actionGrants } from './roles.js';
 
 /** The entry's answer when an acceptance re-checks admission: whether it still admits, and the policy it runs under. */
 export interface AdmissionVerdict { admitted: boolean; reason?: string; policyVersion: string }
@@ -30,6 +32,26 @@ export interface SkillDispatch {
   execution: Extract<AcceptedExecution, { kind: 'skill' }>;
   capabilities: CapabilityGrant[];
   completionCriteria: string;
+}
+
+/** Only the message entry can select a named business Skill and grant the declared capabilities. */
+export async function prepareSkillDispatch(repos: Repos<'skills'>, name: string, parameters: unknown, sessionId: string,
+  checkAllowed: () => void, prepare: (entryId: string, parameters: unknown, sourceSessionId: string) => Promise<SkillDispatch['execution']['admission']>,
+): Promise<SkillDispatch> {
+  const entry = await repos.skills.byName(name);
+  if (!entry) throw new Error(`业务 Skill「${name}」不在24私助的 Skill 目录里：消息入口只分派已登记的业务 Skill。`);
+  checkAllowed();
+  const active = entry.active_version ? await repos.skills.version(entry.active_version) : null;
+  const declared = active?.definition?.metadata as { track?: unknown; pa24?: { mode?: unknown } } | undefined;
+  if (declared?.track === 'template') throw new Error(`「${entry.display_name}」是确定性模板，不经消息入口分派。`);
+  if (declared?.pa24?.mode === 'local') throw new Error(`「${entry.display_name}」是本地编程 Skill，不经消息入口分派。`);
+  const admission = await prepare(entry.id, parameters, sessionId), { snapshot } = admission, contract = snapshot.contract;
+  if (admission.mode !== 'business' || contract?.mode !== 'business') throw new Error('业务 Skill 的执行范围已变化，请重新检查。');
+  return {
+    execution: { kind: 'skill', skill: { id: admission.skill_id, versionId: admission.version_id,
+      packageHash: snapshot.package.hash, parameters: snapshot.parameters }, admission },
+    capabilities: actionGrants(contract.actions ?? []), completionCriteria: contract.completionCriteria,
+  };
 }
 
 /** What the routing code has fixed for one item when it accepts it as new work. */
@@ -86,11 +108,6 @@ export const DEFAULT_EVALUATION_TIMEOUT_MS = 120_000;
 const short = (value: string) => value.slice(0, 24);
 const toItem = (row: RoutingItemRow): RoutingItem => ({ id: row.decision_item_id, role: row.role, title: row.title, ownerIntentRef: row.owner_intent_ref });
 const sameList = (left: string[], right: string[]) => JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
-
-/** What a set of declared business actions grants: each action once, with its effect as the product knows it. */
-export function actionGrants(actions: readonly string[]): CapabilityGrant[] {
-  return [...new Set(actions)].sort().map(name => ({ kind: 'pa24', name, effect: readOnlyWorkActions.has(name) ? 'read' : 'write', recovery: 'ledger' }));
-}
 
 /** Why one piece of work is allowed: Trigger dedup, the pinned item list, Decisions and Mandates.
  * How a Run is safely formed and started is RunAdmission's. */
@@ -302,10 +319,7 @@ export class WorkRouter {
         throw new Error(`撤回授权须逐字引用主人这条消息里的原话：「${quote}」不在其中。`);
       }
       if (trigger.source === 'weixin') {
-        const ids = weixinWorkIds(trigger.text ?? '');
-        const command = quote.replace(input.workItemId, '#').replace(/\s+/gu, '');
-        if (ids.length !== 1 || ids[0] !== input.workItemId || quote !== trigger.text
-          || !/^(?:请)?撤回(?:授权#|#(?:的)?授权)[。！!]?$/u.test(command)
+        if (quote !== trigger.text || weixinRevocationTarget(quote) !== input.workItemId
           || !(await this.deps.verify(trigger)).admitted || (await this.deps.repos.inbox.get(trigger.origin_event_id))?.payload?.replyTo !== null)
           return { outcome: 'refused', reason: '请单独发送“撤回 交办编号 的授权”，写明本次绑定下的一个完整编号。' };
       }

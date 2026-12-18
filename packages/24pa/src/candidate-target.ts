@@ -1,8 +1,9 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { NoteCandidate } from './handwriting.js';
 import { materialFingerprint, candidateParameters } from './material-draft.js';
-import { selectSource, sourceScopeFingerprint } from './source-config.js';
-import { sourceIdentityKey, type SourceRegistry, type SourceTarget } from './source-registry.js';
-import type { Repos, ActionOperationRepo } from './repo.js';
+import { sourceIdentityKey, selectSource, sourceScopeFingerprint } from './source-config.js';
+import type { SourceRegistry, SourceTarget } from './source-registry.js';
+import type { Repos, ActionOperationRepo, ActionOperationRow, DataChannel } from './repo.js';
 
 export function noteOperationKey(noteId: string, version: number, candidateId: string, index: number) {
   const legacy = /^legacy-(\d+)-(\d+)$/.exec(candidateId);
@@ -96,4 +97,56 @@ export async function candidatePreview(repos: Repos<'sources'>, sources: Candida
     registrationRevision: row.revision, scopeHash: stored.scope_hash, connectionHash: stored.connection_hash }, sources.timeZone);
   return { target: { source: source.name, platform: source.platform, resource: proof.resource.id },
     parametersFingerprint: candidateFingerprint(parameters, destination) };
+}
+
+const unknownCandidate = (message: string) => Object.assign(new Error(message), { outcome: 'unknown' });
+export const isCandidateOperation = (id: string) => id.startsWith('note.action:') || id.startsWith('minutes.action:');
+
+/** A candidate owns its original platform intent across new work sessions
+ * and preferences. Only these known creation contracts can be recovered. */
+export function candidateCreation(row: ActionOperationRow | null, family: 'task' | 'calendar', args: Record<string, unknown>): { channel: DataChannel; args: Record<string, unknown> } | null {
+  if (!row) return null;
+  const { id } = row;
+  const channel = row.action === `${family}.create` ? 'feishu'
+    : row.action === (family === 'task' ? 'wecom_todo.create' : 'wecom_calendar.create') ? 'wecom' : null;
+  const p = row.params, authorization = args._authorization as Record<string, unknown> ?? {};
+  const scope = id.startsWith('note.action:') ? ['noteId', 'versionId', 'index'] : ['minutesId', 'index'];
+  if (!channel || typeof p.summary !== 'string' || !p.summary.trim() || !row.work_item_id
+    || typeof p.instruction !== 'string' || !p.instruction.trim()
+    || scope.some(key => p[key] === undefined || !isDeepStrictEqual(p[key], authorization[key]))
+    || (p.channel !== undefined && p.channel !== channel)
+    || (channel === 'feishu' && (typeof p[family === 'task' ? 'tasklistId' : 'calendarId'] !== 'string' || !p[family === 'task' ? 'tasklistId' : 'calendarId']))
+    || (family === 'calendar' && (p.kind !== 'create' || !p.start || !p.end || !(new Date(p.start) < new Date(p.end))))
+    || (p.receiptFormat !== undefined && (p.receiptFormat !== `${channel}-${family}-v1`
+      || ((channel === 'wecom' || family === 'calendar') && typeof p.timeZone !== 'string')))) {
+    throw unknownCandidate('候选原操作的渠道、目标或授权身份不足，需先核对，不能按当前配置重建。');
+  }
+  const objectId = row.receipt?.[family === 'task' ? 'guid' : 'eventId'];
+  if (row.status === 'succeeded' && (typeof objectId !== 'string' || !objectId.trim())) {
+    throw unknownCandidate('候选原操作缺少可信对象回执，请先核对。');
+  }
+  return { channel, args: { summary: p.summary, due: p.due, timeZone: p.timeZone ?? null,
+    start: p.start, end: p.end, calendarId: p.calendarId, channel,
+    _tasklistId: p.tasklistId, _operationId: id, _instruction: p.instruction,
+    _authorization: Object.fromEntries(['minutesId', 'noteId', 'versionId', 'index', 'sourceQuote', 'clarification', 'candidateId', 'owner', 'sourceSessionId', 'parametersFingerprint', 'instruction'].filter(key => p[key] !== undefined).map(key => [key, p[key]])) } };
+}
+
+/** Notes own the link/operation transaction. Candidate requests own the
+ * frozen parameter comparison even when an adapter performs the write. */
+export function candidateRegistration(
+  repo: () => Pick<ActionOperationRepo, 'begin'>, registerNote: ActionOperationRepo['begin'],
+): ActionOperationRepo['begin'] {
+  return async input => {
+    const { id, action, params } = input;
+    const operation = id.startsWith('note.action:') && record(params) && params.destination
+      ? await registerNote(input) : await repo().begin(input);
+    const { row } = operation;
+    if (row.action === action && isCandidateOperation(id)) {
+      const normalized = JSON.parse(JSON.stringify(params));
+      if (Object.keys(row.params).some(key => !isDeepStrictEqual(row.params[key], normalized[key]))) {
+        throw unknownCandidate('候选已有不同的原操作参数，不能改写原渠道或授权后重试。');
+      }
+    }
+    return operation;
+  };
 }

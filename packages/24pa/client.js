@@ -2421,7 +2421,7 @@ window.__ModuleLoader__.load({
               model.draft && h('section', { className: 'pa24-card pa24-calendar-draft pa24-todo-draft' }, h('h3', null, L('对话办理草稿', 'Chat request draft')),
                 h('p', { className: 'pa24-meta' }, L('草稿已生成并聚焦。复制或打开对话不会自动发送，也不会直接写入原平台。', 'The draft is visible and focused. Copying or opening chat does not send or write automatically.')),
                 h('textarea', { ref: draftRef, 'aria-label': L('待办对话内容', 'Todo chat draft'), rows: 5, value: model.draft, onChange: event => change('draft', event.target.value) }),
-                h('div', { className: 'pa24-row' }, button('copy', L('复制草稿', 'Copy draft'), async () => { try { await navigator.clipboard.writeText(model.draft); setNotice(L('草稿已复制。', 'Draft copied.')); } catch { setNotice(L('复制失败，请选中文字手动复制。', 'Copy failed; select the draft and copy it.')); } }), draftHandoff(helpers, model.draft) || button('chat', L('打开24私助对话', 'Open 24PA chat'), openRobot)), notice && h('p', { role: 'status' }, notice))),
+                h('div', { className: 'pa24-row' }, button('copy', L('复制草稿', 'Copy draft'), async () => { try { await navigator.clipboard.writeText(model.draft); setNotice(L('草稿已复制。', 'Draft copied.')); } catch { setNotice(L('复制失败，请选中文字手动复制。', 'Copy failed; select the draft and copy it.')); } }), draftHandoff(desktopBinding(helpers.state), helpers.compose, model.draft) || button('chat', L('打开24私助对话', 'Open 24PA chat'), openRobot)), notice && h('p', { role: 'status' }, notice))),
             h(SourceScopePanel, { sources: data?.sources || [], registrations, defaultSourceId: activeConfig ? activeConfig.defaults.todo : undefined, tz, onRetry: verify, busy: view.busy, catalogError: catalog.key === binding ? catalog.error : '', catalogBusy: catalog.busy, onReload: reloadSources, onConfigure: () => setDrawerOpen(true), loading: !data && view.busy, unavailable: !data && !view.busy, domain: 'todo' })),
             drawerOpen && h(SourceSettingsDrawer, { key: binding + ':todo-sources', helpers, domain: 'todo', onClose: () => setDrawerOpen(false),
               onApplied: applyCatalog,
@@ -2615,7 +2615,7 @@ window.__ModuleLoader__.load({
             h(SourceScopePanel, { sources: data?.sources || [], tz, onRetry: verify, busy: view.busy, catalogError: catalog.key === binding ? catalog.error : '', catalogBusy: catalog.busy, onReload: reloadSources, onConfigure: () => openCard('config', 'pa24-sources'), loading: !data && view.busy, unavailable: !data && !view.busy })),
             draft && h('section', { className: 'pa24-card pa24-calendar-draft' }, h('h3', null, L('带上下文继续对话', 'Continue with context')), h('p', { className: 'pa24-meta' }, L('补充草稿后回到对话核对，确认发送前不会改动日程。', 'Edit the draft, then review it in chat. Your calendar stays unchanged until you send.')),
               h('textarea', { ref: draftRef, 'aria-label': L('日程对话内容', 'Calendar chat draft'), rows: 5, value: draft, onChange: event => setDraft(event.target.value) }),
-              h('div', { className: 'pa24-row' }, draftHandoff(helpers, draft) || h(React.Fragment, null, button('chat', L('复制并打开对话', 'Copy and open chat'), async () => { try { await navigator.clipboard.writeText(draft); } catch { setNote(L('无法自动复制，请手动复制上方内容后打开对话。', 'Copy the text manually, then open chat.')); return; } await openRobot(); setNote(L('已复制，请粘贴到对话并检查后发送。', 'Copied. Paste into chat, review, and send.')); }), button('chat', L('打开对话', 'Open chat'), openRobot, { className: 'pa24-quiet' }))), note && h('p', { role: 'status' }, note)),
+              h('div', { className: 'pa24-row' }, draftHandoff(desktopBinding(helpers.state), helpers.compose, draft) || h(React.Fragment, null, button('chat', L('复制并打开对话', 'Copy and open chat'), async () => { try { await navigator.clipboard.writeText(draft); } catch { setNote(L('无法自动复制，请手动复制上方内容后打开对话。', 'Copy the text manually, then open chat.')); return; } await openRobot(); setNote(L('已复制，请粘贴到对话并检查后发送。', 'Copied. Paste into chat, review, and send.')); }), button('chat', L('打开对话', 'Open chat'), openRobot, { className: 'pa24-quiet' }))), note && h('p', { role: 'status' }, note)),
             h('details', { className: 'pa24-card' }, h('summary', null, L('提醒备份与历史', 'Reminder backups and history')), h(ReminderDetail, helpers)));
         }
 
@@ -3369,6 +3369,16 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', disabled: busy || !confirmed || !!unresolved.length || !summary.trim() || !completed.trim() || !remaining.trim() || unknown.some(row => !calls[row.id]?.evidence?.trim()), onClick: save }, L('保存交办运行核对', 'Save work run findings')),
             error && h('p', { role: 'alert', className: 'pa24-error' }, error));
         }
+        const restrictionCopy = {
+          plan: { title: ['核对采纳计划', 'Accepted plan review'], progress: ['请在原交办中重新核对采纳项及依据。', 'Review the accepted items and evidence in the original work item.'] },
+          calendar: { title: ['日程查询', 'Calendar lookup'], progress: ['日程已读，内容只回传到原会话。', 'The calendar was read. Results return to the original conversation.'] },
+          revoked: { title: ['受限助理交办', 'Restricted work item'], progress: ['当前权限或原依据无法核实。原内容已隐藏。', 'The current permissions or original evidence could not be verified. The original content is hidden.'] },
+        };
+        const runText = (row, key) => {
+          const text = restrictionCopy[row?.restriction]?.[key];
+          return text ? L(...text) : row?.[key];
+        };
+
         function WorkerRunDetail({ id, binding, openWork, section = 'all', tz }) {
           const [diagnostic, setDiagnostic] = React.useState(null), [refresh, setRefresh] = React.useState(0);
           const { data: detail, error: readError } = useTaskRead({ runId: id, workspaceBinding: binding }, refresh,
@@ -3383,7 +3393,7 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', onClick: () => setRefresh(value => value + 1) }, L('刷新运行状态', 'Refresh run status')),
             error && h('p', { role: 'alert', className: 'pa24-error' }, error), !detail && !readError && h('p', { role: 'status' }, L('正在读取运行…', 'Reading run…')),
             run && h('div', null,
-              overview && h(React.Fragment, null, run.snapshot?.executor === 'material-action' && h('p', { className: 'pa24-note' }, L('资料直接操作，未启动模型；结果返回原发起入口。重试请回原资料核对回执后明确操作。', 'Direct material action; no model started. Results return to the original entry. Check receipts in the material before retrying.')), h('p', null, runStatusLabel(run.status)), h('p', null, directMaterial ? run.snapshot.title : run.instruction), run.progress && h('p', null, run.progress), run.result && (directMaterial ? h(MaterialFeedback, { value: materialResult }) : h('pre', { className: 'pa24-json' }, run.result)), directMaterial && materialInput(run.instruction),
+              overview && h(React.Fragment, null, run.snapshot?.executor === 'material-action' && h('p', { className: 'pa24-note' }, L('资料直接操作，未启动模型；结果返回原发起入口。重试请回原资料核对回执后明确操作。', 'Direct material action; no model started. Results return to the original entry. Check receipts in the material before retrying.')), h('p', null, runStatusLabel(run.status)), h('p', null, directMaterial ? run.snapshot.title : run.instruction), run.progress && h('p', null, runText(run, 'progress')), run.result && (directMaterial ? h(MaterialFeedback, { value: materialResult }) : h('pre', { className: 'pa24-json' }, run.result)), directMaterial && materialInput(run.instruction),
                 run.progress_detail && h('div', null, h('p', null, L('已完成：', 'Completed: ') + run.progress_detail.completed), h('p', null, L('下一步：', 'Next: ') + run.progress_detail.next)),
                 detail.execution && h('p', null, L('累计执行 ', 'Execution ') + Math.round(detail.execution.executionMs / 1000) + L(' 秒；剩余 ', ' s; remaining ') + Math.round(detail.execution.remainingMs / 1000) + L(' 秒', ' s')),
                 detail.execution?.blocks.map(block => h('p', { key: block.key }, block.reason)),
@@ -3475,7 +3485,7 @@ window.__ModuleLoader__.load({
           const closeDetails = () => model.update({ selectedRun: null, workId: null, workOffset: 0 });
           const set = (key, value) => model.update({ filters: { ...filters, [key]: value }, offset: 0, selectedRun: null, workId: null, workOffset: 0 });
           const openWork = id => model.update({ workId: id, workOffset: 0, selectedRun: null });
-          const selectRun = row => model.update({ selectedRun: { id: row.id || row.run_id, skillId: row.skill_id, kind: row.record_kind || 'skill', title: row.title, source: row.source, test_delivery: row.test_delivery, createdAt: row.created_at }, workId: null, workOffset: 0 });
+          const selectRun = row => model.update({ selectedRun: { id: row.id || row.run_id, skillId: row.skill_id, kind: row.record_kind || 'skill', title: runText(row, 'title'), source: row.source, test_delivery: row.test_delivery, createdAt: row.created_at }, workId: null, workOffset: 0 });
           const exportRows = () => perform(() => rpc('runs.export', { ...filters, workspaceBinding: binding }), file => {
             if (file.workspaceBinding === binding) saveDownload(file);
           });
@@ -3532,6 +3542,7 @@ window.__ModuleLoader__.load({
             return badge(...view);
           };
           const workStage = row => {
+            if (row.restriction) return runText(row, 'progress');
             if (!row.progress_detail?.stage && row.progress?.startsWith(UNREVIEWED_OPERATIONS[0])) return technicalText(row.progress);
             if (row.status === 'completed' && row.acceptance_required) {
               if (row.acceptance_status === 'pending') return L('交付待主人验收', 'Deliverable awaiting owner acceptance');
@@ -3551,7 +3562,10 @@ window.__ModuleLoader__.load({
             return row.progress_detail?.next || null;
           };
           const rangeLabel = { '7': L('近 7 天', 'Last 7 days'), '30': L('近 30 天', 'Last 30 days'), custom: L('自定义时间', 'Custom range'), all: L('全部历史', 'All history') }[filters.range || '7'];
-          const recordMain = (row, action, actionLabel, meta) => h('div', { className: 'pa24-history-record-main' }, action ? h('button', { type: 'button', 'aria-label': actionLabel + '：' + (row.title || row.id), onClick: action }, row.title || row.id) : h('h3', null, row.title || row.id), h('p', { className: 'pa24-meta' }, meta));
+          const recordMain = (row, action, actionLabel, meta) => {
+            const title = runText(row, 'title') || row.id;
+            return h('div', { className: 'pa24-history-record-main' }, action ? h('button', { type: 'button', 'aria-label': actionLabel + '：' + title, onClick: action }, title) : h('h3', null, title), h('p', { className: 'pa24-meta' }, meta));
+          };
           const cell = (label, value) => h('div', { className: 'pa24-history-cell' }, h('span', { className: 'pa24-history-cell-label' }, label), value);
           const rows = list.data?.rows || [];
           const listContent = list.data && h('div', { className: 'pa24-card pa24-history-list' },
@@ -3622,7 +3636,7 @@ window.__ModuleLoader__.load({
               legacy ? h('div', { className: 'pa24-history-compatibility-content' }, h('p', { className: 'pa24-history-scope' }, L('旧简报仅作为历史档案保留，不与三个主视图混合统计。', 'Legacy digests remain historical records and are not mixed into the three primary views.')), toolbar, error && h('p', { role: 'alert', className: 'pa24-error' }, error), list.error && h('p', { role: 'alert', className: 'pa24-error' }, list.error), list.loading && !list.error && h('p', { role: 'status' }, L('正在读取档案…', 'Reading history…')), listContent)
                 : h('div', { className: 'pa24-history-compatibility-content' }, h('p', { className: 'pa24-meta' }, L('旧简报档案与既有诊断保留规则可在这里查阅。', 'Read legacy digest archives and existing diagnostic retention rules here.')), h('button', { type: 'button', onClick: () => changeKind('legacy') }, L('查看旧简报档案', 'View legacy digests')))),
             (active || view.workId) && h(HistoryDrawer, { key: active ? 'run:' + active.id : 'work:' + view.workId,
-              title: active ? (active.title || active.id) : (work?.work.title || L('助理交办', 'Work item')),
+              title: active ? (active.title || active.id) : (runText(work?.work, 'title') || L('助理交办', 'Work item')),
               subtitle: active ? runSourceLabel(active) + ' · ' + date(active.createdAt, tz) + ' · ' + active.id : L('交办标识：', 'Work ID: ') + view.workId,
               onClose: closeDetails, tabs: active ? [['overview', L('概览', 'Overview')], ['delivery', L('投递', 'Delivery')], ['diagnostics', L('诊断', 'Diagnostics')]] : null,
             }, section => active ? (active.kind === 'worker' ? h(WorkerRunDetail, { id: active.id, binding, openWork, section, tz }) : h(SkillRunControls, { data: { id: active.skillId }, binding, detailOnly: true, initialRunId: active.id, openWork, section, tz })) : workDrawer),
@@ -3669,7 +3683,7 @@ window.__ModuleLoader__.load({
 
         function skillProgress(run, statusShown = false) {
           const status = runStatusLabel(run.status);
-          const text = run.progress || status;
+          const text = runText(run, 'progress') || status;
           if (!run.trial || displayLocale() !== 'en-US') return statusShown && text === status ? null : h('p', null, text);
           if (!run.progress || !['failed','needs_reconciliation','timed_out'].includes(run.status)) {
             return statusShown ? null : h('p', null, status);
@@ -4674,7 +4688,7 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', className: 'pa24-primary', 'data-testid': 'pref-cancel', onClick: close }, L('返回', 'Back')));
         }
         function PreferenceAvailability({ helpers, pref, sources, channelName }) {
-          const { data, wait } = useApplicationLinks(helpers);
+          const { data, wait } = useApplicationLinks(helpers.linksScope);
           if (!data) return wait;
           const channels = new Set([pref.notify || helpers.config.notifyChannel]);
           const permissions = ['calendar', 'todo'].map(domain => {
@@ -5386,25 +5400,33 @@ window.__ModuleLoader__.load({
               h('div', { className: 'pa24-home-event-meta' }, h('span', { className: 'pa24-meta' }, event.locations.map(row => row.sourceName).join(L('、', ', '))),
                 event.locations.map(row => h('span', { key: row.sourceId }, originalLink(row))))));
         }
-        function HomeCalendarBoard({ data, error, helpers }) {
-          const { tz } = helpers, events = data?.events || [], next = data?.next || null;
-          const timeline = events.filter(event => event.objectId !== next?.objectId).slice(0, next ? 4 : 5);
-          const open = () => helpers.openCalendar({ date: calendarDay(new Date(), tz || 'Asia/Shanghai'), period: 'day', offset: 0 });
-          return h('section', { className: 'pa24-card pa24-home-board', 'aria-label': L('今日日程看板', 'Today calendar board'), 'data-testid': 'home-calendar-board' },
-            h('div', { className: 'pa24-home-board-head' }, h('div', null, h('h2', null, icon('calendarRange'), L('今日日程', 'Today’s calendar')),
-              data && h('p', null, homeCoverage(data), data.conflicts.length > 0 && L(` · ${data.conflicts.length} 处冲突`, ` · ${data.conflicts.length} conflict(s)`))),
+        function HomeBoard({ domain, data, error, busy, retry, tz, open, coverage, metrics, children }) {
+          const calendar = domain === 'calendar';
+          return h('section', { className: 'pa24-card pa24-home-board', 'data-testid': 'home-' + domain + '-board',
+            'aria-label': calendar ? L('今日日程看板', 'Today calendar board') : L('优先待办看板', 'Priority todo board') },
+            h('div', { className: 'pa24-home-board-head' }, h('div', null,
+              h('h2', null, icon(calendar ? 'calendarRange' : 'tasks'), calendar ? L('今日日程', 'Today’s calendar') : L('优先待办', 'Priority todos')),
+              data && h('p', null, homeCoverage(data), coverage)),
               h('button', { type: 'button', className: 'pa24-quiet', onClick: open }, L('查看全部', 'View all'), icon('arrow', { width: 14, height: 14 }))),
-            h('div', { className: 'pa24-home-filters' },
-              h(HomeMetric, { name: 'calendarRange', label: L('今日安排', 'Today’s events'), value: homeAvailable(data, data?.count), partial: !data?.complete, onClick: open, testId: 'home-metric-calendar' })),
-            h(SourceQueryState, { data, error, busy: helpers.refreshing, onRetry: () => void helpers.refresh().catch(() => {}), tz, compact: true }),
+            h('div', { className: 'pa24-home-filters' }, metrics),
+            h(SourceQueryState, { data, error, busy, onRetry: () => void retry().catch(() => {}), tz, domain, compact: true }),
+            children);
+        }
+        function HomeCalendarBoard({ data, error, tz, refresh, refreshing, openCalendar }) {
+          const events = data?.events || [], next = data?.next || null;
+          const timeline = events.filter(event => event.objectId !== next?.objectId).slice(0, next ? 4 : 5);
+          const open = () => openCalendar({ date: calendarDay(new Date(), tz || 'Asia/Shanghai'), period: 'day', offset: 0 });
+          return h(HomeBoard, { domain: 'calendar', data, error, busy: refreshing, retry: refresh, tz, open,
+            coverage: data?.conflicts.length > 0 && L(` · ${data.conflicts.length} 处冲突`, ` · ${data.conflicts.length} conflict(s)`),
+            metrics: h(HomeMetric, { name: 'calendarRange', label: L('今日安排', 'Today’s events'), value: homeAvailable(data, data?.count),
+              partial: !data?.complete, onClick: open, testId: 'home-metric-calendar' }) },
             data && (events.length || next ? h('div', { className: 'pa24-home-list' },
               next && h(CalendarNext, { data, tz }), timeline.map(event => h(HomeCalendarRow, { key: event.objectId, event, data, tz })),
               data.count > 5 && h('p', { className: 'pa24-meta' }, L('这里只预览 5 项，请查看全部日程。', 'Previewing 5 events. Open the calendar to see all.')))
               : h('p', null, !data.complete ? L('请到日程中核验来源，确认今天的安排。', 'Check sources in Calendar to confirm today’s events.')
                 : data.fresh ? L('今天没有日程', 'No events today') : L('保存的完整观察为空', 'Saved complete observations are empty'))));
         }
-        function HomeTodoRow({ task, helpers }) {
-          const { tz } = helpers;
+        function HomeTodoRow({ task, tz, openRuns }) {
           const due = task.dueDate || (task.dueAt ? date(task.dueAt, tz) : L('未设置截止', 'No deadline'));
           const bucket = ({ overdue: [L('已逾期', 'Overdue'), 'amber'], today: [L('今日到期', 'Due today'), 'blue'], upcoming: [L('以后到期', 'Upcoming'), 'neutral'], undated: [L('无截止', 'No date'), 'neutral'] })[task.bucket] || [L('待核验', 'Unverified'), 'amber'];
           const url = /^https?:\/\//.test(task.url || '') ? task.url : null;
@@ -5413,55 +5435,56 @@ window.__ModuleLoader__.load({
               h('p', { className: 'pa24-meta' }, (task.assignees || []).map(person => person.name || person.id).join(L('、', ', ')) || L('负责人待核验', 'Assignee unverified'))), badge(bucket[0], bucket[1], 'clock')),
             h('p', { className: 'pa24-meta' }, due + (task.stale ? L(' · 保存观察，业务状态以原平台为准', ' · Saved observation; platform status is authoritative') : '')),
             h('div', { className: 'pa24-home-todo-foot' }, h('span', { className: 'pa24-meta' }, (task.locations || []).map(row => row.sourceName).join(L('、', ', '))),
-              h('div', null, (task.workItemIds || []).slice(0, 2).map(id => h('button', { key: id, type: 'button', className: 'pa24-quiet', onClick: () => helpers.openRuns({ kind: 'work', workId: id, range: 'all' }) }, icon('pulse', { width: 12, height: 12 }), L('关联交办', 'Linked work'))),
+              h('div', null, (task.workItemIds || []).slice(0, 2).map(id => h('button', { key: id, type: 'button', className: 'pa24-quiet', onClick: () => openRuns({ kind: 'work', workId: id, range: 'all' }) }, icon('pulse', { width: 12, height: 12 }), L('关联交办', 'Linked work'))),
                 url && h('a', { className: 'pa24-link-button', href: url, target: '_blank', rel: 'noreferrer' }, icon('external', { width: 12, height: 12 }), L('原待办', 'Original')))));
         }
-        function HomeTodoBoard({ data, error, helpers }) {
+        function HomeTodoBoard({ data, error, tz, refresh, refreshing, openTodos, openRuns }) {
           const tasks = (data?.tasks || []).filter(task => task.status === 'open').slice(0, 6);
-          const open = deadline => helpers.openTodos({ status: 'open', deadline, offset: 0 });
-          return h('section', { className: 'pa24-card pa24-home-board', 'aria-label': L('优先待办看板', 'Priority todo board'), 'data-testid': 'home-todo-board' },
-            h('div', { className: 'pa24-home-board-head' }, h('div', null, h('h2', null, icon('tasks'), L('优先待办', 'Priority todos')),
-              data && h('p', null, homeCoverage(data), data.complete && L(` · ${data.counts.open} 项未完成`, ` · ${data.counts.open} open`))),
-              h('button', { type: 'button', className: 'pa24-quiet', onClick: () => open('all') }, L('查看全部', 'View all'), icon('arrow', { width: 14, height: 14 }))),
-            h('div', { className: 'pa24-home-filters' },
-              h(HomeMetric, { name: 'clock', label: L('逾期待办', 'Overdue'), value: homeAvailable(data, data?.counts.overdue), partial: !data?.complete, onClick: () => open('overdue'), tone: 'amber', testId: 'home-metric-overdue' }),
-              h(HomeMetric, { name: 'tasks', label: L('今日到期', 'Due today'), value: homeAvailable(data, data?.counts.today), partial: !data?.complete, onClick: () => open('today'), testId: 'home-metric-today' })),
-            h(SourceQueryState, { data, error, busy: helpers.refreshing, onRetry: () => void helpers.refresh().catch(() => {}), tz: helpers.tz, domain: 'todo', compact: true }),
-            data && (tasks.length ? h('div', { className: 'pa24-home-list' }, tasks.map(task => h(HomeTodoRow, { key: task.objectId, task, helpers })),
+          const open = deadline => openTodos({ status: 'open', deadline, offset: 0 });
+          return h(HomeBoard, { domain: 'todo', data, error, busy: refreshing, retry: refresh, tz, open: () => open('all'),
+            coverage: data?.complete && L(` · ${data.counts.open} 项未完成`, ` · ${data.counts.open} open`),
+            metrics: [
+              h(HomeMetric, { key: 'overdue', name: 'clock', label: L('逾期待办', 'Overdue'), value: homeAvailable(data, data?.counts.overdue), partial: !data?.complete, onClick: () => open('overdue'), tone: 'amber', testId: 'home-metric-overdue' }),
+              h(HomeMetric, { key: 'today', name: 'tasks', label: L('今日到期', 'Due today'), value: homeAvailable(data, data?.counts.today), partial: !data?.complete, onClick: () => open('today'), testId: 'home-metric-today' }),
+            ] },
+            data && (tasks.length ? h('div', { className: 'pa24-home-list' }, tasks.map(task => h(HomeTodoRow, { key: task.objectId, task, tz, openRuns })),
               data.counts.open > tasks.length && h('p', { className: 'pa24-meta' }, L(`这里只预览 ${tasks.length} 项，请查看全部待办。`, `Previewing ${tasks.length} todos. Open Todos to see all.`)))
               : h('p', null, !data.complete ? L('请到待办中核验来源，确认还有哪些事要做。', 'Check sources in Todos to see what still needs doing.')
                 : data.fresh ? L('当前没有未完成待办', 'No open todos') : L('保存观察中没有未完成待办', 'No open todos in saved observations'))));
         }
-        function HomeAssistantStatus({ helpers }) {
-          const { extra } = helpers, rawRuns = extra.runs, rawPlans = extra.plans;
+        function HomeBoards({ calendar, todos, problem, tz, refresh, refreshing, openCalendar, openTodos, openRuns }) {
+          return h('div', { className: 'pa24-home-boards' },
+            h(HomeCalendarBoard, { data: calendar, error: problem('calendar'), tz, refresh, refreshing, openCalendar }),
+            h(HomeTodoBoard, { data: todos, error: problem('todos'), tz, refresh, refreshing, openTodos, openRuns }));
+        }
+        function HomeAssistantStatus({ rawRuns, rawPlans, status, errors, tz, openRuns, openPlan, openCard }) {
           const runs = rawRuns && ['runs24', 'failed24', 'delivery_failed24', 'delivery_unknown24'].every(key => Number.isSafeInteger(rawRuns[key])) ? rawRuns : null;
           const plans = rawPlans && ['total', 'enabled', 'paused', 'blocked'].every(key => Number.isSafeInteger(rawPlans[key])) ? rawPlans : null;
           const stats = runs ? [[runs.runs24, L('24 小时运行', '24h runs')], [runs.failed24, L('执行失败', 'Execution failed')], [runs.delivery_failed24, L('投递失败', 'Delivery failed')], [runs.delivery_unknown24, L('投递待核对', 'Delivery unknown')]] : [];
           const warnings = [];
-          if (!plans || !runs) warnings.push(extra._status === 'loading' ? L('正在读取…', 'Loading…') : L('状态待核对', 'Check status'));
+          if (!plans || !runs) warnings.push(status === 'loading' ? L('正在读取…', 'Loading…') : L('状态待核对', 'Check status'));
           if (plans?.blocked || plans?.timingError) warnings.push(L('有定时任务需要检查', 'Check scheduled tasks'));
           if (runs?.failed24 || runs?.delivery_failed24 || runs?.delivery_unknown24) warnings.push(L('有运行或投递需要核对', 'Check runs and deliveries'));
           const message = warnings.length ? warnings.join(' · ')
-            : plans.next ? L('下次运行 ', 'Next run ') + date(plans.next.at, plans.next.timeZone || helpers.tz) + ' · ' + (plans.next.timeZone || helpers.tz)
+            : plans.next ? L('下次运行 ', 'Next run ') + date(plans.next.at, plans.next.timeZone || tz) + ' · ' + (plans.next.timeZone || tz)
             : plans.total ? L('暂无已核验触发时间', 'No verified occurrence') : L('暂无定时任务', 'No scheduled tasks');
           return h('details', { className: 'pa24-home-more', 'data-testid': 'home-assistant-status' },
             h('summary', null, L('助理状态与定时任务', 'Assistant status and scheduled tasks'), h('span', null, message)),
             h('div', { className: 'pa24-home-assistant' },
             h('section', null, h('h3', null, icon('pulse'), L('运行与投递', 'Runs & delivery')),
               runs ? h('div', { className: 'pa24-home-runstats' }, stats.map(([value, label]) => h('div', { className: 'pa24-home-runstat', key: label }, h('strong', null, value), h('span', null, label))))
-                : h('p', { className: 'pa24-meta' }, extra._errors?.runs || (rawRuns ? L('运行摘要响应不完整', 'Incomplete run summary') : L('正在读取运行摘要…', 'Reading run summary…'))),
+                : h('p', { className: 'pa24-meta' }, errors?.runs || (rawRuns ? L('运行摘要响应不完整', 'Incomplete run summary') : L('正在读取运行摘要…', 'Reading run summary…'))),
               Number.isSafeInteger(runs?.active_work) && h('p', { className: 'pa24-meta' }, L(`进行中交办 ${runs.active_work}`, `${runs.active_work} active work item(s)`)),
-              h('button', { type: 'button', className: 'pa24-quiet', onClick: () => helpers.openRuns({ kind: 'runs', range: '7', includeUnresolved: true }) }, L('查看运行记录', 'View run history'), icon('arrow', { width: 13, height: 13 }))),
+              h('button', { type: 'button', className: 'pa24-quiet', onClick: () => openRuns({ kind: 'runs', range: '7', includeUnresolved: true }) }, L('查看运行记录', 'View run history'), icon('arrow', { width: 13, height: 13 }))),
             h('section', null, h('h3', null, icon('calendarClock'), L('下一次定时任务', 'Next scheduled task')),
-              plans ? h('div', { className: 'pa24-home-plan-next' }, plans.next ? h(React.Fragment, null, h('strong', null, plans.next.title), h('p', null, date(plans.next.at, plans.next.timeZone || helpers.tz) + ' · ' + (plans.next.timeZone || helpers.tz)))
+              plans ? h('div', { className: 'pa24-home-plan-next' }, plans.next ? h(React.Fragment, null, h('strong', null, plans.next.title), h('p', null, date(plans.next.at, plans.next.timeZone || tz) + ' · ' + (plans.next.timeZone || tz)))
                 : h('strong', null, plans.total === 0 ? L('暂无定时计划', 'No scheduled tasks') : L('暂无已核验触发时间', 'No verified occurrence')),
                 h('p', null, L(`启用 ${plans.enabled} · 暂停 ${plans.paused} · 需处理 ${plans.blocked}`, `${plans.enabled} enabled · ${plans.paused} paused · ${plans.blocked} blocked`)))
-                : h('p', { className: 'pa24-meta' }, extra._errors?.plans || (rawPlans ? L('计划摘要响应不完整', 'Incomplete plan summary') : L('正在读取计划摘要…', 'Reading plan summary…'))),
-              h('button', { type: 'button', className: 'pa24-quiet', onClick: () => plans?.next ? helpers.openPlan(plans.next.id) : helpers.openCard('digest') }, L('管理定时任务', 'Manage scheduled tasks'), icon('arrow', { width: 13, height: 13 })))));
+                : h('p', { className: 'pa24-meta' }, errors?.plans || (rawPlans ? L('计划摘要响应不完整', 'Incomplete plan summary') : L('正在读取计划摘要…', 'Reading plan summary…'))),
+              h('button', { type: 'button', className: 'pa24-quiet', onClick: () => plans?.next ? openPlan(plans.next.id) : openCard('digest') }, L('管理定时任务', 'Manage scheduled tasks'), icon('arrow', { width: 13, height: 13 })))));
         }
-        function HomeWorkPlanning({ helpers }) {
+        function HomeWorkPlanning({ snapshot, error, status, tz, draftBinding, compose, openRobot, button }) {
           const [draftKind, setDraftKind] = React.useState(''), [notice, setNotice] = React.useState('');
-          const snapshot = helpers.extra.workPlanning;
           const data = snapshot?.date && snapshot.timeZone && (!snapshot.plan || Array.isArray(snapshot.plan.content?.items)) ? snapshot : null;
           const plan = data?.plan, accepted = plan?.content.accepted;
           const review = data?.review || data?.previousReview;
@@ -5533,24 +5556,24 @@ window.__ModuleLoader__.load({
               h('details', null, h('summary', null, L('成果与安排依据', 'Outcome and rationale')),
                 h('p', null, item.outcome), h('p', { className: 'pa24-meta' }, L('优先理由：', 'Why: ') + item.reason),
                 h('p', { className: 'pa24-meta' }, item.estimateMinutes == null ? L('估时待确认', 'Estimate unknown') : L(`预计 ${item.estimateMinutes} 分钟`, `Estimated ${item.estimateMinutes} minutes`),
-                  item.start ? ` · ${calendarTime(item.start, helpers.tz)}–${calendarTime(item.end, helpers.tz)}` : L(' · 尚未安排时间块', ' · No time block yet'))));
+                  item.start ? ` · ${calendarTime(item.start, tz)}–${calendarTime(item.end, tz)}` : L(' · 尚未安排时间块', ' · No time block yet'))));
           }));
           const statusLabels = { completed: L('已完成', 'Completed'), progress: L('推进中', 'In progress'), blocked: L('受阻', 'Blocked'), changed: L('主动调整', 'Adjusted'), unknown: L('待核实', 'Unknown') };
           return h('section', { className: 'pa24-card pa24-home-board', 'data-testid': 'home-work-planning', 'aria-label': L('今日工作', 'Today’s work') },
             h('div', { className: 'pa24-home-board-head' }, h('h2', null, icon('sunrise'), L('今日工作', 'Today’s work'))),
-            !data ? h('p', { role: helpers.extra._errors?.calendar ? 'alert' : 'status', className: 'pa24-meta' }, helpers.extra._errors?.calendar || (helpers.extra._status === 'loading'
+            !data ? h('p', { role: error ? 'alert' : 'status', className: 'pa24-meta' }, error || (status === 'loading'
               ? L('正在读取今日工作…', 'Loading today’s work…') : L('规划记录暂不可用，请刷新重试。', 'Planning records unavailable. Refresh to retry.'))) : h(React.Fragment, null,
               plan?.content.decisions?.length > 0 && h('div', { role: 'note', className: 'pa24-home-choice' }, h('h3', null, L('待你决定', 'Your decision needed')), h('ul', null, plan.content.decisions.map((decision, index) => h('li', { key: index }, decision)))),
               missingNotice(plan?.content.evidence?.missing),
               current.length ? renderItems(current, !!accepted) : h('p', null, L('今天还没有工作计划。先告诉我最想完成什么，我来帮你排个顺序。', 'No work plan yet. Tell me what matters most and I’ll help you prioritize.')),
               h('div', { className: 'pa24-row pa24-planning-actions' },
-                helpers.button('chat', L('讨论安排', 'Discuss plan'), () => makeDraft('plan'), { 'data-testid': 'home-discuss' }),
-                helpers.button('tasks', L('调整重点', 'Edit focus'), () => makeDraft('focus')),
-                helpers.button('note', L('开始复盘', 'Review day'), () => makeDraft('review'))),
+                button('chat', L('讨论安排', 'Discuss plan'), () => makeDraft('plan'), { 'data-testid': 'home-discuss' }),
+                button('tasks', L('调整重点', 'Edit focus'), () => makeDraft('focus')),
+                button('note', L('开始复盘', 'Review day'), () => makeDraft('review'))),
               draft && h('div', { className: 'pa24-home-planning-draft', onKeyDown: e => { if (e.key === 'Escape') dismiss(); } },
                 h('label', { className: 'pa24-material-field' }, L('对话草稿', 'Chat draft'), h('textarea', { ref: draftRef, readOnly: true, rows: 4, value: draft })),
-                h('div', { className: 'pa24-row' }, draftHandoff(helpers, draft) || helpers.button('chat', L('复制并打开对话', 'Copy and open chat'), async () => { try { await navigator.clipboard.writeText(draft); if (draftRef.current) { await helpers.openRobot(); setNotice('copied'); } } catch { setNotice('manual'); } }),
-                  helpers.button('close', L('关闭草稿', 'Close draft'), dismiss)),
+                h('div', { className: 'pa24-row' }, draftHandoff(draftBinding, compose, draft) || button('chat', L('复制并打开对话', 'Copy and open chat'), async () => { try { await navigator.clipboard.writeText(draft); if (draftRef.current) { await openRobot(); setNotice('copied'); } } catch { setNotice('manual'); } }),
+                  button('close', L('关闭草稿', 'Close draft'), dismiss)),
                 h('p', { role: 'status', className: 'pa24-meta' }, notice === 'copied' ? L('已复制，请核对后发送。', 'Copied. Review and send in chat.') : notice === 'manual' ? L('请手动复制草稿并打开对话。', 'Copy the draft manually and open chat.') : L('尚未发送，请在对话中核对。', 'Nothing sent. Review the draft in chat.'))),
               focuses.length > 0 && h('details', null, h('summary', null, L('近期重点', 'Near-term focus')), h('ul', null, focuses.map(focus => h('li', { key: focus.id }, h('strong', null, focus.title), ' — ', focus.outcome,
                 focus.until && h('span', { className: 'pa24-meta' }, L(` · 适用至 ${focus.until}`, ` · Through ${focus.until}`), focus.until < data.date ? L('（待更新）', ' (needs updating)') : ''))))),
@@ -5693,10 +5716,8 @@ window.__ModuleLoader__.load({
               : check === false ? L('暂时无法核对，请重试。', 'Cannot check now. Please retry.') : L('正在核对当前实例…', 'Checking this instance…'))));
         }
 
-        function useApplicationLinks(helpers, keepWhileLoading = false) {
-          const { state, workspace, offline } = helpers;
-          const workspaceBinding = state.workspaceBinding, configVersion = workspace.configVersion;
-          const [view, reload] = useRpc('applications', { workspaceBinding }, [workspaceBinding, configVersion, offline, helpers.extra.homeObservedAt],keepWhileLoading);
+        function useApplicationLinks({ workspaceBinding, configVersion, weixinGeneration, offline, observedAt }, keepWhileLoading = false) {
+          const [view, reload] = useRpc('applications', { workspaceBinding }, [workspaceBinding, configVersion, weixinGeneration, offline, observedAt],keepWhileLoading);
           const [busy, setBusy] = React.useState(''), [receipt, setReceipt] = React.useState(null);
           const current = view.data?.workspaceBinding === workspaceBinding && view.data?.configVersion === configVersion;
           const pending = React.useRef(null);
@@ -5716,7 +5737,8 @@ window.__ModuleLoader__.load({
               clearTimeout(timeout); pending.current = null; setBusy(''); reload();
             }
           };
-          const data = current ? view.data : null;
+          const data = !current ? null : weixinGeneration && view.data.messages?.weixin?.bindingGeneration === weixinGeneration
+            ? view.data : { ...view.data, messages: { ...view.data.messages, weixin: undefined } };
           return { data, busy, check, reload, refreshing:view.status === 'loading', receipt: receipt?.workspaceBinding === workspaceBinding && receipt.configVersion === configVersion ? receipt : null,
             wait: view.status === 'loading' ? h('p', { role: 'status' }, L('正在读取连接记录…', 'Reading connection records…'))
               : !current ? h('div', { role: 'alert' }, L('暂时无法读取当前工作区的记录。', 'Could not read the current workspace.'), view.error && h('p', null, view.error),
@@ -5826,7 +5848,7 @@ window.__ModuleLoader__.load({
           }));
         }
 
-        function ApplicationSample({ helpers, data, app, goalId, refreshing }) {
+        function ApplicationSample({ observe, refresh, openCard, offline, tz, data, app, goalId, refreshing }) {
           const [selection, select] = React.useState('');
           const [receipt, set] = React.useState(null);
           const [busy, wait] = React.useState(false);
@@ -5855,8 +5877,8 @@ window.__ModuleLoader__.load({
               const result = await rpc('application.sample', payload, control.signal);
               if (!control.signal.aborted) {
                 set(result);
-                if (goalId && result.state === 'read') void helpers.observe();
-                if (result.state === 'restored') void helpers.refresh().catch(() => {});
+                if (goalId && result.state === 'read') void observe();
+                if (result.state === 'restored') void refresh().catch(() => {});
               }
             } catch {
               if (!control.signal.aborted) set({ state: 'failed' });
@@ -5897,9 +5919,9 @@ window.__ModuleLoader__.load({
           return h('section', { className: 'pa24-quick-box', 'data-testid': 'sample-' + app },
             h('h3', null, L('只读核验一份资料', 'Check one item, read only')),
             !receipt && history && h('p', { className: 'pa24-meta' }, history.state === 'read' ? L('上次读到正文', 'Last read with text') : L('上次资料为空', 'Last empty item'),
-              ' · ', date(history.checkedAt, helpers.tz), L('。只代表当次读取。', '. Only that read was checked.')),
+              ' · ', date(history.checkedAt, tz), L('。只代表当次读取。', '. Only that read was checked.')),
             !receipt && readiness && h('p', null, message[readiness]),
-            (!link.configured || !link.mounted) && h('button', { type: 'button', onClick: () => helpers.openCard('config', null, { section: 'tools' }) },
+            (!link.configured || !link.mounted) && h('button', { type: 'button', onClick: () => openCard('config', null, { section: 'tools' }) },
               L('查看助理能力', 'Review assistant capabilities')),
             preview ? h('p', null, source, ' · ', receipt.reference) : h('label', null,
               docs ? L('文档链接或 ID', 'Document link or ID') : L('听记纪要 ID', 'Meeting ID'),
@@ -5911,9 +5933,9 @@ window.__ModuleLoader__.load({
                 h('p', null, message[receipt.state] || message.failed),
                 receipt.title && h('b', null, receipt.title),
                 receipt.excerpt && h('p', null, receipt.excerpt),
-                receipt.checkedAt && h('p', { className: 'pa24-meta' }, source, ' · ', receipt.reference, ' · ', date(receipt.checkedAt, helpers.tz)))),
+                receipt.checkedAt && h('p', { className: 'pa24-meta' }, source, ' · ', receipt.reference, ' · ', date(receipt.checkedAt, tz)))),
             h('div', { className: 'pa24-row' },
-              h('button', { type: 'button', disabled: helpers.offline || refreshing || busy || !selection.trim(), onClick: check,
+              h('button', { type: 'button', disabled: offline || refreshing || busy || !selection.trim(), onClick: check,
                 'data-testid': restore ? 'sample-restore' : preview ? 'sample-confirm' : 'sample-preview' },
                 restore ? L('恢复原会话','Restore original session') : preview ? L('确认只读核验','Confirm read-only check') : L('核对选择','Review selection')),
               preview && !busy && h('button', { type: 'button', onClick: () => set(null), 'data-testid': 'sample-back' }, L('返回修改', 'Edit selection')),
@@ -5921,7 +5943,7 @@ window.__ModuleLoader__.load({
         }
 
         function Applications({ helpers }) {
-          const links = useApplicationLinks(helpers);
+          const links = useApplicationLinks(helpers.linksScope);
           const { state, openCard, workspace, offline, detailPreset } = helpers;
           const [app, select] = React.useState(detailPreset?.value?.app || 'feishu');
           if (links.wait) return links.wait;
@@ -6022,7 +6044,7 @@ window.__ModuleLoader__.load({
                   minutes.configured && !minutes.mounted ? L('请核对宿主中的听记连接，由本人完成浏览器授权后重新打开本地会话。', 'Check the QwenNote connection in the host. After authorization, reopen local chat.') : ''),
                   line(L('最近一次读取', 'Last read'), minutes, '', button('minutes', L('查看听记', 'View minutes'), () => openCard('qwennote')))),
                 app === 'docs' && line(L('腾讯文档服务', 'Tencent Docs service'), docsState, '', plugin('tencent-docs', !!docs.server)),
-                (app === 'docs' || app === 'qwennote') && h(ApplicationSample, { key: [app, data.workspaceBinding, data.configVersion].join(':'), helpers, app, data }),
+                (app === 'docs' || app === 'qwennote') && h(ApplicationSample, { key: [app, data.workspaceBinding, data.configVersion].join(':'), ...helpers.sample, app, data }),
                 active && h('details', { open: registered.length > 0 },
                   h('summary', null, L('已选择的来源', 'Selected sources') + ' · ' + registered.length),
                   registered.map(item => line(sourceLabel(item), item, sourceRights(item),
@@ -6033,10 +6055,13 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'pa24-row pa24-between' }, L('也可以稍后再连接。', 'You can connect later.'),
                     button('chat', L('打开对话', 'Open chat'), helpers.openRobot, false, offline || !workspace.localSessionId))))));
         }
-        function ScenarioSetup({ helpers }) {
-          const links = useApplicationLinks(helpers);
-          const { detailPreset, openApps, openPlan, openRobot, openCalendar, openTodos, openCard, offline, workspace, tz } = helpers;
-          const [choice, setChoice] = React.useState(detailPreset?.value?.goal);
+        function ScheduleSummary({ plan, children }) {
+          return h('div', { className:'pa24-hub-step' }, h('div', null, h('b', null, plan.title),
+            h('small', null, plan.active ? L('已启用', 'Enabled') : L('未启用', 'Inactive'))), children);
+        }
+        function ScenarioSetup({ linksScope, goalPreset, openApps, openPlan, openRobot, openCalendar, openTodos, openCard, offline, real, wiki, sessionReady, rememberSelection, tz }) {
+          const links = useApplicationLinks(linksScope);
+          const [choice, setChoice] = React.useState(goalPreset);
           const [copied, setCopied] = React.useState('');
           if (links.wait) return links.wait;
           const { data, check, busy, receipt } = links;
@@ -6053,12 +6078,11 @@ window.__ModuleLoader__.load({
           try { if (key) last = localStorage.getItem(key); } catch {}
           const [goal, , , title, prompt] = goals.find(([id]) => id === (choice || last)) || goals[0];
           const pick = id => {
-            setCopied(''); setChoice(id); helpers.rememberSelection({ goal: id });
+            setCopied(''); setChoice(id); rememberSelection({ goal: id });
             try { if (key) localStorage.setItem(key, id); } catch {}
           };
           const button = (id, label, click, primary = false, disabled = offline) =>
             h('button', { type: 'button', 'data-testid': 'goal-' + id, onClick: click, disabled: disabled || !!busy, className: primary ? 'pa24-primary' : '' }, label);
-          const real = workspace.config.mode === 'feishu';
           const source = domain => {
             const rows = real ? data.sources.filter(row => row.domain === domain) : [];
             return rows.find(row => row.primary) || rows.find(row => row.state === 'verified') || rows[0];
@@ -6089,14 +6113,13 @@ window.__ModuleLoader__.load({
               return h(React.Fragment, null, calendarLine, todoLine,
                 h('p', null, plans.length ? L('已找到原计划。打开核对时间、接收位置和运行记录。', 'Open an existing plan to review its time, destination and history.')
                   : L('还没有这项计划。先核对时间、资料范围和接收位置，保存后再单独启用。', 'No matching plan. Review the time, sources and destination, then save and activate separately.')),
-                plans.length ? plans.map(plan => h('div', { className: 'pa24-hub-step', key: plan.id }, h('div', null, h('b', null, plan.title),
-                  h('small', null, plan.active ? L('已启用', 'Enabled') : L('未启用', 'Inactive'))), button('existing', L('查看计划', 'View plan'), () => openPlan(plan.id))))
+                plans.length ? plans.map(plan => h(ScheduleSummary, { key:plan.id, plan }, button('existing', L('查看计划', 'View plan'), () => openPlan(plan.id))))
                   : h(React.Fragment, null, h('p', { className: 'pa24-meta' }, L('建议每天 ', 'Suggested daily time ') + (morning ? '09:00' : '21:00') + ' · ' + tz),
                     button('draft', L('预览设置', 'Preview settings'), () => openCard('digest', null, { scenario: morning ? 'morning' : 'evening' }), true)),
                 (!calendar || !todo || calendar.state !== 'verified' || todo.state !== 'verified') && h('p', null,
                   L('未连接的来源可能让结果不完整。', 'Missing sources can leave gaps. '), button('sources', L('核对来源', 'Check sources'), () => openApps((calendar || todo)?.platform))));
             }
-            const notes = goal === 'note', wiki = !!workspace.config.wikiNodeToken;
+            const notes = goal === 'note';
             const folder = data.proofs[wiki ? 'feishu.resource:wiki' : 'feishu.resource:folder'];
             const ready = notes ? real && folder.state === 'verified' : data.minutes.configured && data.minutes.mounted > 0;
             return h(React.Fragment, null, requirement(notes ? wiki ? L('飞书知识库', 'Feishu wiki') : L('飞书笔记文件夹', 'Feishu notes folder') : L('听记工具', 'Recording tools'),
@@ -6118,14 +6141,14 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'pa24-hub-info' }, h('b', null, L('也可以先在本地聊聊', 'Or start in local chat')), h('p', null, prompt),
                   h('div', { className: 'pa24-row' }, button('copy', L('复制示例', 'Copy example'), async () => {
                     try { await navigator.clipboard.writeText(prompt); setCopied(goal); } catch { setCopied('manual'); }
-                  }, false, false), button('chat', L('打开对话', 'Open chat'), openRobot, false, offline || !workspace.localSessionId)),
+                  }, false, false), button('chat', L('打开对话', 'Open chat'), openRobot, false, offline || !sessionReady)),
                   copied && h('small', { role: 'status' }, copied === goal ? L('已复制，粘贴后由你发送。', 'Copied. Paste and send when ready.') : L('请手动复制上面的文字。', 'Copy the text above manually.'))))));
         }
 
 
-        function draftHandoff(helpers, draft) {
-          if (!desktopBinding(helpers.state)) return null;
-          return deskButton(L('带草稿回到交办', 'Continue with draft'), () => helpers.compose(draft),
+        function draftHandoff(binding, compose, draft) {
+          if (!binding) return null;
+          return deskButton(L('带草稿回到交办', 'Continue with draft'), () => compose(draft),
             { disabled: !draft.trim(), 'data-testid': 'manual-continue' });
         }
 
@@ -6157,6 +6180,16 @@ window.__ModuleLoader__.load({
           if (!item?.reason) return item || {};
           return { state: item.reason === 'connectorUnavailable' ? 'cliUnavailable' : item.reason, checkedAt: item.checkedAt };
         }
+        function connectionEvidence(data, platform, config, transport) {
+          const identity = displayProof(data?.proofs?.[platform + '.identity']);
+          const changed = platform === 'feishu' ? !!data?.feishuChanged : platform === 'wecom' && !!data?.changed;
+          const matches = platform !== 'feishu' || data?.proofs?.['feishu.application']?.state === 'verified';
+          const message = data?.messages?.[platform], reply = message?.reply;
+          return { identity, changed, matches, usable: !changed && matches && identity.state === 'verified',
+            connected: platform === 'feishu' && config?.mode === 'feishu' && !!transport?.connected && transport.name !== 'fake',
+            reply, credentials: !!message?.credentials,
+            answered: !changed && !message?.simulated && ['accepted', 'owner'].includes(reply?.state) && !!reply.receivedAt };
+        }
         function officialPresent(data, app) {
           const name = '@deepseek-ai/dsh-' + app;
           return data.connectors[app] === 'official' || data.connectorPackages?.some(row => row === name || row.startsWith(name + '@'));
@@ -6174,9 +6207,7 @@ window.__ModuleLoader__.load({
         function appProgress(helpers, data, app) {
           const wecom = app === 'wecom', channel = data.connectors[app];
           const installed = officialPresent(data, app);
-          const identity = displayProof(data.proofs[app + '.identity']);
-          const changed = wecom ? data.changed : data.feishuChanged;
-          const match = wecom || data.proofs['feishu.application']?.state === 'verified';
+          const { identity, changed, matches, connected } = connectionEvidence(data, app, helpers.config, helpers.state.transport);
           const mode = helpers.config?.mode === 'feishu';
           const items = (helpers.desktop?.items || []).filter(item => item.target === app);
           const access = items.find(item => item.kind === 'access');
@@ -6210,13 +6241,12 @@ window.__ModuleLoader__.load({
               : channel === 'official' ? L('已安装，待核验身份', 'Installed, verify identity') : L('已配置，待核验身份', 'Configured, verify identity'),
             wecom ? L('本人在官方插件扫码，返回后检查真人和机器人。', 'Scan in the official plugin, then check user and bot here.')
               : L('本人在官方插件登录，返回后点「连接与核验」。', 'Sign in to the official plugin, then choose Connect and verify.'));
-          if (!match) return progress(L('本人身份已核验', 'Identity verified'), L('核对飞书应用是否匹配。', 'Check that the Feishu app matches.'));
+          if (!matches) return progress(L('本人身份已核验', 'Identity verified'), L('核对飞书应用是否匹配。', 'Check that the Feishu app matches.'));
           if (blocked) return progress(L('身份已核验，写入待核实', 'Identity verified, write pending'),
             blocked.kind === 'event' ? L('核对目标日历和新建权限。', 'Check the calendar and create permission.')
               : L('核对目标清单和新建权限。', 'Check the task list and create permission.'));
           if (items.some(item => item.kind === 'brief' && !item.planId)) {
-            const transport = helpers.state.transport;
-            if (!wecom && (!mode || !transport?.connected || transport.name === 'fake')) return progress(
+            if (!wecom && !connected) return progress(
               L('本人身份已核验', 'Identity verified'), L('晨报投递还需连接飞书消息服务。', 'Connect Feishu messaging for briefing delivery.'));
             return progress(L('本人身份已核验', 'Identity verified'), L('请核对晨报和接收人，确认后再启用。', 'Review the briefing and recipient before enabling it.'));
           }
@@ -6243,9 +6273,7 @@ window.__ModuleLoader__.load({
         function goalEvidence(latest, goalId) {
           return !goalId || latest?.goalId === goalId ? latest : latest?.earlier?.find(entry => entry.goalId === goalId);
         }
-        function WecomRead({ helpers, service, goalId, receiptsOnly, resetOnly, sourceSetup }) {
-          const { state, offline, desktop } = helpers;
-          const binding = state.workspaceBinding;
+        function WecomRead({ binding, configVersion, offline, evidence = {}, observe, openApps, service, goalId, receiptsOnly, resetOnly, sourceSetup }) {
           const [busy, setBusy] = React.useState(false), [offer, setOffer] = React.useState(null);
           const [organization, setOrg] = React.useState(''), [problem, setProblem] = React.useState('');
           const [revoking, setRevoking] = React.useState(false);
@@ -6253,8 +6281,7 @@ window.__ModuleLoader__.load({
           React.useEffect(() => {
             setOffer(null); setOrg(''); setProblem(''); setRevoking(false); setBusy(false);
             return () => { request.current?.abort(); request.current = null; };
-          }, [binding, service, goalId, helpers.workspace.configVersion]);
-          const evidence = desktop?.wecomRead || {};
+          }, [binding, service, goalId, configVersion]);
           const domains = service ? [service] : ['calendar', 'todo'];
           const title = key => key === 'calendar' ? L('今天的企微日程', 'Today’s WeCom calendar') : L('企微待办', 'WeCom tasks');
           const action = async (op, args) => {
@@ -6273,12 +6300,12 @@ window.__ModuleLoader__.load({
                 ({ changed:'The person or bot changed. Review the original connection.', identity:'Check your account and bot in the WeCom plugin.',
                   source:'Check the registered scope and access in Sources.', connectorUnavailable:'Check the official WeCom connector.' })[result.reason]
                   || appStateText(result.reason)));
-              await helpers.observe?.();
+              await observe?.();
             } catch {
               if (!controller.signal.aborted) {
                 setOffer(null);
                 setProblem(L('本次结果未核实。请查看原记录，再核对本人、组织与来源。', 'Result unconfirmed. Check the original record, account, organization and source.'));
-                await helpers.observe?.();
+                await observe?.();
               }
             } finally {
               if (controller === request.current) { request.current = null; setBusy(false); }
@@ -6316,7 +6343,7 @@ window.__ModuleLoader__.load({
                 h('div', { className:'pa24-row' }, domains.map(key => button((sourceSetup ? L('另查', 'Also check ') : L('查', 'Check ')) + title(key), key,
                   () => action('wecom_preview', { service:key }), { key, className:goalId && !sourceSetup ? 'pa24-primary' : undefined })))),
             h('div', { role:'status' }, busy ? L('正在核对…', 'Checking…') : problem),
-            problem && h('button', { type:'button', className:'pa24-quiet', onClick:() => helpers.openApps('wecom') }, L('检查企微接入', 'Check WeCom setup')),
+            problem && h('button', { type:'button', className:'pa24-quiet', onClick:() => openApps('wecom') }, L('检查企微接入', 'Check WeCom setup')),
             !resetOnly && domains.map(receipt),
             !service && Object.values(evidence).some(e => e.checkedAt) && (revoking ?
               h('div', null, h('p', null, L('清除本地独立读取确认和结果。官方账号与原计划保持不变。', 'Clear the local read confirmation and results. The account and existing schedules stay unchanged.')),
@@ -6324,12 +6351,12 @@ window.__ModuleLoader__.load({
                 button(L('保留', 'Keep'), 'revoke-cancel', () => setRevoking(false))) :
               button(L('撤回本地只读确认', 'Clear local read confirmation'), 'revoke', () => setRevoking(true), { className:'pa24-quiet' })));
         }
-        function DesktopConnections({ helpers, compact, activeGoal, links }) {
+        function DesktopConnections({ progress, wecom, activeGoal, links }) {
           const { wait, data } = links;
           return h('section', { className: 'pa24-card pa24-progress', 'data-testid': 'desktop-connections' },
             h('h2', null, L('环境与接入', 'Environment & connections')),
-            h(WecomRead, { helpers, resetOnly:activeGoal, key: helpers.state.workspaceBinding + ':' + !!activeGoal }),
-            wait || ['feishu', 'wecom'].map(app => h(ConnectionProgress, { helpers, data, app, compact, key: app })));
+            h(WecomRead, { ...wecom, resetOnly:activeGoal, key: wecom.binding + ':' + !!activeGoal }),
+            wait || ['feishu', 'wecom'].map(app => h(ConnectionProgress, { helpers: progress, data, app, compact:true, key: app })));
         }
         function EnvironmentStatus({ helpers, data }) {
           const items = helpers.state.readiness?.items || [];
@@ -6426,9 +6453,8 @@ window.__ModuleLoader__.load({
           const item = manualItems.find(row => row[0] === key);
           return item ? L(item[5], item[6]) : '';
         }
-        function ManualDirectory({ helpers }) {
-          const binding = helpers.state.workspaceBinding;
-          const model = planRowState(helpers.planStates, 'manual-directory:' + binding, {});
+        function ManualDirectory({ binding, planStates, openManual }) {
+          const model = planRowState(planStates, 'manual-directory:' + binding, {});
           const { query = '' } = React.useSyncExternalStore(model.subscribe, model.getSnapshot);
           const words = query.trim().toLowerCase().split(/\s+/);
           const matches = manualGroups.map(group => ({ ...group, items: group.items.filter(([, , zh, en, keywords]) => {
@@ -6438,7 +6464,7 @@ window.__ModuleLoader__.load({
           const open = id => {
             const app = /企微|企业微信|wecom/i.test(query) ? 'wecom'
               : /微信|weixin/i.test(query) ? 'weixin' : /qwennote/i.test(query) ? 'qwennote' : 'feishu';
-            helpers.openManual(id, id === 'applications' ? { app } : null, id);
+            openManual(id, id === 'applications' ? { app } : null, id);
           };
           const search = L('搜索页面，如晨报、企微', 'Find a page, e.g. WeCom');
           return h('section', { className: 'pa24-card pa24-directory', 'aria-labelledby': 'pa24-directory-title', 'data-testid': 'manual-directory' },
@@ -6461,16 +6487,15 @@ window.__ModuleLoader__.load({
                   onClick: () => open(id) }, icon(glyph, { width: 16, height: 16 }), L(zh, en)))))));
         }
 
-        function MorningBrief({ helpers }) {
-          const { data, wait } = useApplicationLinks(helpers);
+        function MorningBrief({ linksScope, drafts, openPlan, openCard }) {
+          const { data, wait } = useApplicationLinks(linksScope);
           const plans = data?.schedules?.filter(plan => plan.goal === 'brief');
-          return h(React.Fragment, null, h(DesktopDrafts, { helpers, kinds: ['brief'] }),
+          return h(React.Fragment, null, h(DesktopDrafts, { ...drafts, kinds: ['brief'] }),
             h('section', { className: 'pa24-card' }, wait || (!plans ? h('p', { role: 'alert' }, L('请刷新后重新读取晨报计划。', 'Refresh to reload the briefing plans.'))
-              : plans.length ? plans.map(plan => h('div', { key: plan.id, className: 'pa24-hub-step' },
-                h('div', null, h('b', null, plan.title), h('small', null, plan.active ? L('已启用', 'Enabled') : L('未启用', 'Inactive'))),
-                h('button', { type: 'button', onClick: () => helpers.openPlan(plan.id) }, L('核对时间与接收人', 'Review time and recipient'))))
+              : plans.length ? plans.map(plan => h(ScheduleSummary, { key:plan.id, plan },
+                h('button', { type: 'button', onClick: () => openPlan(plan.id) }, L('核对时间与接收人', 'Review time and recipient'))))
                 : h(React.Fragment, null, h('p', null, L('还没有晨报计划。先核对时间、内容和接收人，确认后再启用。', 'No briefing plan yet. Review time, content and recipient before enabling.')),
-                  h('button', { type: 'button', onClick: () => helpers.openCard('digest', null, { scenario: 'morning' }) }, icon('sunrise'), L('预览晨报设置', 'Preview briefing settings'))))));
+                  h('button', { type: 'button', onClick: () => openCard('digest', null, { scenario: 'morning' }) }, icon('sunrise'), L('预览晨报设置', 'Preview briefing settings'))))));
         }
 
         function PreferencesDetail({ helpers }) {
@@ -6483,20 +6508,15 @@ window.__ModuleLoader__.load({
         }
 
         const manualPages = {
-            agenda: ['work', '今天的日程、待办与本地草稿', 'Today’s events, todos and local drafts', helpers => {
-              const { calendar, todos, problem } = homeData(helpers.extra);
-              return h(React.Fragment, null,
-                ((!calendar && !problem('calendar')) || (!todos && !problem('todos'))) &&
-                  h('p', { role: 'status', className: 'pa24-meta' }, L('正在读取日程和待办…', 'Loading calendar and todos…')),
-                h(DesktopDrafts, { helpers, kinds: ['event', 'todo'] }),
-                h('div', { className: 'pa24-home-boards' }, h(HomeCalendarBoard, { data: calendar, error: problem('calendar'), helpers }),
-                  h(HomeTodoBoard, { data: todos, error: problem('todos'), helpers })));
-            }],
-            planning: ['work', '重点、采纳与成果', 'Priorities, decisions and outcomes', helpers => h(HomeWorkPlanning, { helpers })],
-            brief: ['work', '草稿和已有计划', 'Drafts and existing plans', helpers => h(MorningBrief, { helpers })],
+            agenda: ['work', '今天的日程、待办与本地草稿', 'Today’s events, todos and local drafts', ({ home: { agenda }, drafts }) =>
+              h(React.Fragment, null, ((!agenda.calendar && !agenda.problem('calendar')) || (!agenda.todos && !agenda.problem('todos'))) &&
+                h('p', { role: 'status', className: 'pa24-meta' }, L('正在读取日程和待办…', 'Loading calendar and todos…')),
+              h(DesktopDrafts, { ...drafts, kinds: ['event', 'todo'] }), h(HomeBoards, agenda))],
+            planning: ['work', '重点、采纳与成果', 'Priorities, decisions and outcomes', ({ home }) => h(HomeWorkPlanning, home.planning)],
+            brief: ['work', '草稿和已有计划', 'Drafts and existing plans', ({ linksScope, drafts, openPlan, openCard }) => h(MorningBrief, { linksScope, drafts, openPlan, openCard })],
             alerts: ['work', '日历提醒、条件跟进与历史', 'Calendar reminders, follow-ups and history', helpers => h(ReminderDetail, helpers)],
-            notes: ['knowledge', '保存在当前工作区', 'Saved in this workspace', helpers => h(DesktopDrafts, { helpers, kinds: ['note'] })],
-            discussions: ['knowledge', '安排、议题与承诺', 'Meetings, topics and commitments', helpers => h(HomeMeetings, { helpers })],
+            notes: ['knowledge', '保存在当前工作区', 'Saved in this workspace', ({ drafts }) => h(DesktopDrafts, { ...drafts, kinds: ['note'] })],
+            discussions: ['knowledge', '安排、议题与承诺', 'Meetings, topics and commitments', ({ home }) => h(HomeMeetings, home.meetings)],
             preferences: ['setup', '个人偏好、通知和隐私', 'Personal settings, delivery and privacy', helpers => h(PreferencesDetail, { helpers })],
         };
         function manualPage(id) {
@@ -6509,7 +6529,7 @@ window.__ModuleLoader__.load({
 
         function navigationEntry(id) {
           if (id === 'scenarios') return { id, cat: 'setup', title: ['按目标配置', 'Set up by goal'], sub: ['只准备需要的功能', 'Choose what you need'],
-            detail: helpers => helpers.workspace ? h(ScenarioSetup, { key: helpers.state.workspaceBinding + helpers.workspace.configVersion, helpers }) : null };
+            detail: helpers => helpers.workspace ? h(ScenarioSetup, { ...helpers.scenarios, key: helpers.state.workspaceBinding + helpers.workspace.configVersion }) : null };
           if (id === 'applications') return { id, cat: 'setup', title: ['应用连接', 'App connections'], sub: ['按需连接和修复', 'Connect or repair'],
             detail: helpers => helpers.workspace ? h(Applications, { key: helpers.state.workspaceBinding + helpers.workspace.configVersion, helpers }) : null };
           return CARDS.find(c => c.id === id) || manualPage(id);
@@ -6635,7 +6655,7 @@ window.__ModuleLoader__.load({
         const meetingButton = (id, symbol, label, onClick, disabled = false, className = '') =>
           h('button', { type: 'button', 'data-testid': 'meeting-' + id, className, disabled, onClick }, icon(symbol), label);
 
-        function MeetingDraft({ card, kind, close, helpers }) {
+        function MeetingDraft({ card, kind, close, draftBinding, compose, openRobot }) {
           const input = React.useRef(null), [notice, setNotice] = React.useState('');
           React.useEffect(() => { input.current?.focus(); }, [kind]);
           const reference = card && L(`安排 ${card.meetingId}（版本 ${card.revision}）`, `Meeting ${card.meetingId} (revision ${card.revision})`);
@@ -6654,7 +6674,7 @@ window.__ModuleLoader__.load({
               h('textarea', { ref: input, readOnly: true, rows: 3, value: draft, 'data-testid': 'meeting-draft' })),
             h('div', { className: 'pa24-row' },
               meetingButton('copy', 'note', L('复制草稿', 'Copy draft'), copy),
-              draftHandoff(helpers, draft) || meetingButton('chat', 'chat', L('打开对话', 'Open chat'), helpers.openRobot),
+              draftHandoff(draftBinding, compose, draft) || meetingButton('chat', 'chat', L('打开对话', 'Open chat'), openRobot),
               meetingButton('close', 'close', L('关闭草稿', 'Close draft'), close)),
             h('p', { role: 'status', className: 'pa24-meta' }, notice === 'copied' ? L('已复制。请在对话中粘贴、检查后发送。', 'Copied. Paste into chat, check, then send.')
               : notice === 'manual' ? L('请手动复制草稿。', 'Please copy the draft manually.') : L('尚未发送，请在对话中核对。', 'Nothing sent. Review the draft in chat.')));
@@ -6684,7 +6704,7 @@ window.__ModuleLoader__.load({
             h('p', { className: 'pa24-meta' }, L('这里只整理线索，不会新增、分派或完成待办。', 'This review does not create, assign or close tasks.')));
         }
 
-        function MeetingCard({ helpers, card, settle, saving, draft }) {
+        function MeetingCard({ openRuns, openApps, card, settle, saving, draft }) {
           const { state, action, previous, timeZone, workId, delivery } = card;
           const pending = state === 'pending', blocked = state === 'blocked', cancelling = action === 'calendar_cancel';
           const expired = blocked && card.reason === 'expired';
@@ -6694,7 +6714,7 @@ window.__ModuleLoader__.load({
           const range = value => new Intl.DateTimeFormat(displayLocale(), { timeZone, dateStyle: 'medium', timeStyle: 'short', hour12: false })
             .formatRange(new Date(value.start), new Date(value.end));
           const operation = cancelling ? L('取消整场会议', 'Cancel the entire meeting') : action === 'calendar_update' ? L('改期', 'Reschedule') : L('添加到日历', 'Add to calendar');
-          const showHistory = id => helpers.openRuns({ kind: 'work', range: 'all', workId: id }, null, id);
+          const showHistory = id => openRuns({ kind: 'work', range: 'all', workId: id }, null, id);
           const notifications = { none: L('暂无通知记录', 'No notification recorded'), pending: L('通知待发送', 'Notification pending'), delivered: L('通知已送达', 'Notification delivered'),
             failed: L('通知未送达', 'Notification not delivered'), unknown: L('通知送达待核对', 'Notification delivery unverified') };
           return h('article', { 'data-testid': 'meeting-card', 'data-revision': card.revision },
@@ -6717,7 +6737,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'pa24-row pa24-planning-actions' },
               pending && meetingButton('confirm', 'check', L(`确认${operation}`, `Confirm · ${operation}`), () => settle('confirm'), saving || !card.confirmationId),
               expired && meetingButton('change', 'chat', L('重新预览', 'Preview again'), draft(cancelling ? 'cancel' : 'change'), saving),
-              blocked && !expired && meetingButton('access', 'plug', L('检查应用授权', 'Check app access'), () => helpers.openApps(card.platform), saving),
+              blocked && !expired && meetingButton('access', 'plug', L('检查应用授权', 'Check app access'), () => openApps(card.platform), saving),
               changeable && meetingButton('change', 'clock', L('调整时间', 'Change time'), draft('change'), saving),
               changeable && !pending && meetingButton('cancel', 'close', L('预览取消会议', 'Preview cancellation'), draft('cancel'), saving),
               (pending || blocked) && card.confirmationId && meetingButton('dismiss', 'close', L('撤回预览', 'Withdraw preview'), () => settle('dismiss'), saving),
@@ -6741,8 +6761,7 @@ window.__ModuleLoader__.load({
           return card.state !== 'pending' || !!(card.name && card.calendarName && card.confirmationId && card.summary);
         }
 
-        function HomeMeetings({ helpers }) {
-          const binding = helpers.state.workspaceBinding, offline = helpers.offline;
+        function HomeMeetings({ binding, draftBinding, compose, offline, refresh, openApps, openRobot, openRuns }) {
           const [items, setItems] = React.useState(null), [selected, select] = React.useState('');
           const [error, setError] = React.useState(null), [saving, setSaving] = React.useState(false);
           const [draft, setDraft] = React.useState(null), [outdated, setOutdated] = React.useState(false);
@@ -6797,59 +6816,70 @@ window.__ModuleLoader__.load({
                   [row.name, row.goal, row.state !== 'blocked' && date(row.start, row.timeZone), row.reason === 'expired' ? L('预览已过期', 'Preview expired') : L(...meetingStates[row.state])].filter(Boolean).join(' · ')))),
                 meetingButton('start', 'chat', L('安排讨论', 'Plan discussion'), startDraft('start'), saving || offline || !items),
                 meetingButton('refresh', 'refresh', error || offline ? L('重试', 'Retry') : L('刷新安排', 'Refresh meetings'),
-                  () => offline ? void helpers.refresh().catch(() => {}) : void load(true), saving, 'pa24-quiet'))),
+                  () => offline ? void refresh().catch(() => {}) : void load(true), saving, 'pa24-quiet'))),
             offline ? h('p', { role: 'alert' }, L('连接已断开。恢复后请核对这次安排。', 'Offline. Check the meeting after reconnecting.'))
               : error ? h('div', { role: 'alert' }, L('暂时无法核对安排。请重试读取，避免重复办理。', 'Unable to verify the meeting. Reload before trying again.'),
                 (error.originalMessage || error.message) && h('details', null, h('summary', null, L('技术详情', 'Technical details')), h('pre', null, error.originalMessage || error.message)))
               : !items ? h('p', { role: 'status' }, L('正在读取安排…', 'Loading meetings…'))
-              : card ? h(MeetingCard, { helpers, card, settle, saving, draft: startDraft, key: version })
+              : card ? h(MeetingCard, { openApps, openRuns, card, settle, saving, draft: startDraft, key: version })
               : h('p', { className: 'pa24-muted' }, L('还没有安排。试试「安排明天下午的项目讨论，整理上次会议的未完成事项」。',
                 'No meetings yet. Try “Schedule a project discussion for tomorrow afternoon and list unfinished items from the last meeting.”')),
             !offline && card && outdated && h('p', { role: 'status' }, L('这份安排已更新。旧操作未提交，请核对当前版本。', 'This meeting changed. The previous action was not applied. Check the latest version.')),
             !offline && draft && (draft.kind === 'start' || draft.version === version)
-              && h(MeetingDraft, { card, kind: draft.kind, close: closeDraft, helpers }));
+              && h(MeetingDraft, { card, kind: draft.kind, close: closeDraft, draftBinding, compose, openRobot }));
         }
 
-        function HomeOverview(helpers) {
-          const { extra, tz } = helpers;
-          if (!helpers.workspace) {
-            const unavailable = helpers.state.setupState === 'unavailable';
+        function homeProps({ state, workspace, config, extra, tz, offline, compose, openRobot, button, openCalendar, openTodos,
+          openApps, openCard, openPlan, openRuns, openScenarios, refresh, refreshing }) {
+          const binding = state.workspaceBinding, draftBinding = desktopBinding(state);
+          const { calendar, todos, problem, runs, review } = homeData(extra);
+          return { binding, setupState: state.setupState, bound: !!workspace, sqlite: config?.storage === 'sqlite', tz,
+            openApps, openCard, openRuns, openScenarios,
+            agenda: { calendar, todos, problem, tz, refresh, refreshing, openCalendar, openTodos, openRuns },
+            attention: { runs, review, loading: key => problem(key) || (extra[key] === undefined ? L('正在读取…', 'Loading…') : '') },
+            planning: { snapshot: extra.workPlanning, error: extra._errors?.calendar, status: extra._status, tz, draftBinding, compose, openRobot, button },
+            meetings: { binding, draftBinding, compose, offline, refresh, openApps, openRobot, openRuns },
+            assistant: { rawRuns: extra.runs, rawPlans: extra.plans, status: extra._status, errors: extra._errors, tz, openRuns, openPlan, openCard } };
+        }
+
+        function HomeOverview({ binding, setupState, bound, sqlite, tz, agenda, planning, meetings, assistant, attention,
+          beginGuide, openApps, openCard, openRuns, openScenarios }) {
+          if (!bound) {
+            const unavailable = setupState === 'unavailable';
             return h('section', { className: 'pa24-home', 'data-testid': 'home-overview' },
               empty('folder', 'amber', unavailable ? L('助理暂不可用', 'Assistant unavailable') : L('恢复你的工作区', 'Recover your workspace'),
                 unavailable ? L('正在准备服务。如果仍未就绪，请刷新或检查服务状态。', 'Preparing the service. Refresh or check its status if this continues.')
                   : L('请选择原来的文件夹，找回之前的设置和记录。', 'Choose your previous folder to recover your settings and records.'),
-                h('button', { type: 'button', className: 'pa24-primary', 'data-testid': 'install-recovery', onClick: () => helpers.openCard(unavailable ? 'healthcheck' : 'workspace') },
+                h('button', { type: 'button', className: 'pa24-primary', 'data-testid': 'install-recovery', onClick: () => openCard(unavailable ? 'healthcheck' : 'workspace') },
                   unavailable ? L('查看服务状态', 'Check service status') : L('选择原文件夹', 'Choose original folder'))));
           }
-          const { calendar, todos, runs, review, problem } = homeData(extra);
-          const loading = key => problem(key) || (extra[key] === undefined ? L('正在读取…', 'Loading…') : '');
+          const { runs, review, loading } = attention;
           const reviewDetail = review?.counts;
           return h('section', { className: 'pa24-home', 'data-testid': 'home-overview' },
             h('section', { className: 'pa24-home-hero' }, h(StartLandscape),
               h('div', null, h('p', { className: 'pa24-home-date' }, dayText(new Date(), tz || 'Asia/Shanghai'), ' · ', tz || 'Asia/Shanghai'),
                 h('h2', null, L('今天，先处理重要的事', 'Focus on what matters today'))),
               h('div', { className: 'pa24-row' },
-                helpers.state.setupState === 'ready' && h('button', { type: 'button', 'data-testid': 'quick-open', onClick: helpers.beginGuide }, icon('play'), L('快速开始', 'Quick start')),
-                h('button', { type: 'button', 'data-testid': 'home-apps', onClick: () => helpers.openApps() }, icon('plug'), L('应用连接', 'Connected apps')),
-                h('button', { type: 'button', 'data-testid': 'home-scenarios', onClick: () => helpers.openScenarios() }, icon('blocks'), L('按目标配置', 'Set up by goal')))),
+                setupState === 'ready' && h('button', { type: 'button', 'data-testid': 'quick-open', onClick: beginGuide }, icon('play'), L('快速开始', 'Quick start')),
+                h('button', { type: 'button', 'data-testid': 'home-apps', onClick: () => openApps() }, icon('plug'), L('应用连接', 'Connected apps')),
+                h('button', { type: 'button', 'data-testid': 'home-scenarios', onClick: () => openScenarios() }, icon('blocks'), L('按目标配置', 'Set up by goal')))),
             h('div', { className: 'pa24-home-priorities' },
-              h(HomeWorkPlanning, { helpers, key: helpers.state.workspaceBinding }),
+              h(HomeWorkPlanning, { ...planning, key: binding }),
               h('section', { className: 'pa24-card pa24-home-kpis', 'aria-label': L('需要你处理', 'Needs your attention') },
                 h('h2', null, icon('check'), L('需要你处理', 'Needs your attention')),
                 h(HomeMetric, { name: 'chat', label: L('待我处理交办', 'Work awaiting me'), value: runs?.waiting_work,
                   detail: loading('runs') || (runs?.failed_work ? L(`另有 ${runs.failed_work} 项异常交办`, `${runs.failed_work} failed work item(s)`) : ''),
-                  onClick: () => helpers.openRuns({ kind: 'work', range: 'all', includeUnresolved: true, attention: 'waiting' }), tone: 'violet', testId: 'home-metric-work' }),
+                  onClick: () => openRuns({ kind: 'work', range: 'all', includeUnresolved: true, attention: 'waiting' }), tone: 'violet', testId: 'home-metric-work' }),
                 h(HomeMetric, { name: 'note', label: L('待审笔记与资料', 'Notes and materials to review'), value: review?.count,
                   detail: loading('review') || [reviewDetail?.returned && L(`退回 ${reviewDetail.returned}`, `${reviewDetail.returned} returned`),
                     reviewDetail?.needs_rereview && L(`需重审 ${reviewDetail.needs_rereview}`, `${reviewDetail.needs_rereview} to review again`),
                     reviewDetail?.verificationUnknown && L(`核验异常 ${reviewDetail.verificationUnknown}`, `${reviewDetail.verificationUnknown} unknown`)].filter(Boolean).join(' · '),
-                  onClick: () => helpers.openCard('review'), tone: 'amber', testId: 'home-metric-review' }),
+                  onClick: () => openCard('review'), tone: 'amber', testId: 'home-metric-review' }),
                 h(HomeMetric, { name: 'alert', label: L('需核对的运行', 'Unresolved runs'), value: runs?.unresolved,
                   detail: loading('runs') || (runs?.unresolved_events ? L(`另有 ${runs.unresolved_events} 个未执行事件`, `${runs.unresolved_events} unexecuted event(s)`) : ''),
-                  onClick: () => helpers.openRuns({ kind: 'runs', range: 'all', includeUnresolved: true, attention: 'unresolved' }), tone: 'amber', testId: 'home-metric-runs' }))),
-            helpers.config?.storage === 'sqlite' && helpers.state.workspaceBinding && h(HomeMeetings, { helpers, key: 'meetings:' + helpers.state.workspaceBinding }),
-            h('div', { className: 'pa24-home-boards' }, h(HomeCalendarBoard, { data: calendar, error: problem('calendar'), helpers }), h(HomeTodoBoard, { data: todos, error: problem('todos'), helpers })),
-            h(HomeAssistantStatus, { helpers, key: helpers.state.workspaceBinding }));
+                  onClick: () => openRuns({ kind: 'runs', range: 'all', includeUnresolved: true, attention: 'unresolved' }), tone: 'amber', testId: 'home-metric-runs' }))),
+            sqlite && binding && h(HomeMeetings, { ...meetings, key: 'meetings:' + binding }),
+            h(HomeBoards, agenda), h(HomeAssistantStatus, { ...assistant, key: binding }));
         }
 
         function CardShell({ card, tier, label, manage, hidden, onToggleHidden, body, foot }) {
@@ -7145,10 +7175,10 @@ window.__ModuleLoader__.load({
           item.kind === 'note' ? L('已保存到本机', 'Saved locally') :
           item.kind === 'brief' ? L('草稿 · 尚未启用', 'Draft · Not enabled') :
           item.target ? L('草稿 · 待确认同步', 'Draft · Pending confirmation') : L('本地草稿 · 未同步', 'Local draft · Not synced');
-        const deskDestinations = (desktop, item) => (desktop.destinations || []).filter(row => item.target === row.platform &&
+        const deskDestinations = (destinations = [], item) => destinations.filter(row => item.target === row.platform &&
           row.domain === (item.kind === 'event' ? 'calendar' : 'todo'));
         function deskDestination(desktop, item) {
-          const targets = deskDestinations(desktop, item);
+          const targets = deskDestinations(desktop.destinations, item);
           return item.destinationId ? targets.find(row => row.id === item.destinationId) : targets.length === 1 ? targets[0] : null;
         }
         function deskTarget(desktop, item) {
@@ -7159,7 +7189,7 @@ window.__ModuleLoader__.load({
           if (item.kind === 'brief') return app + L('本人', ' · Your account');
           if (item.workId) return [app, item.destinationId].filter(Boolean).join(' · ');
           const destination = deskDestination(desktop, item);
-          const sameName = destination && deskDestinations(desktop, item).some(row => row.id !== destination.id && row.name === destination.name);
+          const sameName = destination && deskDestinations(desktop.destinations, item).some(row => row.id !== destination.id && row.name === destination.name);
           const label = destination ? destination.name + (sameName ? ' · ' + destination.id : '') :
             item.destinationId ? item.destinationId + L('（需重新核对）', ' (check again)') :
             item.kind === 'event' ? L('待核对目标日历', 'Check target calendar') : L('待核对目标清单', 'Check target task list');
@@ -7186,23 +7216,19 @@ window.__ModuleLoader__.load({
             after.join(' · ') || (end ? L('未指定', 'Not set') : L('移除草稿', 'Remove draft')));
         }
 
-        function DesktopChoice({ helpers }) {
-          const { desktop, change, offline, sending } = helpers;
-          const choice = desktop?.choice;
+        function DesktopChoice({ choice, difference, change, disabled }) {
           if (!choice) return null;
           return h('section', { className: 'pa24-desk-tip', 'data-testid': 'desktop-choice' },
             h('h3', null, L('你指的是哪一项？', 'Which one did you mean?')),
             h('p', null, L('选定前不会修改。可以说序号、名称或原时间。', 'Nothing has changed. Reply with a number, name or original time.')),
             choice.options.map(({ before, after }, index) => h('div', { key: before.id, style: { marginTop: 6 } },
-              deskButton(deskDifference(desktop, before, after, (index + 1) + '. '),
-                () => change('choose', { choiceId: choice.id, id: before.id }), { disabled: offline || sending, className: 'pa24-desk-option', 'data-testid': 'desk-option-' + (index + 1) }))),
-            deskButton(L('先不改', 'Cancel'), () => change('cancel', { choiceId: choice.id }), { disabled: offline || sending, className: 'pa24-quiet' }));
+              deskButton(difference(before, after, (index + 1) + '. '),
+                () => change('choose', { choiceId: choice.id, id: before.id }), { disabled, className: 'pa24-desk-option', 'data-testid': 'desk-option-' + (index + 1) }))),
+            deskButton(L('先不改', 'Cancel'), () => change('cancel', { choiceId: choice.id }), { disabled, className: 'pa24-quiet' }));
         }
-        function DesktopActions({ helpers }) {
-          const { desktop, change, offline, sending, failure, result } = helpers;
+        function DesktopActions({ desktop, change, disabled, failure, diagnostic, result, dismiss, openApps }) {
           const [decision, setDecision] = React.useState(null);
           const current = decision && desktop?.[decision.direction]?.id === decision.id ? decision.direction : null;
-          const disabled = offline || sending;
           const undo = L('撤销', 'Undo'), redo = L('重做', 'Redo');
           const act = (direction, confirmed = false) => {
             const step = desktop[direction];
@@ -7231,7 +7257,7 @@ window.__ModuleLoader__.load({
             : (last.origin === 'chat' ? 'Conversation' : 'Manual change') + ' · ' + last.itemIds.length + ' item(s)');
           return h(React.Fragment, null,
             failure && h('div', { className: 'pa24-desk-tip', role: 'alert' }, failure, ' ', L('刷新后核对最新状态。', 'Refresh to check the result.'),
-              deskDetails(helpers.diagnostic)),
+              deskDetails(diagnostic)),
             desktop && (desktop.undo || desktop.redo || desktop.choice || last) && h('div', { className: 'pa24-desk-actions' },
               h('strong', { role: 'status' }, desktop.choice ? L('有一项调整等你选择', 'Choose a target') :
                 last && (last.action === 'undo' ? L('已撤销 · ', 'Undone · ') : last.action === 'redo' ? L('已重做 · ', 'Redone · ') : '') + lastLabel),
@@ -7256,23 +7282,21 @@ window.__ModuleLoader__.load({
               deskDetails(preview.diagnostic),
               h('div', { className: 'pa24-row' }, preview.blocked
                 ? deskButton(L('核对环境与接入', 'Check connections'), () => {
-                  helpers.dismiss(); helpers.openApps(desktop.items.find(item => item.id === result.id)?.target);
+                  dismiss(); openApps(desktop.items.find(item => item.id === result.id)?.target);
                 })
                 : deskButton(L('确认办理', 'Confirm'), () => change('confirm', {
                 id: result.id, confirm: true, expectedRevision: result.state.revision, fingerprint: preview.fingerprint, requestId: preview.requestId
               }), { className: 'pa24-primary', disabled: disabled || result.state.revision !== desktop?.revision }),
-              deskButton(L('暂不办理', 'Cancel'), helpers.dismiss))),
+              deskButton(L('暂不办理', 'Cancel'), dismiss))),
             receipt && h('section', { className: 'pa24-desk-box pa24-desk-response', tabIndex: -1, role: 'status' },
               h('p', null, receipt.messages?.[locale] ?? receipt.message), h('p', { className: 'pa24-meta' }, [receipt.delivery && ({
                 delivered: L('已投递', 'Delivered'), pending: L('待投递', 'Delivery pending'), none: L('未投递', 'Not delivered'),
                 failed: L('投递失败', 'Delivery failed'), unknown: L('投递待核对', 'Check delivery'),
               })[receipt.delivery], receipt.operationId, receipt.objectId].filter(Boolean).join(' · ')),
               receipt.url && /^https:\/\//.test(receipt.url) && h('a', { href: receipt.url, target: '_blank', rel: 'noreferrer' }, L('打开原对象', 'Open original')),
-              deskButton(L('关闭', 'Close'), helpers.dismiss)));
+              deskButton(L('关闭', 'Close'), dismiss)));
         }
-        function DesktopDraft({ helpers, item, compact }) {
-          const { change, adjust, desktop, sending, offline } = helpers;
-          const disabled = sending || offline;
+        function DesktopDraft({ item, compact, revision, source, gaps, reviewBrief, destinations, disabled, change, adjust, open, openMorningDraft }) {
           const [edit, setEdit] = React.useState(null);
           const [openError, setOpenError] = React.useState('');
           const locked = !!(item.workId || item.planId);
@@ -7280,19 +7304,8 @@ window.__ModuleLoader__.load({
             ['title', 'date', 'time', ...(item.kind === 'event' ? ['end'] : [])];
           const names = { title: L('标题', 'Title'), date: L('日期', 'Date'), time: L('时间', 'Time'), end: L('结束', 'End'), body: L('正文', 'Text') };
           const status = deskStatus(item);
-          const source = item.sourceId && desktop.items.find(i => i.id === item.sourceId);
-          const reviewBrief = desktop.morningEditorIds?.includes(item.id);
-          const destinations = deskDestinations(desktop, item);
           const needsTarget = !locked && !item.done && item.target && ['todo', 'event'].includes(item.kind)
             && (destinations.length > 1 || item.destinationId && !destinations.some(d => d.id === item.destinationId));
-          const select = () => {
-            if (item.kind === 'access') helpers.openApps(item.target);
-            else if (item.planId) helpers.openPlan(item.planId);
-            else if (item.workId) helpers.openRuns({}, null, item.workId);
-            else helpers.openManual(({ note: 'notes', brief: 'brief', event: 'reminders', todo: 'work' })[item.kind],
-              { desktopId: item.id }, item.kind);
-            setTimeout(() => document.getElementById('desk-' + item.id)?.scrollIntoView({ block: 'center' }), 0);
-          };
           return h('article', { className: 'pa24-desk-item', 'data-testid': 'desktop-item-' + item.kind, id: 'desk-' + item.id },
             h('div', { className: 'pa24-row pa24-between' },
               h('span', { className: 'pa24-desk-sub' }, deskKind(item.kind), item.target && ' · ' + (item.target === 'feishu' ? L('飞书', 'Feishu') : L('企微', 'WeCom'))),
@@ -7300,7 +7313,7 @@ window.__ModuleLoader__.load({
             h('strong', null, deskLabel(item)),
             item.defaultMinutes && h('p', { className: 'pa24-meta' }, L('已用你的默认会议时长 ', 'Using your default duration of '),
               item.defaultMinutes, L(' 分钟', ' minutes')),
-            desktop.gaps?.filter(row => row.id === item.id).map(row => h('p', { key: row.reason, className: 'pa24-desk-tip' }, technicalText(row.reason))),
+            gaps?.map(row => h('p', { key: row.reason, className: 'pa24-desk-tip' }, technicalText(row.reason))),
             !compact && item.body && h('p', { className: 'pa24-note' }, item.body),
             !compact && item.quote && h('details', null, h('summary', null, L('查看原文', 'View original')), h('p', { className: 'pa24-note' }, item.quote)),
             source && h('p', { className: 'pa24-meta' }, L('来源 · ', 'Source · '), source.title),
@@ -7310,7 +7323,7 @@ window.__ModuleLoader__.load({
                 h('option', { value: '', disabled: true }, L('选择后仍需核对预览', 'Select, then review the preview')),
                 destinations.map(row => h('option', { key: row.id, value: row.id }, row.name + ' · ' + row.id)))),
             !locked && reviewBrief ? h('div', { className:'pa24-row' },
-              deskButton(L('核对晨报草稿','Review morning draft'), () => helpers.openMorningDraft(item.id).catch(e => setOpenError(technicalText(e.message))), { disabled }),
+              deskButton(L('核对晨报草稿','Review morning draft'), () => openMorningDraft(item.id).catch(e => setOpenError(technicalText(e.message))), { disabled }),
               openError && h('p',{ role:'alert' },openError))
             : edit ? h('form', { onSubmit: async e => {
               e.preventDefault();
@@ -7321,8 +7334,8 @@ window.__ModuleLoader__.load({
               h('button', { type: 'submit', disabled: disabled || !Object.keys(edit.patch).length }, L('保存修改', 'Save changes')),
               deskButton(L('取消', 'Cancel'), () => setEdit(null)))
             : h('div', { className: 'pa24-row' },
-              (compact || locked || item.kind === 'access') && deskButton(L('查看详情', 'Details'), select),
-              !locked && item.kind !== 'access' && deskButton(L('微调', 'Edit'), () => setEdit({ original: item, revision: desktop.revision, patch: {} }), { disabled }),
+              (compact || locked) && deskButton(L('查看详情', 'Details'), () => open(item)),
+              !locked && deskButton(L('微调', 'Edit'), () => setEdit({ original: item, revision, patch: {} }), { disabled }),
               !locked && item.kind === 'todo' && deskButton(item.done ? L('恢复待办', 'Reopen') : L('标为完成', 'Done'), () => adjust(item, { done: !item.done }), { disabled }),
               item.kind === 'note' && deskButton(L('提取为待办草稿', 'Draft a todo'), () => change('extract', { id: item.id }), { disabled }),
               !locked && (item.kind === 'brief' || item.target && ['todo', 'event'].includes(item.kind)) && !item.done &&
@@ -7330,24 +7343,25 @@ window.__ModuleLoader__.load({
                   { disabled: disabled || !!needsTarget && !destinations.some(d => d.id === item.destinationId) }),
               locked && deskButton(L('核对回执', 'Check receipt'), () => change('inspect', { id: item.id }), { disabled })));
         }
-        function DesktopDrafts({ helpers, kinds, compact }) {
-          const { desktop } = helpers;
-          const items = desktop?.items.filter(item => kinds.includes(item.kind)) || [];
+        function DesktopDrafts({ items, revision, destinations, gaps, morningEditorIds, failure, offline, disabled, change, adjust, open, openMorningDraft, kinds, compact }) {
+          const visible = items?.filter(item => kinds.includes(item.kind));
           const notes = kinds.length === 1 && kinds[0] === 'note';
-          if (!desktop) return h('p', { role: helpers.failure || helpers.offline ? 'alert' : 'status', className: 'pa24-meta' },
-            helpers.failure || (helpers.offline ? L('连接中断，恢复后请刷新。', 'Offline. Refresh when reconnected.') :
+          if (!visible) return h('p', { role: failure || offline ? 'alert' : 'status', className: 'pa24-meta' },
+            failure || (offline ? L('连接中断，恢复后请刷新。', 'Offline. Refresh when reconnected.') :
               L('正在读取本地交办记录…', 'Loading local items…')));
-          if (!items.length && !notes) return null;
+          if (!visible.length && !notes) return null;
           return h('section', { className: 'pa24-desk-box' },
             h('h2', null, notes ? L('本地笔记', 'Local notes') : L('交办记录', 'Delegated items')),
-            !items.length && h('p', null, L('还没有本地笔记。回到交办，说“记一条笔记”。', 'No notes yet. Ask me to take a note.')),
-            items.map(item => h(DesktopDraft, { key: item.id, item, helpers, compact })));
+            !visible.length && h('p', null, L('还没有本地笔记。回到交办，说“记一条笔记”。', 'No notes yet. Ask me to take a note.')),
+            visible.map(item => h(DesktopDraft, { key: item.id, item, compact, revision, change, adjust, open, openMorningDraft, disabled,
+              source: item.sourceId && items.find(row => row.id === item.sourceId),
+              gaps: gaps?.filter(row => row.id === item.id), reviewBrief: morningEditorIds?.includes(item.id),
+              destinations: deskDestinations(destinations, item) })));
         }
-        function DesktopPurposes({ helpers, detail }) {
-          const { desktop, openApps } = helpers;
-          if (!desktop?.items.length) return null;
+        function DesktopPurposes({ items, openApps }) {
+          if (!items?.length) return null;
           return ['feishu', 'wecom'].map(target => {
-            const rows = desktop.items.filter(item => item.target === target && !item.workId && !item.planId);
+            const rows = items.filter(item => item.target === target && !item.workId && !item.planId);
             if (!rows.length) return null;
             const app = target === 'feishu' ? L('飞书', 'Feishu') : L('企微', 'WeCom');
             const paused = rows.some(item => item.kind === 'access' && item.paused);
@@ -7361,7 +7375,7 @@ window.__ModuleLoader__.load({
                 ? L('机器人仅单向推送，不接收聊天。日程、待办需另行指定。', 'The bot only pushes messages. Calendar and task access are separate.')
                 : L('本人登录核验身份。未指定的日历、待办不会写入。', 'Sign in to verify identity. No other calendars or tasks will be changed.')),
               h('p', { className: 'pa24-meta' }, L('稍后再接，保留本地草稿。连接后仍须确认同步或启用计划。', 'Drafts stay local. Connecting does not sync data or enable a plan.')),
-              !detail && deskButton(L('查看接入进度', 'View connection progress'), () => openApps(target)));
+              openApps && deskButton(L('查看接入进度', 'View connection progress'), () => openApps(target)));
           });
         }
 
@@ -7405,18 +7419,17 @@ window.__ModuleLoader__.load({
           if (step.title === 'weixin') return L('本人私聊核验，可稍后连接','Check your own direct chat. You can defer.');
           return L('先核对本人身份，不读取日程或待办','Check identity only. No calendar or task reads.');
         }
-        function GoalPreview({ preview, helpers, cancel, commit, data }) {
-          const disabled = helpers.sending || helpers.offline;
+        function GoalPreview({ preview, assessed, scopeText, disabled, cancel, commit, data }) {
           return h('section', { className:'pa24-desk-box','data-testid':'goal-preview',tabIndex:-1 },
             h('h2', {id:'desk-title'}, L('这样安排，可以吗？','Does this look right?')),
             h('p',{className:'pa24-muted'},preview.text),
-            assessGoal(helpers, preview.steps, data).map(({item:step, done, pending, feishuDelivery, priorPause}) => {
+            assessed.map(({item:step, done, pending, feishuDelivery, priorPause}) => {
               const access = step.kind === 'goal' && data?.access?.find(row => row.platform === 'wecom' && row.domain === step.title);
               return h('div',{key:step.id,className:'pa24-desk-item'},
                 h('div',null,h('strong',null,goalName(step)),goalConnection(step) && h('small',{className:'pa24-muted'},' · ',
                   priorPause ? L('原接入已暂缓','Previous setup deferred') : done ? L('沿用已核验项','Already verified') : step.paused ? L('已暂缓','Deferred')
                     : pending ? L('待核对回执','Check receipt') : L('需核对，可暂缓','Review or defer'))),
-                h('p',null,goalScope(step, feishuDelivery, helpers.desktop)),
+                h('p',null,scopeText(step, feishuDelivery)),
                 step.kind === 'note' && h('p',{style:{whiteSpace:'pre-wrap'}},step.body),
                 access && h('small',{className:'pa24-muted'},accessReason(access)));
             }),
@@ -7437,7 +7450,6 @@ window.__ModuleLoader__.load({
           return assessGoal(helpers, group, data, delivery);
         }
         function assessGoal({desktop, state, config}, group, data, delivery) {
-          const verified = key => data?.proofs?.[key]?.state === 'verified';
           const feishuDelivery = group.some(row => row.kind === 'brief' && row.target === 'feishu');
           const steps = group.map(item => {
             // A local draft's title is owner text, never a connector key.
@@ -7445,13 +7457,13 @@ window.__ModuleLoader__.load({
             const key = goalKey(item), service = goalService(item);
             const priorPause = item.kind === 'goal' && desktop.items.some(row =>
               row.kind === 'access' && row.paused && row.target === key);
-            const platform = service === 'feishuRead' ? 'feishu' : service;
+            const platform = service === 'feishuRead' ? 'feishu' : service === 'wecomRead' ? 'wecom' : service;
+            const evidence = connectionEvidence(data, platform, config, state.transport);
             const proof = goalEvidence(desktop.wecomRead?.[key],item.sourceId);
-            const read = !(item.sourceOnly && data?.changed) && proof?.state === 'verified' && proof.result;
+            const read = !evidence.changed && proof?.state === 'verified' && proof.result;
             const sample = desktop.goalProofs?.[item.sourceId]?.[key];
             const messaging = service === 'weixin' || service === 'feishu' && feishuDelivery;
-            const message = messaging ? data?.messages?.[platform] : null, reply = message?.reply;
-            const answered = !message?.simulated && ['accepted','owner'].includes(reply?.state) && !!reply.receivedAt;
+            const reply = messaging ? evidence.reply : undefined;
             const domain = item.sourceOnly ? key : service === 'feishuRead' ? key.slice(7) : null;
             const access = domain ? data?.access?.filter(row => row.platform === platform && row.domain === domain) || [] : [];
             let done = false, reason = proof?.reason;
@@ -7460,23 +7472,20 @@ window.__ModuleLoader__.load({
             else if (service === 'wecomRead') done = !!read?.complete;
             else if (key === 'weixin') {
               const wx = state.weixin;
-              done = !!wx?.binding?.enabled && wx.phase === 'polling' && !!wx.binding.session_ready && answered;
-            } else if (key === 'wecom') done = !data?.changed && verified('wecom.identity');
+              done = !!wx?.binding?.enabled && wx.phase === 'polling' && !!wx.binding.session_ready && evidence.answered;
+            } else if (key === 'wecom') done = evidence.usable;
             else if (key === 'feishu') {
-              const connected = config?.mode === 'feishu' && state.transport?.connected && state.transport.name !== 'fake';
-              done = !data?.feishuChanged && verified('feishu.identity') && verified('feishu.application')
-                && (!feishuDelivery || connected && message?.credentials && answered);
+              done = evidence.usable && (!feishuDelivery || evidence.connected && evidence.credentials && evidence.answered);
               if (reply?.state === 'stale') reason = 'expired';
             }
             else if (domain) {
-              const changed = platform === 'feishu' ? data?.feishuChanged : data?.changed;
               const ready = access.length > 0 && access.every(r => r.sourceId && r.reason === 'ready' && r.sourceState === 'verified' && r.checkedAt);
-              done = !changed && (ready || item.sourceOnly && !!read?.complete);
+              done = !evidence.changed && (ready || item.sourceOnly && !!read?.complete);
               reason ||= access.find(r => r.reason !== 'ready')?.reason;
             } else done = sample?.state === (key === 'voice' ? 'generated' : 'read');
             const pending = plan?.pending || ['pending','unknown'].includes(reply?.state);
-            const blocked = plan && (!plan.active || plan.failed) || proof?.state === 'blocked' || reason === 'changed' || data?.[platform === 'feishu' ? 'feishuChanged' : 'changed'] && ['wecom','feishu'].includes(platform);
-            return { item, platform, read, reply, access, sample, pending, feishuDelivery, priorPause, done: !item.paused && !priorPause && done,
+            const blocked = plan && (!plan.active || plan.failed) || proof?.state === 'blocked' || reason === 'changed' || evidence.changed;
+            return { item, platform, read, reply, access, sample, pending, feishuDelivery, priorPause, changed: evidence.changed, done: !item.paused && !priorPause && done,
               status:item.paused ? L('已暂缓','Deferred') : priorPause ? L('原接入已暂缓','Previous setup deferred')
                 : done && item.sourceOnly && read?.complete ? L('已核对一次','One-time check complete')
                 : done ? item.planId ? L('已关联计划','Scheduled') : L('已核对','Verified')
@@ -7490,8 +7499,8 @@ window.__ModuleLoader__.load({
           }
           return steps;
         }
-        function GoalProgress({ helpers, steps, select, inspect, selected }) {
-          const ids = [...new Map(helpers.desktop.items.filter(goalMember).map(row => [row.sourceId, row.quote]))];
+        function GoalProgress({ items, adjust, disabled, openPlan, tz, steps, select, inspect, selected }) {
+          const ids = [...new Map(items.filter(goalMember).map(row => [row.sourceId, row.quote]))];
           const count = steps.filter(step => step.done).length;
           return h('section', { className:'pa24-desk-column pa24-steps','data-testid':'goal-progress' },
             h('h3',null,L('本次进度','Request progress'),' · ',count,' / ',steps.length),
@@ -7501,37 +7510,37 @@ window.__ModuleLoader__.load({
               ids.map(([id,quote]) => h('option',{value:id,key:id},quote))),
             steps.map(({item,read,done,next,status,sample}) => h('details',{key:item.id},
               h('summary',{'aria-current':next?'step':undefined},icon(done?'check':next?'arrow':'clock',{width:15,height:15}),' ',goalName(item),' · ',status),
-              read && h('p',null,sourceLabel(read.source),' · ',date(read.checkedAt,helpers.tz)),
-              sample && h('p',null,date(sample.checkedAt,helpers.tz)),
-              item.planId && deskButton(L('查看原计划','Open schedule'),() => helpers.openPlan(item.planId)),
+              read && h('p',null,sourceLabel(read.source),' · ',date(read.checkedAt,tz)),
+              sample && h('p',null,date(sample.checkedAt,tz)),
+              item.planId && deskButton(L('查看原计划','Open schedule'),() => openPlan(item.planId)),
               !next && !item.paused && deskButton(L('查看这一步','View step'),() => inspect(item.id)),
               goalConnection(item) && !done && h('div',null,
                 h('p',null,item.kind === 'access' ? accessDeferral() : L('暂缓只跳过这一步，不改变账号和其他事项。','Deferring skips only this step. Other items are unchanged.')),
                 deskButton(item.paused ? L('继续','Resume') : L('暂缓','Defer'),
-                  async () => { if (await helpers.adjust(item,{paused:!item.paused})) inspect(null); },
-                  {disabled:helpers.offline || helpers.sending,'data-testid':'goal-toggle-'+goalKey(item)})))),
+                  async () => { if (await adjust(item,{paused:!item.paused})) inspect(null); },
+                  {disabled,'data-testid':'goal-toggle-'+goalKey(item)})))),
             deskButton(selected ? L('返回当前步骤','Back to current step') : L('返回原交办','Return to request'),() => inspect(null)));
         }
-        function ConnectionStep({ helpers, step, links, brief, inspect }) {
+        function ConnectionStep({ step, links, brief, inspect, morning, wecom, sample, openApps, checkVoice, observe, disabled:blocked }) {
           const {item,reply,access,platform} = step, key = goalKey(item), service = goalService(item);
           const {data,check,busy,wait} = links;
-          const disabled = helpers.offline || helpers.sending || !!busy;
+          const disabled = blocked || !!busy;
           if (step.priorPause) return h('div',null,
             h('p',null,L('请先在原接入卡片上选择「继续接入」。本次交办不会自动恢复账号。',
               'Choose Resume setup on the original connection card. This request does not resume the account.')),
-            deskButton(L('查看原接入','Review original setup'),() => helpers.openApps(platform),{className:'pa24-primary'}));
-          if (service === 'wecomRead') return h(WecomRead,{helpers,service:key,goalId:item.sourceId,receiptsOnly:step.done});
+            deskButton(L('查看原接入','Review original setup'),() => openApps(platform),{className:'pa24-primary'}));
+          if (service === 'wecomRead' && !step.changed) return h(WecomRead,{...wecom,service:key,goalId:item.sourceId,receiptsOnly:step.done});
           if (key === 'weixin') return h('div',null,
             h('p',null,!reply || reply.state === 'no_activity' || reply.state === 'stale'
               ? L('用本人微信私聊发送「连上了吗」，等收到回复后核对收发记录。','Send “连上了吗” from your private WeChat chat, then check the original reply receipt.')
               : L('请核对当前微信绑定、原消息与回复回执，无需重复发送。','Check the current WeChat binding, original message and reply receipt. No need to resend.')),
-            deskButton(L('核对个人微信','Review WeChat'),() => helpers.openApps('weixin'),{className:'pa24-primary'}));
-          if (key === 'voice') return brief ? h(MorningPreview,{helpers,item:brief,voiceStep:true,voiceItem:item,inspect}) :
-            deskButton(L('检查语音服务','Check voice service'),() => helpers.openPreferences('voice'));
+            deskButton(L('核对个人微信','Review WeChat'),() => openApps('weixin'),{className:'pa24-primary'}));
+          if (key === 'voice') return brief ? h(MorningPreview,{...morning,item:brief,voiceStep:true,voiceItem:item,inspect}) :
+            deskButton(L('检查语音服务','Check voice service'),checkVoice);
           if (!data) return wait;
-          if (service === 'sample') return h(ApplicationSample,{key:data.configVersion,helpers,data,app:key,goalId:item.sourceId,refreshing:links.refreshing});
+          if (service === 'sample') return h(ApplicationSample,{key:data.configVersion,...sample,data,app:key,goalId:item.sourceId,refreshing:links.refreshing});
           const component = data.components?.[platform]?.state || data.connectors?.[platform];
-          const changed = platform === 'feishu' ? data.feishuChanged : data.changed;
+          const { changed } = step;
           const setup = h('div',{className:'pa24-desk-column'},
             h('p',null,component === 'missing' ? L('先在 DSH 插件页添加官方组件。','Add the official plugin in DSH first.') :
               component === 'pending' ? L('已安装，等待 DSH 加载。无需重复安装。','Installed. Wait for DSH to load it.') :
@@ -7544,13 +7553,13 @@ window.__ModuleLoader__.load({
               ? L('请核对原消息的回复回执，无需重复发送。','Review the original reply receipt. Do not resend.')
               : L('连接机器人后，用本人飞书私聊核对收发记录。','After connecting the bot, verify the reply to your own direct message in Feishu.')),
             h('div',{className:'pa24-row'},
-              deskButton(L('核对账号与授权','Check account and access'),() => helpers.openApps(platform),{className:'pa24-primary'}),
+              deskButton(L('核对账号与授权','Check account and access'),() => openApps(platform),{className:'pa24-primary'}),
               platform === 'wecom' && deskButton(L('核验真人和机器人','Verify account and bot'),() => check('wecom.identity'),{disabled}),
-              deskButton(L('返回后复核','Recheck after returning'),() => {links.reload(); void helpers.observe();},{disabled})));
-          return item.sourceOnly && !changed ? h(WecomRead,{ helpers, service:key, goalId:item.sourceId,
+              deskButton(L('返回后复核','Recheck after returning'),() => {links.reload(); void observe();},{disabled})));
+          return item.sourceOnly && !changed ? h(WecomRead,{ ...wecom, service:key, goalId:item.sourceId,
             sourceSetup:setup, receiptsOnly:!!step.read?.complete }) : setup;
         }
-        function CurrentGoal({ helpers, steps, links, selected, inspect, setDelivery }) {
+        function CurrentGoal({ scopeText, adjust, disabled, connection, steps, links, selected, inspect, setDelivery }) {
           const step = steps.find(row => row.item.id === selected && !row.item.paused) || steps.find(row => row.next);
           const next = step?.item, brief = steps.find(row => row.item.kind === 'brief')?.item;
           return h('section',{className:'pa24-desk-box',id:'pa24-active-goal',tabIndex:-1,'data-testid':'goal-current'},
@@ -7559,27 +7568,26 @@ window.__ModuleLoader__.load({
               h('p',{className:'pa24-meta'},L('已收到本人私聊，平台已接收回复，无法确认本人已读。','Your message arrived. The platform accepted the reply. Reading is unconfirmed.')),
             selected && deskButton(L('返回当前步骤','Back to current step'),() => inspect(null)),
             next ? h(React.Fragment,null,h('h3',null,step.status,' · ',deskLabel(next)),
-              h('p',{className:'pa24-muted'},goalScope(next,step.feishuDelivery,helpers.desktop)),
-              next.kind !== 'brief' && h(ConnectionStep,{key:next.id,helpers,step,links,brief,inspect}),
+              h('p',{className:'pa24-muted'},scopeText(next,step.feishuDelivery)),
+              next.kind !== 'brief' && h(ConnectionStep,{key:next.id,...connection,step,links,brief,inspect}),
               next.kind === 'access' && !step.done && h('p',{className:'pa24-muted'},accessDeferral()),
               goalConnection(next) && !step.done && deskButton(L('稍后连接','Connect later'),async () => {
-                if (await helpers.adjust(next,{paused:true})) inspect(null);
-              },{disabled:helpers.sending || helpers.offline,'data-testid':'goal-later'}))
+                if (await adjust(next,{paused:true})) inspect(null);
+              },{disabled,'data-testid':'goal-later'}))
             : h('p',{role:'status'},steps.every(row => row.done) ? L('本次要求都已核对。','All steps checked.')
               : L('还有暂缓项，随时可以继续。','Resume deferred steps at any time.')),
             brief && (brief === next || brief.planId) && h('details',{key:brief.id},
               h('summary',{'data-testid':'goal-brief'},brief.planId
                 ? L('核对原晨报、试送与回执','Review briefing, test delivery and receipt') : L('核对晨报草稿','Review morning draft')),
-              h(MorningPreview,{helpers,item:brief,setDelivery})),
+              h(MorningPreview,{...connection.morning,item:brief,setDelivery})),
             steps.filter(row => row.read && row.item !== next).map(({item}) =>
-              h(WecomRead,{helpers,key:item.id,service:item.title,goalId:item.sourceId,receiptsOnly:true})));
+              h(WecomRead,{...connection.wecom,key:item.id,service:item.title,goalId:item.sourceId,receiptsOnly:true})));
         }
 
-        function MorningPreview({ helpers, item, voiceStep = false, voiceItem, inspect, setDelivery }) {
-          const { state, offline, observe } = helpers, binding = state.workspaceBinding;
+        function MorningPreview({ binding, configVersion, simulated, planStates, disabled: blocked, offline, observe, adjust, deferred, configure, openApps, openPlan, openRuns, tz, grant, item, voiceStep = false, voiceItem, inspect, setDelivery }) {
           // Keep the selected object and the owner's edits across navigation.
           // Confirmation and authorization must come from a fresh preview.
-          const editor = voiceStep ? null : planRowState(helpers.planStates, JSON.stringify(['brief',binding,item?.id]), {});
+          const editor = voiceStep ? null : planRowState(planStates, JSON.stringify(['brief',binding,item?.id]), {});
           const [view, setView] = React.useState(null), [form, setForm] = React.useState(null);
           const [notice, setNotice] = React.useState(''), [problem, setProblem] = React.useState('');
           const [busy, setBusy] = React.useState(''), [audio, setAudio] = React.useState(''), [send, setSend] = React.useState(null);
@@ -7595,7 +7603,7 @@ window.__ModuleLoader__.load({
               failed:['failed','partial'].includes(receipt?.state) } : null);
             return () => setDelivery(null);
           }, [item?.planId, plan, receipt?.state, setDelivery, offline, problem]);
-          const disabled = !!busy || offline || helpers.sending;
+          const disabled = !!busy || blocked;
           const run = async (op, params = {}, onSaved) => {
             if (pending.current || offline) return;
             const controller = pending.current = new AbortController();
@@ -7644,7 +7652,7 @@ window.__ModuleLoader__.load({
             setView(old => old?.workspaceBinding === binding && old.itemId === item?.id ? { ...old, enable:null } : null);
             if (binding && !offline) void run('read');
             return () => { pending.current?.abort(); pending.current = null; };
-          }, [binding, item?.id, item?.planId, offline, helpers.workspace?.configVersion]);
+          }, [binding, item?.id, item?.planId, offline, configVersion]);
           React.useEffect(() => {
             if (!audio || !player.current) return;
             player.current.play?.()?.catch(() => {});
@@ -7670,7 +7678,6 @@ window.__ModuleLoader__.load({
           const location = voice.cloud ? L('豆包云端合成，可能按字数计费。', 'Volcengine cloud synthesis may incur per-character fees.')
             : voice.engine === 'melo' ? L('Melo 在本机合成，不产生云端语音费用。', 'Melo runs locally without cloud speech charges.')
               : L('还未选择语音引擎。', 'No speech engine selected.');
-          const configure = () => helpers.openPreferences ? helpers.openPreferences('voice') : helpers.openCard('config', 'pa24-tts-config');
           const outcome = { running:L('正在生成','Generating'), generated:L('生成完成，等待投递记录','Generated, waiting for delivery'),
             pending:L('生成完成，投递中','Generated, sending'), unknown:L('待核对原回执，未自动重发','Receipt uncertain. No automatic resend.'),
             partial:L('部分投递失败','Delivery incomplete'), failed:L('未完成，请查看原运行','Check the original run'),
@@ -7691,7 +7698,7 @@ window.__ModuleLoader__.load({
                     () => run('listen',{confirm:true,fingerprint:voice.fingerprint}), !voice.available),
                   !plan && !conflict && (voiceStep || form.voice) && button('text', L('改用仅文字','Use text only'), async () => {
                     if (!voiceStep) return change({...form,voice:false});
-                    if (await helpers.adjust(voiceItem,{paused:true})) inspect(null);
+                    if (await adjust(voiceItem,{paused:true})) inspect(null);
                   })),
                 audio && h('audio', { ref:player, src:audio, controls:true, style:{maxWidth:'100%'},
                   'aria-label':L('试听晨报短句','Briefing sample') }));
@@ -7706,12 +7713,12 @@ window.__ModuleLoader__.load({
                 : plan.active ? L('定时已启用', 'Schedule enabled') : L('未启用或有阻断', 'Off or blocked')),
               h('p', null, destination(plan.schedule?.channel), ' ', plan.target, plan.firstAt && ' · ' + date(plan.firstAt, plan.schedule.timeZone)),
               h('small', null, L('原计划 ', 'Plan ') + plan.id, plan.versionId && ' · ' + plan.versionId),
-              button('plan', L('查看原计划', 'Open plan'), () => helpers.openPlan(plan.id))),
+              button('plan', L('查看原计划', 'Open plan'), () => openPlan(plan.id))),
             !plan && h(SkillSchedule, { schedule:form, change, tz:view.timeZone, disabled:disabled || conflict, fixed:true }),
             conflict && h('div',{role:'alert'},
               h('p',null,L('原晨报草稿已变化。这里保留了你未保存的修改，请先核对。','The saved briefing changed. Review your unsaved edits here first.')),
               discard),
-            !plan && helpers.desktop?.items.some(row => goalConnection(row) && row.sourceId === item?.sourceId && row.paused && goalKey(row) === form.channel) &&
+            !plan && deferred(item?.sourceId, form.channel) &&
               h('p',{className:'pa24-desk-tip'},L('这个账号已暂缓。可将结果位置改为「只保存在工作区」继续，或在本次进度中恢复账号。','This account is deferred. Choose Workspace only to continue, or resume the account in request progress.')),
             !plan?.legacy && h(React.Fragment, null,
               form.channel !== 'feishu' && h('small', null, L('仅飞书支持附语音。企微和微信只接收文字。', 'Voice delivery is available on Feishu only. WeCom and WeChat receive text.')),
@@ -7730,10 +7737,10 @@ window.__ModuleLoader__.load({
                 h('p', null, L('首次运行 ', 'First run '), date(enable.firstAt,form.timeZone), ' · ', enable.versionId),
                 h('p', null, trialCountLabel(enable.trialCount)),
                 h('p', null, L('定时运行使用模型，按实际用量计费并受工作区预算限制。启用后不会立即外发。', 'Scheduled runs use the model and may incur charges within your budget. Enabling does not send immediately.'), cloud),
-                h(ApplicationAccess,{ helpers, preview:enable, onSaved:()=>setView(old=>({...old,enable:null})) }),
+                h(ApplicationAccess,{ grant, preview:enable, onSaved:()=>setView(old=>({...old,enable:null})) }),
                 enable.needsSave && h('p', null, L('请先保存调整后的草稿，再预览启用。','Save your changes, then review the schedule.')),
                 !enable.grant && enable.missing?.length > 0 && button('access', L('保存草稿并核对账号与授权','Save draft and review access'),
-                  () => confirm('save', () => helpers.openApps(scheduleAccount(form)))),
+                  () => confirm('save', () => openApps(scheduleAccount(form)))),
                 button('enable', L('确认启用定时','Enable schedule'), () => confirm('enable'),
                   enable.needsSave || !enable.fingerprint || form.voice && !voice.available, true))),
             plan?.active && !plan.legacy && plan.schedule && plan.target && !receipt && !send &&
@@ -7746,14 +7753,14 @@ window.__ModuleLoader__.load({
                 () => run('send',{planId:plan.id,confirm:true,fingerprint:send.fingerprint}),false,true),
               button('cancel-send',L('取消','Cancel'),()=>setSend(null))),
             receipt && h('div', { className:'pa24-helper', 'data-testid':'morning-receipt', role:'status' },
-              h('strong', null, state.transport?.name === 'fake' && receipt.channel === 'feishu' && L('模拟回执 · ','Simulated receipt · '), outcome[receipt.state]),
-              h('p',null,destination(receipt.channel),' ',receipt.target,' · ',date(receipt.at,helpers.tz)),
+              h('strong', null, simulated && receipt.channel === 'feishu' && L('模拟回执 · ','Simulated receipt · '), outcome[receipt.state]),
+              h('p',null,destination(receipt.channel),' ',receipt.target,' · ',date(receipt.at,tz)),
               h('small',null,receipt.versionId,' · ',receipt.runId || receipt.triggerId),
               receipt.fallback && h('p',null,L('微信未能送达，已按原规则转飞书核对。','WeChat failed. Check the original Feishu fallback.')),
               receipt.deliveries.map(d=>h('p',{key:d.id},destination(d.channel),' ',d.target,' · ',d.kind === 'audio' ? L('语音','Voice') : L('文字','Text'),
                 ' #',d.id,' · ',({sent:L('有接收记录','Receipt recorded'),failed:L('失败','Failed'),unknown:L('待核对','Check receipt'),
                   redirected:L('已回退','Redirected'),expired:L('已过期','Expired'),limited:L('受限','Limited')})[d.state] || L('处理中','Processing'),d.platformId && ' · '+d.platformId)),
-              receipt.runId && button('run',L('查看本次试送记录','Open this delivery'),() => helpers.openRuns({range:'all',planId:receipt.planId},
+              receipt.runId && button('run',L('查看本次试送记录','Open this delivery'),() => openRuns({range:'all',planId:receipt.planId},
                 {id:receipt.runId,skillId:morningSkillId,createdAt:receipt.at,source:'manual',test_delivery:true,title:L('晨报试送','Test briefing')}))),
             plan && refresh);
         }
@@ -7793,30 +7800,30 @@ window.__ModuleLoader__.load({
             schedule?.channel === 'weixin' && weixinScheduleNotice(),
             h('small', null, L('保存应用不会创建任务，也不调整已有计划。', 'Saving the app leaves schedules unchanged.')));
         }
-        function StudioGrant({ helpers, patch, onSaved }) {
-          const binding = helpers.state.workspaceBinding, impact = useConfigurationImpact(binding, patch);
+        function StudioGrant({ binding, config, configHash, refresh, offline, patch, onSaved }) {
+          const impact = useConfigurationImpact(binding, patch);
           const [busy, setBusy] = React.useState(false), [error, setError] = React.useState('');
           const confirm = async () => {
             if (busy || !impact.ready || impact.data?.pendingSavedChanges) return;
             setBusy(true);
             try {
               await rpc('action', { type:'workspace.config-update', workspaceBinding:binding, config:patch,
-                expectedConfigHash: helpers.workspace.sourceHash, expectedImpactVersion:impact.data.version });
-              onSaved(); await helpers.refresh();
+                expectedConfigHash: configHash, expectedImpactVersion:impact.data.version });
+              onSaved(); await refresh();
             } catch (e) { setError(technicalText(e.message)); impact.refresh(); }
             finally { setBusy(false); }
           };
           const added = ['enabledWorkers','extraBusinessSkills'].flatMap(field =>
-            (patch[field] || []).filter(v => !(helpers.config[field] || []).includes(v)));
+            (patch[field] || []).filter(v => !(config[field] || []).includes(v)));
           return h('div', { className:'pa24-note' },
             h('strong', null, L('需本人开放工作区能力', 'Workspace access needed'), ' · ', added.join(' / ')),
             h(ConfigurationImpact, { impact }),
             h('p', null, L('只授权上列能力。完成后请重新预览定时任务。', 'This grants the listed capabilities. Review the schedule again afterwards.')),
             error && h('p', { role:'alert' }, error),
-            deskButton(L('确认授权', 'Confirm access'), confirm, { disabled:helpers.offline || busy || !impact.ready || impact.data?.pendingSavedChanges,
+            deskButton(L('确认授权', 'Confirm access'), confirm, { disabled:offline || busy || !impact.ready || impact.data?.pendingSavedChanges,
               'data-testid':'studio-grant' }));
         }
-        function ApplicationAccess({ helpers, preview, onSaved }) {
+        function ApplicationAccess({ grant, preview, onSaved }) {
           const trial = preview.purpose === 'trial';
           const label = domain => domain === 'calendar' ? L('日程','Calendar') : L('待办','Tasks');
           const reason = gap => L(gap.text, gap.textEn || ({
@@ -7827,13 +7834,13 @@ window.__ModuleLoader__.load({
             connection:'Check your account, sources and delivery permissions before scheduling.',
           })[gap.code]);
           return h('div',{ 'data-testid':'application-access' },
-            preview.authorization && h(PlanAuthorization,{value:{authorization:preview.authorization,sourceLabels:preview.sourceLabels}, config:helpers.config}),
+            preview.authorization && h(PlanAuthorization,{value:{authorization:preview.authorization,sourceLabels:preview.sourceLabels}, config:grant.config}),
             !preview.authorization && (preview.permissions || []).map(({domain,name,nameEn},i) => h('p',{key:i},
               trial ? L('只读','Read only') : L('所需资料','Requested data'),' · ',label(domain),name && ' · ' + L(name,nameEn || name))),
             (preview.missing || []).map((gap,i) => h('p',{key:i,className:'pa24-error'},reason(gap))),
-            preview.grant && h(StudioGrant, { helpers, patch:preview.grant, onSaved }));
+            preview.grant && h(StudioGrant, { ...grant, patch:preview.grant, onSaved }));
         }
-        function StudioPreview({ helpers, preview, accept, cancel, disabled }) {
+        function StudioPreview({ grant, openApps, openPlan, sending, preview, accept, cancel, disabled }) {
           const trial = preview.purpose === 'trial';
           return h('section', { className:'pa24-card', 'data-testid':'studio-preview' },
             h('h3', null, trial ? L('核对本次试运行','Review trial') : L('核对定时任务','Review schedule')),
@@ -7843,14 +7850,14 @@ window.__ModuleLoader__.load({
               preview.firstAt && ' · ' + L('首次 ', 'First ') + date(preview.firstAt, preview.timeZone)),
             h('p', null, trialCountLabel(preview.trialCount),
               preview.usesModel && L(' · 会使用模型，按实际用量计费，受预算限制。', ' · Model usage may incur charges and is subject to budget limits.')),
-            h(ApplicationAccess, { helpers, preview, onSaved:cancel }),
+            h(ApplicationAccess, { grant, preview, onSaved:cancel }),
             h('div', { className:'pa24-row' },
               !trial && preview.missing?.length > 0 && deskButton(L('检查账号与授权', 'Review account access'),
-                () => helpers.openApps(scheduleAccount(preview.schedule)), { 'data-testid':'studio-access' }),
-              preview.existingPlanId ? deskButton(L('打开原计划', 'Open existing schedule'), () => helpers.openPlan(preview.existingPlanId))
+                () => openApps(scheduleAccount(preview.schedule)), { 'data-testid':'studio-access' }),
+              preview.existingPlanId ? deskButton(L('打开原计划', 'Open existing schedule'), () => openPlan(preview.existingPlanId))
               : deskButton(trial ? L('确认试运行','Start trial') : L('确认启用定时','Enable schedule'), accept,
                 { disabled: disabled || !trial && (!!preview.grant || !!preview.missing?.length), 'data-testid':'studio-confirm' }),
-              deskButton(L('返回修改','Back to editing'), cancel, { disabled:helpers.sending }),
+              deskButton(L('返回修改','Back to editing'), cancel, { disabled:sending }),
               deskButton(L('返回页头','Back to navigation'), () => document.querySelector('.pa24-app-nav [aria-pressed="true"]')?.focus(),
                 {className:'pa24-quiet','data-testid':'studio-nav'})));
         }
@@ -7886,7 +7893,7 @@ window.__ModuleLoader__.load({
           if (app.desktopId) {
             const item = helpers.desktop?.items.find(row => row.kind === 'brief' && row.id === app.desktopId);
             return h('section', { className:'pa24-studio', 'data-testid':'studio-editor' },
-              item ? h(MorningPreview,{ helpers, key:item.id, item })
+              item ? h(MorningPreview,{ ...helpers.morning, key:item.id, item })
                 : h('p',{role:'alert'},L('找不到原晨报草稿，请回到交办核对。','The original briefing draft is unavailable. Check your request.')));
           }
           const binding = helpers.state.workspaceBinding, disabled = helpers.offline || busy;
@@ -7966,10 +7973,10 @@ window.__ModuleLoader__.load({
               app.id && deskButton(L('查看任务与运行','Tasks and runs'), () => helpers.openTaskCenter(app.id))),
             !published && h('p', { className:'pa24-meta' },
               L('启用定时前，先保存草稿并确认保存为应用。','Save the draft and confirm the app before scheduling it.')),
-            preview && h(StudioPreview, { helpers, preview, accept:() => run(accept), disabled, cancel:() => model.update({preview:null}) }),
+            preview && h(StudioPreview, { grant:helpers.grant, openApps:helpers.openApps, openPlan:helpers.openPlan, sending:helpers.sending, preview, accept:() => run(accept), disabled, cancel:() => model.update({preview:null}) }),
             view.planId && deskButton(L('查看原任务','View schedule'), () => helpers.openPlan(view.planId)),
             view.runId && h(StudioRun, { helpers, key:view.runId, id:view.runId }),
-            builtin && h(MorningPreview, { helpers }));
+            builtin && h(MorningPreview, helpers.morning));
         }
 
         const belongsToSkill = (run,id) => !id || run.skill_id === id || 'managed:' + run.skill_id === id;
@@ -8003,6 +8010,10 @@ window.__ModuleLoader__.load({
               !editable && deskButton(L('查看详情','View details'),detail,{disabled}),
               deskButton(L('任务与运行','Tasks and runs'),() => helpers.openTaskCenter(entry.id),{className:'pa24-quiet','data-testid':'app-tasks-' + entry.id})));
         }
+        const confirmStudioSwitch = view => !(view.dirty || view.scheduleDirty) ||
+          window.confirm(L('切换会放弃尚未保存的修改，继续吗？','Discard unsaved edits and switch?'));
+        const studioEdit = (app, patch) => ({ app, preview:null, checked:null, error:'', note:'',
+          runId:null, planId:null, changeId:crypto.randomUUID(), ...patch });
         function SkillLibrary({ helpers, model, view }) {
           const binding = helpers.state.workspaceBinding;
           const [catalog,reload] = useRpc('skills.catalog',{workspaceBinding:binding},[binding,view.tick]);
@@ -8015,10 +8026,9 @@ window.__ModuleLoader__.load({
             catch (err) { model.update({error:technicalText(err.originalMessage || err.message)}); }
             finally { model.update({busy:false}); }
           };
-          const edit = (app, dirty) => model.update({ app, dirty:view.dirty || dirty, scheduleDirty:true, preview:null,
-            checked:null, error:'', note:'', runId:null, planId:null, changeId:crypto.randomUUID() });
+          const edit = (app, dirty) => model.update(studioEdit(app,{ dirty:view.dirty || dirty, scheduleDirty:true }));
           const open = (args, purpose) => run(async () => {
-            if ((view.dirty || view.scheduleDirty) && !window.confirm(L('切换会放弃尚未保存的修改，继续吗？','Discard unsaved edits and switch?'))) return;
+            if (!confirmStudioSwitch(view)) return;
             const app = await rpc('apps.compose', { workspaceBinding:binding,...args });
             if (app.oneOff) { model.update({ note:L('这是一次性交办，已放回输入框，请核对后交办。','Review this one-time request in the composer.') });
               helpers.compose(args.text); return; }
@@ -8028,7 +8038,7 @@ window.__ModuleLoader__.load({
               const value = await rpc('apps.preview',{workspaceBinding:binding,...trial});
               preview = {...value,args:trial,requestId:crypto.randomUUID()};
             }
-            model.update({ app, preview, checked:null, request:args.text || '', dirty:!app.id, scheduleDirty:false, runId:null, planId:null, changeId:crypto.randomUUID() });
+            model.update(studioEdit(app,{ preview, request:args.text || '', dirty:!app.id, scheduleDirty:false }));
             setTimeout(() => {
               const target = document.querySelector(purpose === 'trial' ? '[data-testid="studio-preview"]' :
                 purpose === 'schedule' ? '[data-testid="studio-editor"] [data-testid="studio-time"],[data-testid="studio-editor"] [data-testid="morning-preview"]' :
@@ -8159,10 +8169,9 @@ window.__ModuleLoader__.load({
           [L('含语音和资料','Voice and files'),L('帮我接入飞书、企业微信、个人微信、听记和腾讯文档。日程和待办用企微，每天早上八点把语音晨报发到飞书。',
             'Connect Feishu, WeCom, WeChat, meeting notes and Tencent Docs. Use WeCom for my calendar and tasks. Send a voice morning brief to Feishu at 8 am daily.')],
         ];
-        function MorningStarter({ helpers }) {
-          const { overview, switchPage } = helpers;
-          const counts = overview?.counts?.find(r => r.skill_id === morningSkillId);
-          const hint = !overview?.counts ? L('定时状态待核对','Checking schedule status') : counts?.total
+        function MorningStarter({ schedules, switchPage }) {
+          const counts = schedules?.find(r => r.skill_id === morningSkillId);
+          const hint = !schedules ? L('定时状态待核对','Checking schedule status') : counts?.total
             ? L('定时 ' + counts.total + ' 项，已启用 ' + counts.enabled + ' 项','Schedules ' + counts.total + ' · Enabled ' + counts.enabled)
               + (counts.blocked ? L('，受阻 ',' · Blocked ') + counts.blocked : '')
             : L('已添加到应用列表，定时运行需要你确认。','Ready to try. Scheduling requires your confirmation.');
@@ -8176,25 +8185,25 @@ window.__ModuleLoader__.load({
               setTimeout(() => document.querySelector('[data-testid="studio-request"]')?.focus(),0);
             },{className:'pa24-quiet','data-testid':'desktop-new'}));
         }
-        function WorkspaceStatus({ helpers }) {
-          const { workspace, openPreferences, showManual, session } = helpers;
+        function WorkspaceStatus({ path, demo, tz, openPreferences, showManual, review, openSession }) {
           return h('section',{className:'pa24-desk-column','data-testid':'desktop-status'},
             h('h3',null,L('安装结果','Installation')),
             h('div',{className:'pa24-row'},icon('check'),L('24私助已加载','24PA loaded')),
             h('div',null,h('strong',null,L('本地工作区','Local workspace'),' · SQLite'),
-              h('p',{className:'pa24-meta'},workspace.path),
-              h('p',{className:'pa24-meta'},dayText(new Date(),helpers.tz || 'Asia/Shanghai'),' · ',helpers.tz,
-                workspace.config?.mode === 'demo' && L(' · 体验模式，本机保存',' · Demo, saved locally'))),
+              h('p',{className:'pa24-meta'},path),
+              h('p',{className:'pa24-meta'},dayText(new Date(),tz || 'Asia/Shanghai'),' · ',tz,
+                demo && L(' · 体验模式，本机保存',' · Demo, saved locally'))),
             h('h3',null,L('查看与调整','View & adjust')),
             deskButton(L('来源与通知','Sources & notices'),() => openPreferences('source'),{'data-testid':'desktop-source'}),
             deskButton(L('模型与预算','Models & budget'),() => openPreferences('model'),{'data-testid':'desktop-model'}),
             deskButton(L('查看与调整','View & adjust'),showManual,{'data-testid':'desktop-manual'}),
-            h(DesktopReview, {review:session.review,openSession:session.openSession}));
+            h(DesktopReview, {review, openSession}));
         }
 
-        function DesktopWorkspace({ helpers }) {
-          const { text, input, setText, session, offline, desktop, state, extra, config } = helpers;
-          const selection = planRowState(helpers.planStates,'goal-view:'+state.workspaceBinding,{});
+        function DesktopWorkspace({ binding, linksScope, text, input, setText, session, offline, items, preview, choice, difference, scopeText, agenda, attention, drafts,
+          evidence, connection, progress, status, starter, name, planStates, observe, change, adjust, sending: saving, agendaErrors,
+          tz, draftApp, button, openAgenda, openApps, openRobot, canChat, openPlan, openCalendar, openTodos, openCard, openRuns }) {
+          const selection = planRowState(planStates,'goal-view:'+binding,{});
           const {chosen,selected} = React.useSyncExternalStore(selection.subscribe,selection.getSnapshot);
           const choose = chosen => selection.update({chosen});
           const setSelected = selected => selection.update({selected});
@@ -8204,11 +8213,11 @@ window.__ModuleLoader__.load({
           };
           // Keep an open scoped confirmation mounted across passive refreshes.
           // useApplicationLinks rejects a changed workspace or config version.
-          const links = useApplicationLinks(helpers,true);
+          const links = useApplicationLinks(linksScope,true);
           const [delivery, setDelivery] = React.useState(null);
-          const steps = requestedSteps(helpers, chosen, links.data, delivery);
+          const steps = requestedSteps(evidence, chosen, links.data, delivery);
           const returnCheck = React.useRef(null);
-          returnCheck.current = () => { if (!offline && !document.hidden) { links.reload(); void helpers.observe(); } };
+          returnCheck.current = () => { if (!offline && !document.hidden) { links.reload(); void observe(); } };
           React.useEffect(() => {
             if (!steps.length) return;
             const refresh = () => returnCheck.current();
@@ -8219,9 +8228,8 @@ window.__ModuleLoader__.load({
               document.removeEventListener('visibilitychange',refresh);
             };
           },[steps.length]);
-          const preview = desktop?.goalPreview;
           const finishPreview = async (op, edit) => {
-            if (!preview || !await helpers.change(op, { requestId:preview.requestId, expectedRevision:preview.revision,
+            if (!preview || !await change(op, { requestId:preview.requestId, expectedRevision:preview.revision,
               ...(op === 'goal_save' && {confirm:true,text:preview.text,timeZone:preview.timeZone}) })) return;
             if (edit) setText(preview.text);
             else if (text.trim() === preview.text) setText('');
@@ -8231,9 +8239,10 @@ window.__ModuleLoader__.load({
           };
           const [problem, setProblem] = React.useState('');
           const sending = React.useRef(false), log = React.useRef(null);
-          const { calendar, todos, runs, review } = homeData(extra);
+          const { calendar, todos } = agenda, { runs, review } = attention;
+          const disabled = offline || saving;
           const last = session.messages.at(-1);
-          const local = (desktop?.items || []).filter(i => !i.workId && !i.planId && !i.done && ['event', 'todo', 'brief'].includes(i.kind))
+          const local = (items || []).filter(i => !i.workId && !i.planId && !i.done && ['event', 'todo', 'brief'].includes(i.kind))
             .sort((a, b) => ((a.date || '') + a.time).localeCompare((b.date || '') + b.time));
           React.useEffect(() => {
             if (log.current) log.current.scrollTop = log.current.scrollHeight;
@@ -8243,12 +8252,12 @@ window.__ModuleLoader__.load({
             if (preview) return;
             sending.current = true; setProblem('');
             try {
-              if (!desktop || helpers.sending) return;
+              if (!items || saving) return;
               const response = await session.send(text.trim(), submission =>
-                helpers.change('goal_preview', { text:text.trim(), ...submission }));
+                change('goal_preview', { text:text.trim(), ...submission }));
               if (response.ok) {
-                if (deskInputs.get(state.workspaceBinding) === text) setText('');
-                void helpers.observe();
+                if (deskInputs.get(binding) === text) setText('');
+                void observe();
                 return;
               }
               if (response.error) setProblem(response.error);
@@ -8268,7 +8277,7 @@ window.__ModuleLoader__.load({
                 return;
               }
               if (result.personalSkill) {
-                if (await helpers.draftApp(text.trim(),result.application)) setText('');
+                if (await draftApp(text.trim(),result.application)) setText('');
                 return;
               }
             } catch (err) { setProblem(err.message); }
@@ -8279,11 +8288,11 @@ window.__ModuleLoader__.load({
           return h('div', { className: 'pa24-desk' },
             h('div', { className: 'pa24-desk-column pa24-desk-body' },
               h('section', { className: 'pa24-desk-column pa24-desk-intro' },
-                !preview && steps.length > 0 && h('h2',{id:'desk-title'},config.preferences?.name && config.preferences.name + L('，',', '),L('接着办理','Continue your request')),
+                !preview && steps.length > 0 && h('h2',{id:'desk-title'},name && name + L('，',', '),L('接着办理','Continue your request')),
                 !preview && !steps.length && h('div',null,
                   h('div',{className:'pa24-row pa24-desk-sub'},icon('spark',{width:16,height:16}),
                     L('安装完成 · 工作区已准备好','Installed · Workspace ready')),
-                  h('h2',{id:'desk-title'},L('你好','Hello'),config.preferences?.name && L('，',', ') + config.preferences.name,
+                  h('h2',{id:'desk-title'},L('你好','Hello'),name && L('，',', ') + name,
                     L('。想先办什么？','. What shall we do first?')),
                   h('p',{className:'pa24-muted'},L('你可以交代一次性的事，也可以说「帮我做一个每周五发到飞书的周报 Skill」。',
                     'Ask once or say “Make a Skill that sends my weekly report to Feishu every Friday.”'))),
@@ -8291,16 +8300,16 @@ window.__ModuleLoader__.load({
                   session.messages.map(row => h('article', { key: row.id, 'data-role': row.role },
                     h('div', { className: 'pa24-meta' }, row.role === 'user' ? L('我', 'Me') : t('title')), row.text))),
                 pending && h('div', { className: 'pa24-desk-tip' }, deskButton(L('有工具等待你审批', 'Review a pending tool'), session.openSession)),
-                h(DesktopChoice, { helpers }),
-                preview && h(GoalPreview,{helpers,preview,data:links.data,commit:() => finishPreview('goal_save'),cancel:edit => finishPreview('goal_cancel',edit)}),
-                !preview && steps.length > 0 && h(CurrentGoal,{helpers,steps,selected,inspect,links,setDelivery}),
+                h(DesktopChoice, { choice, difference, change, disabled }),
+                preview && h(GoalPreview,{preview,scopeText,disabled,data:links.data,assessed:assessGoal(evidence,preview.steps,links.data),commit:() => finishPreview('goal_save'),cancel:edit => finishPreview('goal_cancel',edit)}),
+                !preview && steps.length > 0 && h(CurrentGoal,{scopeText,adjust,disabled,connection,steps,selected,inspect,links,setDelivery}),
                 !preview && steps.length > 0 && last && h('details',null,h('summary',null,L('本地会话','Local session')),
                   h('div',{ref:log,className:'pa24-desk-log',role:'log'},session.messages.map(row => h('article',{key:row.id,'data-role':row.role},row.text)))),
                 !preview && h('div', { className: 'pa24-desk-compose' },
                   h('div',{className:'pa24-row pa24-desk-examples'},examples.map(([name,example],index) =>
                     deskButton(name,() => { setText(example); input.current?.focus(); },
                       { key:name,title:example,'aria-pressed':example === text,'data-testid':'desktop-example-' + index }))),
-                  h('textarea', { ref: input, readOnly:helpers.sending, rows:4, value: text, 'data-testid': 'desktop-compose', maxLength: 8000,
+                  h('textarea', { ref: input, readOnly:saving, rows:4, value: text, 'data-testid': 'desktop-compose', maxLength: 8000,
                     'aria-label': L('一句话交办', 'Delegate'), placeholder: L('可以一次说几件事，比如接入飞书、设晨报、安排两场会议…', 'Tell me about one or more tasks…'),
                     onChange: e => setText(e.target.value),
                     onKeyDown: e => {
@@ -8310,29 +8319,29 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'pa24-row pa24-between' },
                     h('span', { className: 'pa24-meta' }, L('Enter 交办 · Shift + Enter 换行', 'Enter to send · Shift + Enter for a new line')),
                     deskButton(session.busy ? L('正在交办…', 'Sending…') : L('交给24私助', 'Delegate to 24PA'), submit,
-                      { className: 'pa24-primary', 'data-testid': 'desktop-send', disabled: !desktop || helpers.sending || offline || !text.trim() || session.busy }))),
-                !preview && h(MorningStarter,{helpers}),
+                      { className: 'pa24-primary', 'data-testid': 'desktop-send', disabled: !items || saving || offline || !text.trim() || session.busy }))),
+                !preview && h(MorningStarter,starter),
                 h('div', { className:'pa24-row pa24-subnav' },
-                  helpers.button('folder',L('先使用本地功能','Start locally'),() => helpers.openManual('agenda',null,'agenda')),
-                  helpers.button('grid',L('自己接入账号','Connect accounts'),() => helpers.openApps(),{'data-testid':'nav-accounts'}),
-                  helpers.button('chat',L('普通对话','Open chat'),helpers.openRobot,{'data-testid':'desktop-chat',disabled:offline || helpers.busy})),
+                  button('folder',L('先使用本地功能','Start locally'),openAgenda),
+                  button('grid',L('自己接入账号','Connect accounts'),() => openApps(),{'data-testid':'nav-accounts'}),
+                  button('chat',L('普通对话','Open chat'),openRobot,{'data-testid':'desktop-chat',disabled:!canChat})),
                 (problem || session.error) && h('div', { role: 'alert', className: 'pa24-desk-tip' }, problem || session.error,
                   deskButton(L('核对原会话', 'Check session'), session.openSession, { disabled: offline }))),
-              h(DesktopDrafts, { helpers, kinds: ['event', 'todo', 'brief', 'note'], compact: true })),
+              h(DesktopDrafts, { ...drafts, kinds: ['event', 'todo', 'brief', 'note'], compact: true })),
             h('aside', { className: 'pa24-desk-column pa24-desk-rail' },
-              !preview && steps.length > 0 && h(GoalProgress,{helpers,steps,selected,inspect,select:id => {choose(id); inspect(null);}}),
-              h(WorkspaceStatus, {helpers}),
+              !preview && steps.length > 0 && h(GoalProgress,{items,adjust,disabled,openPlan,tz,steps,selected,inspect,select:id => {choose(id); inspect(null);}}),
+              h(WorkspaceStatus, status),
               h('section', { className: 'pa24-desk-box','data-testid':'desktop-agenda' },
                 h('div', { className: 'pa24-row pa24-between' }, h('h2', null, L('我的安排', 'My agenda')),
-                  deskButton(L('查看全部', 'See all'), () => helpers.openManual('agenda', null, 'agenda'))),
+                  deskButton(L('查看全部', 'See all'), openAgenda)),
                 h('div', { className: 'pa24-row' },
                   deskButton(L('平台今日日程 ', 'Today on calendar ') + (homeAvailable(calendar, calendar?.count) ?? '—') +
-                    (calendar && !calendar.complete && calendar.count ? L(' · 部分', ' · Partial') : ''), () => helpers.openCalendar()),
+                    (calendar && !calendar.complete && calendar.count ? L(' · 部分', ' · Partial') : ''), () => openCalendar()),
                   deskButton(L('平台待办 ', 'Platform todos ') + (homeAvailable(todos, todos?.counts.open) ?? '—') +
-                    (todos && !todos.complete && todos.counts.open ? L(' · 部分', ' · Partial') : ''), () => helpers.openTodos())),
+                    (todos && !todos.complete && todos.counts.open ? L(' · 部分', ' · Partial') : ''), () => openTodos())),
                 (!calendar?.complete || !todos?.complete || !calendar.sources.length || !todos.sources.length) &&
-                  h('p', { className: 'pa24-meta' }, L('日程 · ', 'Calendar · '), extra._errors?.calendar || homeCoverage(calendar),
-                    L('　待办 · ', '　Todos · '), extra._errors?.todos || homeCoverage(todos)),
+                  h('p', { className: 'pa24-meta' }, L('日程 · ', 'Calendar · '), agendaErrors?.calendar || homeCoverage(calendar),
+                    L('　待办 · ', '　Todos · '), agendaErrors?.todos || homeCoverage(todos)),
                 local.length > 0 && h('div', { className: 'pa24-desk-agenda' },
                   h('p', { className: 'pa24-meta' }, L('本地草稿 · ', 'Local drafts · '), local.length),
                   local.slice(0, 5).map(item => deskButton(item.kind === 'brief' ? deskLabel(item) : deskKind(item.kind) + ' · ' + deskLabel(item), () => {
@@ -8341,11 +8350,11 @@ window.__ModuleLoader__.load({
                   }, { key: item.id, className: 'pa24-quiet' }))),
                 h('h3', null, L('等你决定', 'Your decisions')),
                 h('div', { className: 'pa24-row' },
-                  deskButton(L('待审核 ', 'Review ') + (review?.count ?? '—'), () => helpers.openCard('review')),
-                  deskButton(L('待补充 ', 'Needs input ') + (runs?.waiting_work ?? '—'), () => helpers.openRuns({}))),
-                !desktop && h('p', { className: 'pa24-meta' }, L('正在核对本地记录，可刷新重试。', 'Checking local records. Refresh to retry.'))),
-              h(DesktopConnections, { helpers, links, compact: true, activeGoal:steps.length > 0 }),
-              h(DesktopPurposes, { helpers })));
+                  deskButton(L('待审核 ', 'Review ') + (review?.count ?? '—'), () => openCard('review')),
+                  deskButton(L('待补充 ', 'Needs input ') + (runs?.waiting_work ?? '—'), () => openRuns({}))),
+                !items && h('p', { className: 'pa24-meta' }, L('正在核对本地记录，可刷新重试。', 'Checking local records. Refresh to retry.'))),
+              h(DesktopConnections, { progress, wecom:connection.wecom, links, activeGoal:steps.length > 0 }),
+              h(DesktopPurposes, { items, openApps })));
         }
 
         function useRunOverview(binding, offline, tick) {
@@ -8353,9 +8362,7 @@ window.__ModuleLoader__.load({
             (payload, signal) => rpc('skills.runs', payload, signal));
           return error ? { error: true } : data;
         }
-        function WorkspaceHeader({ helpers, guiding, page, switchPage, showManual, refresh }) {
-          const { overview, openTaskCenter, openPreferences, refreshing } = helpers;
-          const count = overview?.active?.length;
+        function WorkspaceHeader({ count, button, guiding, page, switchPage, showManual, refresh, refreshing, openPreferences, openTaskCenter }) {
           const mark = h('svg', { viewBox:'0 0 36 36', width:32, height:32, 'aria-hidden':true },
             h('rect', { width:36, height:36, rx:11, fill:'#126d59' }),
             h('circle',{ cx:18, cy:18, r:11.8, stroke:'#e3fbdf', fill:'none', strokeWidth:1.7, strokeDasharray:'51 25', strokeLinecap:'round', transform:'rotate(-64 18 18)' }),
@@ -8368,10 +8375,10 @@ window.__ModuleLoader__.load({
                 h('button',{ key,type:'button','aria-pressed':key === page,'data-testid':'nav-' + key,onClick:() => switchPage(key) },
                   icon(name,{width:16,height:16}),title,key === 'tasks' && count > 0 && h('b', { 'data-testid':'nav-count' }, count)))),
             h('span',{ style:{flex:1} }),
-            !guiding && helpers.button('history',L('记录','History'),() => openTaskCenter('', 'runs'),{'data-testid':'nav-records'}),
-            helpers.button('gear',L('参数设置','Settings'),() => openPreferences(),{'data-testid':'nav-preferences'}),
+            !guiding && button('history',L('记录','History'),() => openTaskCenter('', 'runs'),{'data-testid':'nav-records'}),
+            button('gear',L('参数设置','Settings'),() => openPreferences(),{'data-testid':'nav-preferences'}),
             !guiding && page !== 'desk' && deskButton(L('查看与调整','View & adjust'),showManual,{'data-testid':'desktop-manual'}),
-            !guiding && helpers.button('refresh',L('刷新','Refresh'),refresh,{disabled:refreshing,'data-testid':'desktop-refresh'}));
+            !guiding && button('refresh',L('刷新','Refresh'),refresh,{disabled:refreshing,'data-testid':'desktop-refresh'}));
         }
 
         function Panel() {
@@ -8625,11 +8632,10 @@ window.__ModuleLoader__.load({
           };
           const draftApp = async (text, {draft,schedule}) => {
             if (studioView.busy) return false;
-            if ((studioView.dirty || studioView.scheduleDirty) &&
-              !window.confirm(L('切换会放弃尚未保存的修改，继续吗？','Discard unsaved edits and switch?'))) return false;
+            if (!confirmStudioSwitch(studioView)) return false;
             const app = await rpc('apps.compose', { workspaceBinding:binding,draft,schedule });
             if (app.oneOff) return false;
-            switchPage('apps', { app,dirty:true,preview:null,checked:null,note:'',error:'',request:text,runId:null,planId:null,changeId:crypto.randomUUID() });
+            switchPage('apps', studioEdit(app,{ dirty:true, request:text }));
             return true;
           };
           const compose = text => {
@@ -8648,13 +8654,12 @@ window.__ModuleLoader__.load({
           };
           const openMorningDraft = async id => {
             if (studioView.busy) return;
-            if ((studioView.dirty || studioView.scheduleDirty) && !window.confirm(L('切换会放弃尚未保存的修改，继续吗？','Discard unsaved edits and switch?'))) return;
+            if (!confirmStudioSwitch(studioView)) return;
             const opening = ++morningOpening.current;
             const app = await rpc('apps.compose', { workspaceBinding:binding,id:morningSkillId });
             if (opening !== morningOpening.current || app.workspaceBinding !== binding || !selectTab('home')) return;
             setManual(null);
-            switchPage('apps',{ app:{...app,desktopId:id},dirty:false,scheduleDirty:false,query:'',
-              preview:null,checked:null,note:'',error:'',request:'',runId:null,planId:null,changeId:crypto.randomUUID() });
+            switchPage('apps', studioEdit({...app,desktopId:id},{ dirty:false, scheduleDirty:false, query:'', request:'' }));
           };
           const helpers = { ...desk, openMorningDraft, overview, showManual, switchPage,
             openPreferences: (page = 'basic') => workspace?.config?.storage !== 'postgres'
@@ -8665,6 +8670,51 @@ window.__ModuleLoader__.load({
             openApps: app => openCard('applications', null, { app: typeof app === 'string' ? app : 'feishu' }),
             openFeishuPlugin: pluginNavigation()?.openBundle ? () => pluginNavigation().openBundle('@deepseek-ai/dsh-feishu') : undefined,
             planStates: planStates.current, busy, button, run, runFullCheck, refresh, refreshing, openCard, openRuns, openPlan, openTodos, openCalendar, openRepair, detailPreset: detailPreset?.binding === state.workspaceBinding ? detailPreset : null, repairContext: repairContext?.binding === state.workspaceBinding ? repairContext : null, setFormDirty: value => { formDirty.current = value; }, openRobot: chatWithRobot };
+          const home = homeProps(helpers);
+          const { offline, openApps, openPreferences, rememberSelection } = helpers;
+          const { desktop, sending, observe, change, adjust } = desk;
+          const disabled = offline || sending, configVersion = workspace?.configVersion;
+          const openAgenda = () => openManual('agenda', null, 'agenda');
+          const linksScope = { workspaceBinding:state.workspaceBinding, configVersion, weixinGeneration:state.weixin?.binding?.generation,
+            offline, observedAt:extra.homeObservedAt };
+          const grant = { binding:state.workspaceBinding, config, configHash:workspace?.sourceHash, refresh, offline };
+          const sample = { observe, refresh, openCard, offline, tz };
+          const checkVoice = () => openPreferences('voice');
+          const morning = { binding:state.workspaceBinding, configVersion, simulated:state.transport?.name === 'fake', planStates:planStates.current,
+            disabled, offline, observe, adjust, configure:checkVoice, openApps, openPlan, openRuns, tz, grant,
+            deferred: (goalId, channel) => desktop?.items.some(row => goalConnection(row) && row.sourceId === goalId && row.paused && goalKey(row) === channel) };
+          const wecom = { binding:state.workspaceBinding, configVersion, offline, evidence:desktop?.wecomRead, observe, openApps };
+          const drafts = { items:desktop?.items, revision:desktop?.revision, destinations:desktop?.destinations, gaps:desktop?.gaps,
+            morningEditorIds:desktop?.morningEditorIds, failure:desk.failure, offline, disabled, change, adjust, openMorningDraft,
+            open: item => {
+              if (item.planId) openPlan(item.planId);
+              else if (item.workId) openRuns({}, null, item.workId);
+              else openManual(({ note:'notes', brief:'brief', event:'reminders', todo:'work' })[item.kind], { desktopId:item.id }, item.kind);
+              setTimeout(() => document.getElementById('desk-' + item.id)?.scrollIntoView({ block:'center' }), 0);
+            } };
+          const scenarios = { linksScope, goalPreset:helpers.detailPreset?.value?.goal, openApps, openPlan, openRobot:chatWithRobot,
+            openCalendar, openTodos, openCard, offline, tz, rememberSelection,
+            real:config?.mode === 'feishu', wiki:!!config?.wikiNodeToken, sessionReady:!!workspace?.localSessionId };
+          Object.assign(helpers, { home, drafts, scenarios, linksScope, grant, sample, morning });
+          const mode = { mode:config?.mode };
+          const transport = { connected:state.transport?.connected, name:state.transport?.name };
+          const wx = state.weixin;
+          const weixin = wx && { phase:wx.phase, binding:wx.binding && { enabled:wx.binding.enabled, session_ready:wx.binding.session_ready } };
+          const evidence = { desktop:desktop && { items:desktop.items, wecomRead:desktop.wecomRead, goalProofs:desktop.goalProofs },
+            state:{ transport, weixin }, config:mode };
+          const deskWorkspace = { binding, linksScope, text:desk.text, input:desk.input, setText:desk.setText, session, offline,
+            items:desktop?.items, preview:desktop?.goalPreview, choice:desktop?.choice, drafts, agenda:home.agenda,
+            agendaErrors:{ calendar:extra._errors?.calendar, todos:extra._errors?.todos }, attention:home.attention, name:config?.preferences?.name, planStates:planStates.current,
+            difference:(before, after, prefix) => deskDifference(desktop,before,after,prefix),
+            scopeText:(step, feishuDelivery) => goalScope(step,feishuDelivery,desktop),
+            observe, change, adjust, sending, tz, draftApp, button, openAgenda, openApps, openRobot:chatWithRobot,
+            canChat:!offline && !busy, openPlan, openCalendar, openTodos, openCard, openRuns,
+            evidence,
+            connection:{ morning, wecom, sample, openApps, checkVoice, observe, disabled },
+            progress:{ desktop:desktop && { items:desktop.items, destinations:desktop.destinations },
+              state:{ transport }, config:mode, openApps, tz, adjust, sending, busy, offline },
+            status:{ path:workspace?.path, demo:config?.mode === 'demo', tz, openPreferences, showManual, review:session.review, openSession:session.openSession },
+            starter:{ schedules:overview?.counts, switchPage } };
           const openSetting = id => {
             settingOrigin.current = { id, binding: state.workspaceBinding };
             if (id === 'apps') return helpers.openApps();
@@ -8687,7 +8737,7 @@ window.__ModuleLoader__.load({
             content = page === 'apps' ? h(SkillLibrary,{ key:binding,helpers,model:studio,view:studioView })
               : page === 'tasks' ? h(TaskCenter, { key: binding, plans: taskPlanProps(helpers, appFilter),
                 history: runHistoryProps(helpers, appFilter), overview, offline: !!connError, openTaskCenter, switchPage })
-              : h(DesktopWorkspace, { key: binding, helpers });
+              : h(DesktopWorkspace, { key: binding, ...deskWorkspace });
           } else if (entry) {
             const example = binding && manualExample(detail, detailPreset);
             content = h('div', null,
@@ -8696,17 +8746,17 @@ window.__ModuleLoader__.load({
                 h('h2', { style: { margin: 0, flex: '1 1 280px' } }, L(...entry.title), h('span', { className: 'pa24-muted', style: { fontSize: 12, fontWeight: 400, marginLeft: 8 } }, L(...entry.sub))),
                 example && deskButton(L('带例句回到交办', 'Use a draft example'), () => compose(example),
                   { 'data-testid': 'manual-example', title: example })),
-              binding && ['work', 'reminders'].includes(detail) && h(DesktopDrafts, { helpers, kinds: [({ work: 'todo', reminders: 'event' })[detail]] }),
-              binding && detail === 'applications' && h(DesktopPurposes, { helpers, detail: true }),
+              binding && ['work', 'reminders'].includes(detail) && h(DesktopDrafts, { ...drafts, kinds: [({ work: 'todo', reminders: 'event' })[detail]] }),
+              binding && detail === 'applications' && h(DesktopPurposes, { items: desktop?.items }),
               entry.detail(helpers));
           } else {
             content = guiding ? h(QuickStart, { helpers, state, goal: currentGuide?.goal, choose, close: () => setGuide(null),
               create: createSpace, pending: starting.current, offline: !!connError })
-              : tab === 'home' ? h(React.Fragment, null, binding && h(ManualDirectory, { helpers, openSetting }), h(HomeOverview, { ...helpers, beginGuide: () => choose(null) }))
+              : tab === 'home' ? h(React.Fragment, null, binding && h(ManualDirectory, { binding, planStates:planStates.current, openManual }), h(HomeOverview, { ...home, beginGuide: () => choose(null) }))
                 : h(CardGrid, { cat: tab, helpers, manage, hidden, toggleHidden, openDetail, openSetting });
           }
           return h('main', { className: 'pa24' + (primary || guiding ? ' pa24-shell' : '') + (manage ? ' pa24-manage' : '') + (guiding ? ' pa24-starting' : ''), ref: main }, h('style', null, style + deskStyle + manualStyle), h('div', { className: 'pa24-wrap' },
-            primary || guiding ? h(WorkspaceHeader, { helpers, guiding, page, switchPage, showManual, refresh: refreshPage }) :
+            primary || guiding ? h(WorkspaceHeader, { count:overview?.active?.length, button, guiding, page, switchPage, showManual, refresh:refreshPage, refreshing, openPreferences, openTaskCenter }) :
             h('header', { className: 'pa24-header' },
               h('div', { className: 'pa24-identity' }, h('span', { className: 'pa24-brand' }, icon('bot')), h('div', null, h('div', { className: 'pa24-title-row' }, h('h1', null, t('title')), h('p', { className: 'pa24-tagline' }, L('日常交给我，重要的事由你决定。', 'Leave the routine to me; the important calls stay yours.'))))),
               h('div', { className: 'pa24-row' },
@@ -8721,7 +8771,7 @@ window.__ModuleLoader__.load({
             manage && h('div', { className: 'pa24-notice pa24-tone-blue' }, icon('info', { width: 18, height: 18 }), h('div', null, h('strong', null, L('管理态', 'Manage')), L(' · 点卡片顶部「隐藏」收起（再点「显示」恢复）；偏好保存在本浏览器，按分类分别记忆；Esc 退出。', ' · Use Hide at the top of a card to tuck it away (Show brings it back); preferences persist in this browser, remembered per category; Esc exits.'), hideNote && h('p', { className: 'pa24-meta', style: { marginTop: 4 } }, hideNote))),
             !primary && !guiding && config?.mode === 'demo' && !noticeClosed && h('div', { className: 'pa24-notice pa24-tone-amber' }, icon('info', { width: 18, height: 18 }), h('div', null, h('strong', null, L('体验模式', 'Demo mode')), L(' · 日常记录保存在本机。接入应用时可按提示核验，创建资源前会单独确认。', ' · Daily records stay local. Connecting an app can check access. Creating resources requires your confirmation.')), h('button', { type: 'button', className: 'pa24-quiet', 'aria-label': L('关闭体验模式提示', 'Dismiss demo-mode notice'), onClick: () => setNoticeClosed(true) }, icon('close', { width: 15, height: 15 }))),
             (error || connError) && h('div', { role: 'alert', className: 'pa24-error' }, h('strong', null, connError ? L('连接暂时中断，以下为上次读取的状态', 'Connection lost — showing the last read state') : L('操作未完成', 'Action did not complete')), h('p', null, error || connError)),
-            binding && !guiding && (!primary || page === 'desk') && h(DesktopActions, { helpers }),
+            binding && !guiding && (!primary || page === 'desk') && h(DesktopActions, { desktop, change, disabled, failure:desk.failure, diagnostic:desk.diagnostic, result:desk.result, dismiss:desk.dismiss, openApps }),
             !primary && h('nav', { className: 'pa24-tabs', role: 'tablist', 'aria-label': L('24私助工作区导航', '24PA workspace navigation') }, CATEGORY_TABS.map(([id, name, tone], index) => {
               const chip = chipOf(id);
               return h('button', { key: id, id: 'pa24-tab-' + id, type: 'button', role: 'tab', className: 'pa24-tone-' + tone, 'aria-selected': tab === id, 'aria-controls': 'pa24-content', tabIndex: tab === id ? 0 : -1, onClick: () => selectTab(id), onKeyDown: e => {

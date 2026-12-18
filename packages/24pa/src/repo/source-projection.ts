@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { PaDb } from '../db.js';
 import type { SourceDomain, SourcePlatform } from '../source-config.js';
+import { sourceObjectId } from './source-keys.js';
 import type { SourceTarget } from '../source-registry.js';
 import type { SourceRegistrationRow } from './source.js';
 import type { ActionOperationRow } from './work.js';
@@ -66,9 +67,6 @@ function hydrateJoinedBody(row: SourceMembershipRow): SourceMembershipRow {
   // Keep every location's body and times from the same observation. A later
   // copy in another calendar must not rewrite this location's saved snapshot.
   return { ...row, body: typeof row.body === 'string' ? JSON.parse(row.body) : row.body };
-}
-export function sourceObjectId(target: Pick<SourceTarget, 'domain' | 'platform' | 'identityKey'>, nativeId: string): string {
-  return `object:${digest([target.domain, target.platform, target.identityKey, nativeId])}`;
 }
 
 /** A source disappearing never deletes the remote object or another source's membership. */

@@ -3,12 +3,24 @@ import type { TaskPlanAccess } from './task-plan-access.js';
 import { finishDeliveryCheck, type DeliveryHold, type PreparedDeliveryCheck } from './outbox-delivery.js';
 import { jsonFingerprint } from './util.js';
 import type { TaskPlanDestination } from './task-plan.js';
-import { sameWeixinIdentity, type WeixinIdentity } from './weixin-protocol.js';
-import { matchesStandIn } from './plan-fallback.js';
+import type { WeixinIdentity } from './weixin-binding.js';
+import { matchesPlanWeixinOriginal, matchesStandIn } from './plan-fallback.js';
+import { todoQueryFilters } from './source-todo.js';
 
 /** The destination is an intersection with a union, so the discriminant alone does not narrow it. */
 const isWeixinTarget = (destination: TaskPlanDestination): destination is TaskPlanDestination & WeixinIdentity => destination.channel === 'weixin';
 type SelectedDelivery = NonNullable<Awaited<ReturnType<Repos['planResults']['delivery']>>>;
+
+/** A later successful query corrects the rejected fields only, for the same source and request. */
+function correctedTaskQuery(request: Record<string, unknown>, later: readonly Record<string, unknown>[]): boolean {
+  const { invalid } = todoQueryFilters(request);
+  if (!invalid.length) return false;
+  return later.some(candidate => {
+    const corrected = { ...request };
+    for (const field of invalid) corrected[field] = candidate[field];
+    return jsonFingerprint(corrected) === jsonFingerprint(candidate);
+  });
+}
 
 /** Delivery uses the saved recipient and current identity. Business target
  * revocation may cause an error notice, so it cannot forbid that notice. */
@@ -31,6 +43,9 @@ export class PlanResults {
     const repair = () => this.repair(input);
     return this.deps.lease ? this.deps.lease(repair) : repair();
   }
+  skillResult(repos: Repos<'planResults'>, runId: string) {
+    return repos.planResults.skillResult(runId, correctedTaskQuery);
+  }
   private async repair(input: Record<string, unknown>) {
     if (typeof input.workspaceBinding !== 'string' || input.workspaceBinding !== this.deps.binding?.()) throw new Error('工作区已切换，请刷新运行记录。');
     if (typeof input.requestId !== 'string' || !/^[a-zA-Z0-9-]{16,100}$/.test(input.requestId) || input.confirm !== true) throw new Error('请确认本次投递处理。');
@@ -40,7 +55,7 @@ export class PlanResults {
       fingerprint: String(input.fingerprint), op: input.op, outcome: input.outcome as 'sent' | 'not_sent' | undefined,
       evidence: typeof input.evidence === 'string' ? input.evidence.trim().slice(0, 4000) : undefined,
       messageId: typeof input.messageId === 'string' ? input.messageId.trim().slice(0, 500) : undefined,
-      ...(input.op === 'fallback' ? { target: await this.deps.fallbackTarget?.().catch(() => null) ?? null } : {}) });
+      ...(input.op === 'fallback' ? { target: await this.deps.fallbackTarget?.().catch(() => null) ?? null } : {}) }, correctedTaskQuery);
     return { deliveries: await repo.inspect(String(input.runId)), workspaceBinding: input.workspaceBinding };
   }
   async beforeSend(row: OutboxRow): Promise<DeliveryHold | null> {
@@ -61,10 +76,7 @@ export class PlanResults {
     }
     // Narrowed once: the fields only a WeChat target carries are read below.
     const weixinTarget = isWeixinTarget(notice.destination) ? notice.destination : null, toWeixin = weixinTarget !== null;
-    if (weixinTarget && (!row.delivery_target || !sameWeixinIdentity(weixinTarget, row.delivery_target)
-      || row.target !== weixinTarget.ownerId || row.binding_generation !== weixinTarget.generation
-      || row.association?.planId !== plan.id || row.association?.skillRunId !== run.id || row.association?.noticeId !== notice.id
-      || row.association.inboxEventId || row.association.workItemId || row.association.workerRunId || row.segment_group !== notice.id)) {
+    if (weixinTarget && !matchesPlanWeixinOriginal(row, weixinTarget, plan.id, run.id, notice.id)) {
       return { status: 'failed', error: '微信投递与原计划结果及固定身份的关联不符，未发送。' };
     }
     const ended = this.ended(selected); if (ended) return ended;

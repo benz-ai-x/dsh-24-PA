@@ -1,4 +1,5 @@
 import { DELEGATION_TOOL_PROVIDER, EXTRA_MCP_SERVERS, MCP_LOADER_TOOL, mcpToolPrefixOf, mcpToolWildcardOf, type ExtraMcpServer } from './config.js';
+import { WORKER_BASE_TOOLS } from './roles.js';
 import type { DshAgent, DshContext, McpServerState } from './host.js';
 
 // The local session carries the full standard-mode tool base beside the pa24
@@ -39,7 +40,7 @@ export const ROLE_TOOLS: Readonly<Record<string, readonly string[]>> = {
     'pa24_delegate', 'pa24_jobs', 'pa24_notes', 'pa24_memory', 'pa24_maintenance', 'pa24_workspace', 'pa24_connection', 'pa24_run',
     ...STANDARD_CODING_TOOLS,
   ],
-  worker: ['pa24_work', 'pa24_memory', 'pa24_run'],
+  worker: WORKER_BASE_TOOLS,
 };
 
 /** Native local Skill subtasks get only explicitly declared standard coding

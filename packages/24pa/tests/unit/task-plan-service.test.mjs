@@ -11,7 +11,7 @@ import { SkillRuns } from '../../lib/skill-runs.js';
 import { PlanLifecycle } from '../../lib/plan-lifecycle.js';
 import { TaskPlanService, taskPlanForm } from '../../lib/task-plan-service.js';
 import { TaskPlanAccess } from '../../lib/task-plan-access.js';
-import { TaskPlanEngine } from '../../lib/task-plan-engine.js';
+import { TaskPlanEngine, openPlanContinuation } from '../../lib/task-plan-engine.js';
 import { digestWindowKey, digestPeriod } from '../../lib/digest-period.js';
 import { PaRuntime } from '../../lib/runtime.js';
 import { SourceRegistry, unknownCapabilities } from '../../lib/source-registry.js';
@@ -45,7 +45,7 @@ describeStorage(`定时任务配置服务 (%s)`, backend => {
     entry = await repos.skills.change({ ...identity(), op: 'publish', id: entry.id, expectedRevision: entry.revision, versionId: entry.draft_version });
     const packages = new SkillPackages({ context: () => ({ cwd: '/workspace', binding: 'binding', repo: repos.skills }), registry: null, plans: async () => [], pausePlan: async () => {}, check: async () => [] });
     const manager = new SkillManagement({ context: () => ({ cwd: '/workspace', binding: 'binding', enabled: true, allowed: [entry.name] }), registry: null, builtins: () => [], plans: async () => [], packages });
-    runs = new SkillRuns({ host: {}, packages, management: manager, context: () => ({ cwd: '/workspace', binding: 'binding', repos }),
+    runs = new SkillRuns({ host: {}, packages, management: manager, openPlanContinuation, context: () => ({ cwd: '/workspace', binding: 'binding', repos }),
       sourceSession: async () => 'local', tools: async () => ['pa24_work'], permissionHash: () => 'permission', checkBusiness() {}, checkTemplate() {},
       authorizePlan: (configuration, skill, previous) => access.authorize(configuration, skill, previous),
       verifyPlan: run => access.verify(run.snapshot.plan.authorization),

@@ -1,9 +1,13 @@
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { reply, handled } from '../helpers/routing-followup.mjs';
+import { calendarWriteFixture, readFixture } from '../helpers/read-intent.mjs';
 import { personalTodoTitles } from '../helpers/personal-todo-titles.mjs';
 import { afterEach, expect, it, vi } from 'vitest';
 import { workResultDelivery } from '../../lib/work-completion.js';
 import { todoGrant } from '../../lib/todo-reference.js';
 import { localDay } from '../../lib/calendar-time.js';
-import { EVENT_E, EVENT_F, leadTurn, modelResponse, ownerMessage, routingFixture } from '../helpers/routing-runtime.mjs';
+import { EVENT_E, EVENT_F, leadTurn, modelResponse, ownerMessage, routingFixture, until } from '../helpers/routing-runtime.mjs';
 
 const cleanup = [];
 afterEach(async () => { for (const f of cleanup.splice(0)) await f.cleanup(); });
@@ -38,10 +42,26 @@ const samples = new Map([
 function scriptedModel(f, answer, assessment) {
   const get = f.ctx.get;
   const stream = vi.fn(async function* (input) {
-    if (input.system.includes('PA24_READ_INTENT_V1')) return yield* get('llm').stream(input);
-    const assess = input.system.includes('PA24_TODO_ASSIGNMENTS_V1');
-    const response = assess ? (typeof assessment === 'function' ? await assessment(f, input) : assessment)
-      : typeof answer === 'function' ? await answer(f, input) : answer;
+    if (input.system.includes('PA24_READ_INTENT_V1')) {
+      const { message } = sent(input);
+      const fixture = readFixture(message);
+      const requested = fixture.items.some(row => row.kind !== 'other') ? fixture : { items:[{ kind:'todo_write', quote:message }] };
+      const items = [];
+      for (const item of requested.items) {
+        if (!item.kind.endsWith('_write') || item.write?.action && !['task_create','calendar_create'].includes(item.write.action)) {
+          items.push(item); continue;
+        }
+        const legacy = { ...input, system:item.kind === 'calendar_write' ? 'PA24_CALENDAR_INTENT_V1' : 'PA24_TODO_INTENT_V1',
+          messages:[{ role:'user', content:[{ type:'text', text:JSON.stringify({ message, item:item.quote }) }] }] };
+        const proposal = typeof answer === 'function' ? await answer(f, legacy) : answer;
+        const write = item.kind === 'calendar_write' ? calendarWriteFixture(item.quote, proposal)
+          : proposal?.intent === 'create_self' ? { action:'task_create', task:proposal } : undefined;
+        const { write: _prior, ...rest } = item;
+        items.push(write ? { ...rest, write } : rest);
+      }
+      return yield* modelResponse({ items });
+    }
+    const response = typeof assessment === 'function' ? await assessment(f, input) : assessment;
     yield* modelResponse(response);
   });
   f.ctx.get = name => name === 'agentDefaultModel' ? { currentSelection: () => ({ provider: 'fixture', model: 'one-shot' }) }
@@ -100,10 +120,68 @@ it('两项待办各自复核和冻结原话，交换顺序重放不再读模型�
   }
   const replay = await route(undefined, [...quotes].reverse().map(quote => decision(quote)));
   expect(replay).toMatchObject([...results].reverse().map(({ mandateId }) => ({ mandateId, outcome: 'repeated' })));
-  expect(stream.mock.calls.map(([input]) => sent(input))).toEqual([{ message }, ...quotes.flatMap(item => Array(2).fill({ message, item }))]);
-  expect(await f.rows('select id from pa24.requirement_request')).toHaveLength(5);
+  expect(stream.mock.calls.map(([input]) => sent(input))).toEqual([{ message }, ...quotes.map(item => ({ message, item }))]);
+  expect(await f.rows('select id from pa24.requirement_request')).toHaveLength(3);
   expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(2);
   expect(await f.larkCalls()).toHaveLength(0);
+});
+
+it.each([
+  ['同一编号', '把第1条截止改为后天', '1', false],
+  ['同对象的清单称呼', '把其中个人清单那条截止改为后天', '个人清单', false],
+  ['不同编号', '把第2条截止改为后天', '2', true],
+])('在接纳前核对同一送达原列表里的两笔改期 %s', async (_, second, selector, distinct) => {
+  const list = '列出我的待办', first = '把第1条截止改到明天', message = first + '，再' + second;
+  const { f, route } = await pilot(list);
+  const native = ['todo-first', ...(distinct ? ['todo-second'] : [])];
+  const original = native.map((guid, index) => ({ guid, summary:`原待办${index + 1}`, tasklistId:'list_personal', status:'open',
+    members:[{ id:'owner', type:'user', role:'assignee' }], creator:{ id:'owner', type:'user' } }));
+  await writeFile(join(f.root, 'lark-stub.json.tasks.jsonl'), original.map(row => JSON.stringify(row)).join('\n') + '\n');
+  const [listed] = await route([todoItem(list)], [{ quote:list, line:'原待办列表' }]);
+  expect(listed.outcome).toBe('accepted');
+  f.endTurn(1, [EVENT_E], '已接单。');
+  await until(async () => (await f.outbox()).some(row => row.key === `reply:${EVENT_E}:1`), '原查询接纳回执');
+  await until(() => f.agents.has(listed.workId), '原查询 Worker 启动');
+  const worker = f.agents.get(listed.workId);
+  await f.rt.workerActions.run({ action:'task_list' }, worker);
+  const delivered = await f.finishWork(listed.workId);
+  expect(delivered).toBeTruthy();
+
+  const quotes = [first, second];
+  await reply(f, EVENT_F, message, delivered);
+  await handled(f, EVENT_F);
+  const returned = await f.rt.runControl({ action:'handback', text:message, reason:'每项改期需要单独授权。' }, worker);
+  expect(returned.status).toBe('handed_back');
+  await f.finishWork(listed.workId);
+  await until(async () => {
+    const row = await f.rt.repos.inbox.get(EVENT_F);
+    return row?.status === 'admitted' && f.prompts.some(prompt => prompt.requestId === row.request_id);
+  }, '原待办补充回到本人入口');
+  f.rt.interpretRequirement = async () => JSON.stringify({ items:quotes.map((quote, index) => ({
+    quote, kind:'todo_write', write:{ action:'task_update', selector:index ? selector : '1', deadline:index ? '后天' : '明天' },
+  })) });
+  const { call } = await leadTurn(f, 2, EVENT_F);
+  const result = await call('pa24_route', { items:quotes.map(todoItem), decisions:quotes.map(quote => decision(quote, 'task_update')) });
+  expect(result.isError, JSON.stringify(result)).not.toBe(true);
+  const operations = () => f.rows("select id from pa24.action_operation where action='task.update'");
+  const writes = async () => (await f.larkCalls()).filter(({ args }) => args[0] === 'task' && args[2] === 'patch');
+  if (!distinct) {
+    expect(result.value.results).toMatchObject(quotes.map(quote => ({ quote, outcome:'refused', reason:expect.stringContaining('同一条原待办') })));
+    expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(1);
+    expect(await operations()).toEqual([]);
+    expect(await writes()).toEqual([]);
+    return;
+  }
+  expect(result.value.results.map(row => row.outcome)).toEqual(['accepted', 'accepted']);
+  const updated = [];
+  for (const { workId } of result.value.results) {
+    await until(() => f.agents.has(workId), '分别启动原待办的改期 Worker');
+    updated.push(await f.rt.workerActions.run({ action:'task_update' }, f.agents.get(workId)));
+  }
+  expect(updated.map(row => row.guid).sort()).toEqual(native);
+  expect(updated.map(row => row.verification.state)).toEqual(['verified', 'verified']);
+  expect(await operations()).toHaveLength(2);
+  expect(await writes()).toHaveLength(2);
 });
 
 it('日程和待办按各自的原话选择目标，待办正文不改变日程', async () => {
@@ -126,7 +204,22 @@ it('日程和待办按各自的原话选择目标，待办正文不改变日程'
     [{ name: 'calendar_create', basis: { quote: meeting }, targets: [{ sourceId: calendar.id }] }],
     [{ name: 'task_create', basis: { quote: todo }, targets: [{ sourceId: personal.id }] }],
   ]);
-  expect(stream).toHaveBeenCalledTimes(4);
+  expect(stream).toHaveBeenCalledTimes(2);
+});
+
+it('会议只写周五上午、待办没有明确提醒安排时，分别保留歧义，不给两个对象写入', async () => {
+  const calendar = { ...personal, domain:'calendar', id:'calendar', name:'个人日历', resourceId:'cal_private', resourceKind:'calendar' };
+  const config = { ...sources, entries:[...sources.entries, calendar], defaults:{ ...sources.defaults, calendar:calendar.id } };
+  const meeting = '把明天下午的产品会议改到周五上午', todo = '提醒我提前准备材料', input = meeting + '，另外' + todo;
+  const { f, route, stream } = await pilot(input, config, { intent:'clarify' });
+  const results = await route([{ quote:meeting, role:'calendar', title:'产品会议改期' }, todoItem(todo)], [
+    { quote:meeting, line:'改产品会议时间', writes:[{ domain:'calendar', quote:meeting, action:'calendar_update' }] },
+    decision(todo),
+  ]);
+  expect(results.map(row => row.outcome)).toEqual(['refused','refused']);
+  expect(stream.mock.calls.map(([request]) => sent(request))).toEqual([{ message:input }]);
+  expect(await f.rows('select id from pa24.work_mandate')).toEqual([]);
+  expect(await f.larkCalls()).toEqual([]);
 });
 
 it('同条消息的查询不取得写权限，也不能借用查询原话授权待办', async () => {
@@ -138,7 +231,7 @@ it('同条消息的查询不取得写权限，也不能借用查询原话授权�
   expect(results.map(row => row.outcome)).toEqual(['accepted', 'refused', 'accepted']);
   const { snapshot } = await f.rt.repos.workMandates.forWork(results[0].workId);
   expect(snapshot.capabilities.some(g => g.effect === 'write')).toBe(false);
-  expect(stream).toHaveBeenCalledTimes(3);
+  expect(stream).toHaveBeenCalledTimes(2);
 });
 
 it.each(['不要，', '如果经理确认，'])('分项清单漏掉「%s」时不向模型提交截短的待办', async gap => {
@@ -200,7 +293,7 @@ it.each(['不同版本', '两个不同版本', '甲'.repeat(494) + '不同版本
   expect(accepted.outcome, accepted.reason).toBe('accepted');
   expect(replay).toMatchObject({ outcome: 'repeated', workId: accepted.workId });
   const worker = second.f.agents.get(accepted.workId);
-  await second.f.rt.work({ action: 'task_create' }, worker);
+  await second.f.rt.workerActions.run({ action: 'task_create' }, worker);
   expect((await second.f.larkCalls()).filter(row => row.args[2] === 'create')).toHaveLength(1);
   const { snapshot } = await second.f.rt.repos.workMandates.forWork(accepted.workId);
   expect(snapshot.capabilities.find(g => g.name === 'task_create').todoInstruction.summary).toBe(summary);
@@ -283,9 +376,9 @@ it.each(personalTodoTitles)('本人标题经模型理解与分派，重放只用
   const [audit] = stream.mock.calls[1];
   expect(audit.tools).toBeUndefined();
   expect(audit.system).not.toEqual(input.system);
-  expect(audit.messages).toEqual(input.messages);
+  expect(audit.messages).toEqual([{ role:'user', content:[{ type:'text', text:JSON.stringify({ message:quote, item:quote }) }] }]);
   expect(input.tools).toBeUndefined();
-  expect(input.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: JSON.stringify({ message: quote, item: quote }) }] }]);
+  expect(input.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: JSON.stringify({ message: quote }) }] }]);
   const { snapshot } = await f.rt.repos.workMandates.forWork(first.workId);
   const trigger = await f.rt.repos.triggerEvents.get(snapshot.ownerEvidence.triggerIds[0]);
   expect(snapshot.capabilities.filter(g => g.effect === 'write')).toMatchObject([{
@@ -433,7 +526,7 @@ it('自由表述先展示模型提取的待办，只有本人另发明确指令�
   expect(await f.rows('select id from pa24.work_mandate')).toHaveLength(1);
   const { snapshot } = await f.rt.repos.workMandates.forWork(result.workId);
   expect(snapshot.ownerEvidence.ownerIntentRef.quote).toBe(confirmed);
-  expect(await f.rt.work(request, f.agents.get(result.workId))).toMatchObject({ sourceId: personal.id });
+  expect(await f.rt.workerActions.run(request, f.agents.get(result.workId))).toMatchObject({ sourceId: personal.id });
 });
 
 it.each([self('复盘', '研发清单'), self('复盘', '', '明天'), self('替换正文'), self('复盘', '复盘'), { ...self('复盘'), grant: true }])(
@@ -474,8 +567,8 @@ it('标题中的书名和标点按本人原话送办，执行重放不再次询�
   const [result] = await decide(quote);
   expect(result.outcome, result.reason).toBe('accepted');
   const worker = f.agents.get(result.workId);
-  await f.rt.work(request, worker);
-  expect(await f.rt.work(request, worker)).toMatchObject({ reused: true });
+  await f.rt.workerActions.run(request, worker);
+  expect(await f.rt.workerActions.run(request, worker)).toMatchObject({ reused: true });
   expect(stream).toHaveBeenCalledTimes(2);
   const writes = (await f.larkCalls()).filter(({ args }) => args[0] === 'task' && args[2] === 'create');
   expect(writes).toHaveLength(1);
@@ -484,7 +577,7 @@ it('标题中的书名和标点按本人原话送办，执行重放不再次询�
 
 it('待办已核验但模型回合失败时保留实际回执并单列回合异常', async () => {
   const { f, worker, result } = await granted();
-  const created = await f.rt.work(request, worker);
+  const created = await f.rt.workerActions.run(request, worker);
   expect(created.verification.state).toBe('verified');
   const work = await f.rt.repos.workItems.get(result.workId);
   await f.rt.workLifecycle.finish(work.id, {
@@ -509,11 +602,11 @@ it('明确清单只授权本人创建一次，截止按原消息的工作区日�
     { name: 'task_create', exactAction: true, basis: { quote: create, start: 0, end: create.length },
       targets: [{ sourceId: team.id, capability: 'create' }] },
   ]);
-  const first = await f.rt.work(request, worker);
+  const first = await f.rt.workerActions.run(request, worker);
   expect(first).toMatchObject({ operationId: 'granted:' + result.mandateId + ':task_create', sourceId: team.id,
     platformAccepted: true, verification: { state: 'verified' },
     todoReadback: { dueDate: tomorrow, dueAt: null, dueHasTime: false, status: 'open' } });
-  expect(await f.rt.work(request, worker)).toMatchObject({ operationId: first.operationId, guid: first.guid,
+  expect(await f.rt.workerActions.run(request, worker)).toMatchObject({ operationId: first.operationId, guid: first.guid,
     reused: true, todoReadback: first.todoReadback });
   const calls = await f.larkCalls();
   const writes = calls.filter(({ args }) => args[0] === 'task' && args[2] === 'create');
@@ -538,7 +631,7 @@ it.each([
 ])('未指明清单时按项目映射或默认范围选择唯一来源，未提截止则保持未设置 %s', async (quote, source) => {
   const { f, worker, snapshot } = await granted(quote);
   expect(snapshot.capabilities.filter(g => g.effect === 'write')).toMatchObject([{ name: 'task_create', targets: [{ sourceId: source.id }] }]);
-  expect(await f.rt.work(request, worker)).toMatchObject({ sourceId: source.id, sourceTarget: { resource: { id: source.resourceId } },
+  expect(await f.rt.workerActions.run(request, worker)).toMatchObject({ sourceId: source.id, sourceTarget: { resource: { id: source.resourceId } },
     todoReadback: { dueAt: null, dueDate: null } });
 });
 
@@ -581,7 +674,7 @@ it('查待办的交办无权创建，即便执行者指定了可写清单和标�
   const { f, decide } = await pilot(quote);
   const [result] = await decide(quote, [{ quote, line: quote }]);
   expect(result.outcome).toBe('accepted');
-  expect(await f.rt.work({ ...request, summary: '提交复盘', sourceId: team.id }, f.agents.get(result.workId)))
+  expect(await f.rt.workerActions.run({ ...request, summary: '提交复盘', sourceId: team.id }, f.agents.get(result.workId)))
     .toMatchObject({ status: 'rejected', businessExecuted: false });
   expect(await f.larkCalls()).toHaveLength(0);
 });
@@ -589,20 +682,20 @@ it('查待办的交办无权创建，即便执行者指定了可写清单和标�
 it('创建授权不包含其他写动作，也不能由执行者改清单、标题、截止或负责人', async () => {
   const { f, worker } = await granted();
   for (const action of ['task_update', 'task_complete', 'task_cancel', 'task_assign'])
-    expect(await f.rt.work({ action, guid: 'other' }, worker)).toMatchObject({ status: 'rejected', businessExecuted: false });
+    expect(await f.rt.workerActions.run({ action, guid: 'other' }, worker)).toMatchObject({ status: 'rejected', businessExecuted: false });
   for (const changes of [{ sourceId: personal.id }, { assigneeIds: ['other'] }])
-    expect(await f.rt.work({ ...request, ...changes }, worker)).toMatchObject({ status: 'rejected', businessExecuted: false });
+    expect(await f.rt.workerActions.run({ ...request, ...changes }, worker)).toMatchObject({ status: 'rejected', businessExecuted: false });
   for (const changes of [{ summary: '另一个标题' }, { due: '2000-01-01' }, { guid: 'other' }, { reminderMinutes: [15] }])
-    await expect(f.rt.work({ ...request, ...changes }, worker)).rejects.toThrow();
+    await expect(f.rt.workerActions.run({ ...request, ...changes }, worker)).rejects.toThrow();
   expect(await f.rows('select id from pa24.action_operation')).toHaveLength(0);
   expect(await f.larkCalls()).toHaveLength(0);
 });
 
 it.each([{ enabled: false }, { resourceId: 'other' }, { ownerId: 'other' }])('接单后清单停用或换绑，当前运行不能再按旧授权写入 %j', async patch => {
   const { f, worker } = await granted();
-  await f.rt.updateWorkspaceConfig({ sources: { ...sources, entries: [personal, { ...team, ...patch }] } },
-    f.rt.workspaceBinding, (await f.rt.sourcesSnapshot()).configHash);
-  expect(await f.rt.work(request, worker)).toMatchObject({ status: 'rejected', businessExecuted: false });
+  await f.rt.workspacePreferences.update({ sources: { ...sources, entries: [personal, { ...team, ...patch }] } },
+    f.rt.workspaceBinding, (await f.rt.sourcePanel.sources()).configHash);
+  expect(await f.rt.workerActions.run(request, worker)).toMatchObject({ status: 'rejected', businessExecuted: false });
   expect(await f.rows('select id from pa24.action_operation')).toHaveLength(0);
   expect(await f.larkCalls()).toHaveLength(0);
 });
@@ -615,7 +708,7 @@ it('主人在同一入口撤回创建授权后，已启动的执行者也不能�
   const { call } = await leadTurn(f, 2, EVENT_F);
   const reply = await call('pa24_route', { revokes: [{ quote, workId: result.workId }] });
   expect(reply.value.revokes).toMatchObject([{ outcome: 'revoked', workId: result.workId }]);
-  expect(await f.rt.work(request, worker)).toMatchObject({ status: 'rejected', businessExecuted: false });
+  expect(await f.rt.workerActions.run(request, worker)).toMatchObject({ status: 'rejected', businessExecuted: false });
   expect(await f.rows('select id from pa24.action_operation')).toHaveLength(0);
   expect(await f.larkCalls()).toHaveLength(0);
 });

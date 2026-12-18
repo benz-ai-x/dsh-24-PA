@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { unsettledOperationSql } from '../operation-state.js';
+import { unsettledOperationSql } from './operation-result.js';
 import type { PaDb, PaQueryer } from '../db.js';
 import type { SkillDefinitionLike } from '../skills.js';
 import type { SkillContract, SkillPackage } from '../skill-package.js';
@@ -13,6 +13,7 @@ import type { TaskPlanRow } from './task-plan.js';
 import { hasExecutionCapacity } from './execution-capacity.js';
 import type { PlanDeliveryStatus } from './plan-result.js';
 import { emptyBusinessReadScope, mergeBusinessReadScopes, type BusinessReadScope } from '../business-read-scope.js';
+import { enqueueOutboxGroup, type NewOutbox } from './outbox.js';
 
 export type SkillRunStatus = 'pending' | 'running' | 'waiting' | 'stopping' | 'completed' | 'failed' | 'stopped' | 'timed_out' | 'needs_reconciliation';
 export interface SkillRunSnapshot {
@@ -317,7 +318,8 @@ export class SkillRunRepo {
   }
   /** `deliver` runs in the same transaction, once the run and its work item have taken the status: what the
    * owner is told of an ended run is committed with the end itself, or not at all. */
-  async transition(id: string, status: SkillRunStatus, progress: string, result?: string, observedRequests?: readonly string[], deliver?: (tx: PaQueryer) => Promise<void>): Promise<SkillRunRow | null> {
+  async transition(id: string, status: SkillRunStatus, progress: string, result?: string, observedRequests?: readonly string[],
+    deliver?: (tx: PaQueryer) => Promise<NewOutbox | NewOutbox[] | null | void>): Promise<SkillRunRow | null> {
     return this.db.withTransaction(async tx => {
       const row = (await tx.query<SkillRunRow>('select * from pa24.skill_run where id = $1 for update', [id])).rows[0];
       if (!row || ['completed', 'failed', 'stopped', 'timed_out', 'needs_reconciliation'].includes(row.status)) return row ?? null;
@@ -344,7 +346,8 @@ export class SkillRunRepo {
           await tx.query('update pa24.skill_run_control set state = $2, revision = revision + 1, updated_at = now() where run_id = $1', [id, JSON.stringify(control.state)]);
         }
       }
-      if (deliver) await deliver(tx);
+      const delivery = await deliver?.(tx);
+      if (delivery) await enqueueOutboxGroup(tx, Array.isArray(delivery) ? delivery : [delivery]);
       return next;
     });
   }

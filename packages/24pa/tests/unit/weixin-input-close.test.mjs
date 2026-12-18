@@ -1,3 +1,4 @@
+import { outboxForWeixinInput } from '../helpers/historical-ledger.mjs';
 import { expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { fixture } from '../helpers/runtime.mjs';
@@ -22,7 +23,7 @@ async function failedInput() {
     return { f, binding, eventId, requestId };
   } catch (error) { await f.cleanup(); throw error; }
 }
-const closeInput = (f, binding, eventId) => f.rt.weixinDesktop({ workspaceBinding: f.rt.workspaceBinding, generation: binding.generation,
+const closeInput = (f, binding, eventId) => f.rt.weixinEntry.panel({ workspaceBinding: f.rt.workspaceBinding, generation: binding.generation,
   eventId, requestId: randomUUID(), confirm: true, evidence: '已核对原回合失败，未执行业务；只关闭该输入。' }, 'input-close');
 
 it.each(['idle', 'running', 'queued'])('电脑端核对失败输入遵守真实宿主取消信号及未结保护：%s', async scenario => {
@@ -46,7 +47,7 @@ it.each(['idle', 'running', 'queued'])('电脑端核对失败输入遵守真实�
       expect((await f.rt.db.query('select * from pa24.weixin_input_review')).rows).toHaveLength(1);
     }
     expect(stateCalls).toBe(1);
-    expect(await f.rt.repos.outbox.byInbox(eventId)).toHaveLength(0);
+    expect(await outboxForWeixinInput(f.rt.repos, eventId)).toHaveLength(0);
     expect(f.prompts).toHaveLength(0);
   } finally { await f.cleanup(); }
 });
@@ -64,7 +65,7 @@ it.each([false, true])('WX-05 旧恢复快照不能复活已人工结清的输�
   let recovering;
   try {
     f.ctx.sessionController.state = async (_request, signal) => { signal.throwIfAborted(); return { running: false, queue: [] }; };
-    recovering = f.rt.reconcileWeixinInputs(); await ready;
+    recovering = f.rt.weixinEntry.reconcile(); await ready;
     await closeInput(f, binding, eventId);
     const closed = await f.rt.repos.inbox.get(eventId); expect(closed.status).toBe('rejected');
     if (historyError) f.storedSessions.delete(binding.session_id);
@@ -72,7 +73,7 @@ it.each([false, true])('WX-05 旧恢复快照不能复活已人工结清的输�
     expect(await f.rt.repos.inbox.get(eventId)).toEqual(closed);
     await expect(f.rt.inboxLifecycle.assertIdle()).resolves.toBeUndefined();
     expect((await f.rt.db.query('select * from pa24.weixin_input_review')).rows).toHaveLength(1);
-    expect(await f.rt.repos.outbox.byInbox(eventId)).toHaveLength(0); expect(f.prompts).toHaveLength(0);
+    expect(await outboxForWeixinInput(f.rt.repos, eventId)).toHaveLength(0); expect(f.prompts).toHaveLength(0);
   } finally { release(); await recovering; spy.mockRestore(); await f.cleanup(); }
 });
 
@@ -95,6 +96,6 @@ it.each(['missing', 'unreadable'])('会话文件缺失时仍能核对关闭未�
       expect((await f.rt.db.query('select * from pa24.weixin_input_review')).rows).toHaveLength(1);
       expect(stateCalls).toBe(0);
     }
-    expect(await f.rt.repos.outbox.byInbox(eventId)).toHaveLength(0); expect(f.prompts).toHaveLength(0);
+    expect(await outboxForWeixinInput(f.rt.repos, eventId)).toHaveLength(0); expect(f.prompts).toHaveLength(0);
   } finally { await f.cleanup(); }
 });

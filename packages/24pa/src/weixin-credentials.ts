@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { weixinApiBase, type WeixinIdentity } from './weixin-protocol.js';
+import { sameWeixinIdentity, type WeixinIdentity } from './weixin-binding.js';
+import { weixinApiBase } from './weixin-protocol.js';
 
 export interface WeixinCredentials extends WeixinIdentity { base: string; token: string; context?: string }
 interface Vault { version: 1; bindings: Record<string, WeixinCredentials> }
-const matches = (a: WeixinIdentity, b: WeixinIdentity) => a.generation === b.generation && a.accountId === b.accountId && a.ownerId === b.ownerId && a.sessionId === b.sessionId;
 const writes = new Map<string, Promise<unknown>>();
 /** `unreadable` is the file itself; `mismatch` is an entry that does not belong to the binding asking for it. */
 export class WeixinCredentialError extends Error {
@@ -31,7 +31,7 @@ export class WeixinCredentialVault {
     await writes.get(this.path);
     const entry = (await this.read()).bindings[identity.generation];
     if (!entry) return null;
-    if (!matches(identity, entry) || typeof entry.token !== 'string' || !entry.token) throw new WeixinCredentialError('mismatch', '微信凭据与原绑定身份不一致。');
+    if (!sameWeixinIdentity(identity, entry) || typeof entry.token !== 'string' || !entry.token) throw new WeixinCredentialError('mismatch', '微信凭据与原绑定身份不一致。');
     weixinApiBase(entry.base);
     return entry;
   }
@@ -40,7 +40,7 @@ export class WeixinCredentialVault {
     if (!credentials.token) throw new Error('微信凭据缺失。');
     await this.change(vault => {
       const prior = vault.bindings[credentials.generation];
-      if (prior && !matches(prior, credentials)) throw new Error('不能覆盖其他微信身份的凭据。');
+      if (prior && !sameWeixinIdentity(prior, credentials)) throw new Error('不能覆盖其他微信身份的凭据。');
       vault.bindings[credentials.generation] = { generation: credentials.generation, accountId: credentials.accountId,
         ownerId: credentials.ownerId, sessionId: credentials.sessionId, token: credentials.token, base: credentials.base,
         ...(credentials.context || prior?.context ? { context: credentials.context ?? prior?.context } : {}) };
@@ -50,12 +50,12 @@ export class WeixinCredentialVault {
     if (!token) return;
     await this.change(vault => {
       const entry = vault.bindings[identity.generation];
-      if (!entry || !matches(entry, identity)) throw new Error('回复上下文与微信绑定不符。');
+      if (!entry || !sameWeixinIdentity(entry, identity)) throw new Error('回复上下文与微信绑定不符。');
       entry.context = token;
     });
   }
   async forget(identity: WeixinIdentity): Promise<void> {
-    await this.change(vault => { const entry = vault.bindings[identity.generation]; if (entry && matches(entry, identity)) delete vault.bindings[identity.generation]; });
+    await this.change(vault => { const entry = vault.bindings[identity.generation]; if (entry && sameWeixinIdentity(entry, identity)) delete vault.bindings[identity.generation]; });
   }
   private change(update: (vault: Vault) => void): Promise<void> {
     const run = (writes.get(this.path) ?? Promise.resolve()).then(async () => {

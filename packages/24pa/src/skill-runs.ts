@@ -1,32 +1,39 @@
-import { planEvidence } from './plan-occurrence-evidence.js';
-import { planReadSummary } from './ontology-sources.js';
+import type { planRunView, skillRunListView } from './plan-occurrence-evidence.js';
 import type { ModelBudgets } from './model-budgets.js';
-import type { DshAgent, DshContext, DshSession, ContentBlock } from './host.js';
+import type { DshAgent, DshContext, DshSession, ContentBlock, RunInput } from './host.js';
 import type { PaQueryer } from './db.js';
-import type { Repos, SkillRunRow, SkillRunSnapshot, SkillRunReview, SkillEntryRow } from './repo.js';
+import type { NewOutbox } from './repo/outbox.js';
+import type { Repos, SkillRunRow, SkillRunSnapshot, SkillRunReview, WorkItemRow } from './repo.js';
+import type { SkillRunAdmission } from './repo/skill-run.js';
+import type { TaskPlanRow } from './repo/task-plan.js';
 import type { SkillPackages } from './skill-packages.js';
 import type { SkillManagement } from './skill-management.js';
 import type { SkillDefinitionLike } from './skills.js';
-import { jsonFingerprint } from './util.js';
-import { skillContract, skillHash, skillParameters } from './skill-package.js';
+import { readSkillFile, skillContract, skillHash, skillParameters, validateSkillPackage } from './skill-package.js';
 import { captureRunSkill, templateRunParameters } from './skill-selection.js';
 import type { TaskPlanConfiguration, TaskPlanAuthorization } from './task-plan.js';
-import { SkillRunHost, type RunInput, type RunToolCall, type RunToolResult } from './skill-run-host.js';
-import { ResumePromptRejected, agentRelayBody, consumedTurn } from './host-turn.js';
+import { SkillRunHost, type RunToolCall, type RunToolResult } from './skill-run-host.js';
+import { ResumePromptRejected, admittedInputs, agentRelayBody, consumedTurn } from './host-turn.js';
 import { SkillRunNative, uncertainTool } from './skill-run-native.js';
-import { skillDelegationTools } from './local-tool-access.js';
+import { agentToolNames, skillDelegationTools } from './local-tool-access.js';
 import { skillRequirements } from './skill-requirements.js';
 import { SkillRunClock } from './skill-run-clock.js';
 import { SkillRunTemplates } from './skill-run-template.js';
 import { toolStateForResume, initialRunControl, beginRunAttempt, blockRun, clearRunBlock, runControlSummary, type RunBlockKind } from './run-control.js';
 import { isDeepStrictEqual } from 'node:util';
-import { planTriggerId } from './repo/plan-trigger.js';
-import { actionGrants, type SkillDispatch } from './work-router.js';
 import type { LaunchOutcome } from './run-admission.js';
-import { dispatchBasis } from './dispatch-basis.js';
+import type { DispatchBasis } from './dispatch-basis.js';
 
 interface RunContext { binding: string; cwd: string; repos: Repos; registry?: import('./source-registry.js').SourceRegistry }
+interface PlanContinuation {
+  requestHash: string;
+  strictReplay: boolean;
+  repeated(): Promise<SkillRunRow | null>;
+  admit(plan: TaskPlanRow, admission: SkillRunAdmission, verifiedAt?: string): Promise<{ run: SkillRunRow; repeated: boolean }>;
+}
 interface SkillRunsDeps {
+  planView?: typeof planRunView;
+  listView?: typeof skillRunListView;
   budget?: ModelBudgets;
   host: DshContext;
   context(): RunContext | null;
@@ -34,15 +41,19 @@ interface SkillRunsDeps {
   packages: SkillPackages;
   management?: SkillManagement;
   sourceSession(): Promise<string>;
-  tools(mode: 'local' | 'business'): Promise<string[]>;
+  tools?(mode: 'local' | 'business'): Promise<string[]>;
   permissionHash(authorization?: TaskPlanAuthorization): string;
   verifyPlan?(run: SkillRunRow): Promise<void>;
   authorizePlan?(configuration: TaskPlanConfiguration, skill: TaskPlanAuthorization['skill'], previous: TaskPlanAuthorization): Promise<TaskPlanAuthorization>;
+  openPlanContinuation?(repos: Repos<'planTriggers' | 'skillRuns' | 'workPlanning'>, priorRun: SkillRunRow,
+    requestId: string, input: Record<string, unknown>, legacyHash: string): PlanContinuation;
   maxWorkers?(): number;
   checkBusiness(name: string, actions: string[]): void;
+  dispatchBasis?(repos: Repos, work: WorkItemRow): Promise<DispatchBasis | null>;
+  skillResult?(repos: Repos<'planResults'>, runId: string): ReturnType<Repos['planResults']['skillResult']>;
   startBusiness(run: SkillRunRow, content: ContentBlock[]): Promise<string | void>;
   /** Queues, in the transaction that ends the run, what the owner is told of it (#350). */
-  resultDelivery?(run: SkillRunRow, status: 'completed' | 'failed' | 'stopped', text: string, tx: PaQueryer): Promise<void>;
+  resultDelivery?(run: SkillRunRow, status: 'completed' | 'failed' | 'stopped', text: string, tx: PaQueryer): Promise<NewOutbox | NewOutbox[] | null | void>;
   template(def: SkillDefinitionLike, parameters: Record<string, unknown>, run?: SkillRunRow): Promise<string>;
   checkTemplate(def: SkillDefinitionLike): void;
   lease<T>(work: () => Promise<T>): Promise<T>;
@@ -61,13 +72,6 @@ function trialHeader(coverage: string[], english = false) {
   return [title, ...coverage, '', ''].join('\n');
 }
 
-/** The managed Skill a routing decision names, by the name the workspace's allowlist knows it by. */
-export async function businessSkillByName(repos: Repos, name: string): Promise<SkillEntryRow> {
-  const entry = await repos.skills.byName(name);
-  if (!entry) throw new Error(`业务 Skill「${name}」不在24私助的 Skill 目录里：消息入口只分派已登记的业务 Skill。`);
-  return entry;
-}
-
 /** Manual run admission, native evidence, and WorkItem settlement share one
  * durable identity. UI callers never turn host acceptance into completion. */
 export class SkillRuns {
@@ -81,7 +85,11 @@ export class SkillRuns {
   private readonly resuming = new Set<string>();
   private recovering = false;
   constructor(private readonly deps: SkillRunsDeps) {
-    this.host = new SkillRunHost(deps.host); this.native = new SkillRunNative(this.host);
+    this.host = new SkillRunHost(deps.host, pkg => {
+      validateSkillPackage(pkg);
+      return path => readSkillFile(pkg, path);
+    });
+    this.native = new SkillRunNative(this.host);
     this.clock = new SkillRunClock(id => this.deps.control(() => this.expire(id)));
     this.templates = new SkillRunTemplates(deps.template, work => deps.control(work), (id, phase, error) => this.diagnostic(id, phase, error));
   }
@@ -150,7 +158,8 @@ export class SkillRuns {
     }
     const skillId = typeof input.id === 'string' ? input.id.startsWith('managed:') ? input.id.slice(8) : input.id : undefined;
     const offset = Math.max(0, Math.floor(Number(input.offset) || 0));
-    return { ...await context.repos.skillRuns.list(skillId, offset, 20), workspaceBinding: context.binding };
+    const list = await context.repos.skillRuns.list(skillId, offset, 20);
+    return { ...(this.deps.listView ? await this.deps.listView(context, list) : list), workspaceBinding: context.binding };
   }
   async inspect(input: Record<string, unknown>) {
     const context = this.context(input.workspaceBinding), run = await context.repos.skillRuns.get(String(input.runId));
@@ -162,15 +171,28 @@ export class SkillRuns {
       return [row.session_id, history ? new Set(history.ownEvents().filter(event => event.type === 'user/message').map(event => event.data.id)) : null] as const;
     })));
     const deliveries = run.plan_id ? await context.repos.planResults.inspect(run.id)
-      : run.mode === 'business' ? await context.repos.planResults.skillResult(run.id) : [];
+      : run.mode === 'business' ? await (this.deps.skillResult?.(context.repos, run.id) ?? context.repos.planResults.skillResult(run.id)) : [];
     const deliveryStatus = run.plan_id ? run.delivery_status : deliveries[0]?.deliveryStatus ?? run.delivery_status;
-    const occurrence = run.plan_id && context.repos.workPlanning.storage === 'sqlite' ? await planEvidence(context.repos, run) : undefined;
-    const planReads = occurrence?.runId === run.id ? await planReadSummary(context.registry, run) : undefined;
-    return { run: { ...this.view(run), delivery_status: deliveryStatus }, ...evidence, planEvidence: occurrence, planReads, inputs: evidence.inputs.map(input => ({ ...input,
-      adopted: input.session_id && adoption.get(input.session_id) ? adoption.get(input.session_id)!.has(input.message_id) : null })),
-      execution: control ? runControlSummary(control.state) : null, attempts: control?.state.attempts ?? [],
-      deliveries,
-      unresolvedOperations: await context.repos.skillRuns.unresolvedOperations(run.work_item_id), workspaceBinding: context.binding };
+    const plan = await this.deps.planView?.(context, run);
+    const view = { ...this.view(run), delivery_status: deliveryStatus };
+    const inputs = evidence.inputs.map(input => ({ ...input,
+      adopted: input.session_id && adoption.get(input.session_id) ? adoption.get(input.session_id)!.has(input.message_id) : null }));
+    const unresolvedOperations = await context.repos.skillRuns.unresolvedOperations(run.work_item_id);
+    const common = { planEvidence: plan?.planEvidence, planReads: plan?.planReads, workspaceBinding: context.binding };
+    if (plan?.restricted) {
+      const { id, status, mode, skill_id, version_id, work_item_id, plan_id, delivery_status, triggered_at, created_at, updated_at, packageHash } = view;
+      return { ...common, restricted: true as const, run: { id, status, mode, skill_id, version_id, work_item_id, plan_id, delivery_status, triggered_at, created_at, updated_at, packageHash,
+        restriction: 'revoked' as const, progress: '当前来源权限已变化。原结果已隐藏。', result: null },
+        fingerprint: evidence.fingerprint, reviewed: evidence.reviewed, reviews: [],
+        calls: evidence.calls.map(({ tool, status, call_id, session_id }) => ({ tool, status, call_id, session_id })),
+        inputs: inputs.map(({ accepted, adopted }) => ({ accepted, adopted })),
+        native: evidence.native.map(({ kind, native_id, owner_id, end_data, recovery_data }) => ({ kind, native_id, owner_id,
+          end_data: end_data && { status: end_data.status, producerReported: end_data.producerReported },
+          recovery_data: recovery_data && { kind: recovery_data.kind } })),
+        execution: null, attempts: [], deliveries: [], unresolvedOperations: [] };
+    }
+    return { ...common, run: view, ...evidence, inputs, execution: control ? runControlSummary(control.state) : null,
+      attempts: control?.state.attempts ?? [], deliveries, unresolvedOperations };
   }
   private async prepare(input: Record<string, unknown>, options: { sourceSessionId?: string; background?: boolean } = {}) {
     const context = this.context(input.workspaceBinding);
@@ -203,7 +225,7 @@ export class SkillRuns {
     const parameters = original ? previous!.snapshot.parameters : contract ? skillParameters(contract, rawParameters) : templateRunParameters(rawParameters);
     const tools = mode === 'template' ? [] : definition.metadata?.tools;
     if (!Array.isArray(tools) || tools.some(t => typeof t !== 'string')) throw new Error('请明确声明 metadata.tools；空数组表示不使用工具。');
-    const available = mode === 'template' ? [] : await this.deps.tools(mode);
+    const available = mode === 'template' ? [] : await this.availableTools(mode);
     const missing = tools.filter(tool => !available.includes(tool));
     if (missing.length) throw new Error(`当前身份不具备工具：${missing.join('、')}。`);
     if (mode === 'business') this.deps.checkBusiness(selection.name, contract?.actions ?? []);
@@ -271,19 +293,10 @@ export class SkillRuns {
   async start(input: Record<string, unknown>) {
     const context = this.context(input.workspaceBinding), id = requestId(input.requestId), legacyHash = skillHash(JSON.stringify(input));
     const priorRun = input.rerunId ? await context.repos.skillRuns.get(String(input.rerunId)) : null;
-    const sqlitePlan = priorRun?.snapshot.plan && context.repos.workPlanning.storage === 'sqlite';
-    const hash = sqlitePlan ? jsonFingerprint({ ...input, workspaceBinding: undefined }) : legacyHash;
-    const priorRequest = async () => {
-      if (!priorRun?.snapshot.plan) return null;
-      const trigger = await context.repos.planTriggers.get(planTriggerId(priorRun.snapshot.plan.id, `manual:${id}`, id));
-      if (!trigger) return null;
-      if (trigger.snapshot.requestHash !== hash && trigger.snapshot.requestHash !== legacyHash) throw new Error('运行操作标识已用于不同输入。');
-      if (!trigger.run_id) throw new Error(trigger.reason ?? '本次计划接续未获准。');
-      const run = await context.repos.skillRuns.get(trigger.run_id);
-      if (!run || (sqlitePlan && (run.request_id !== trigger.id || run.work_item_id !== priorRun.work_item_id))) throw new Error('接续记录与原交办不符。');
-      return run;
-    };
-    const repeated = await priorRequest() ?? await context.repos.skillRuns.repeated(id, hash);
+    const continuation = priorRun?.snapshot.plan ? this.deps.openPlanContinuation?.(context.repos, priorRun, id, input, legacyHash) : undefined;
+    if (priorRun?.snapshot.plan && !continuation) throw new Error('计划接续入口尚未就绪。');
+    const hash = continuation?.requestHash ?? legacyHash;
+    const repeated = await continuation?.repeated() ?? await context.repos.skillRuns.repeated(id, hash);
     if (repeated) return { run: this.view(repeated), repeated: true, workspaceBinding: context.binding };
     let prepared: Awaited<ReturnType<SkillRuns['prepare']>>;
     try {
@@ -293,8 +306,8 @@ export class SkillRuns {
     } catch (error) {
       // A concurrent submission may have extended the continuation chain
       // while this request was checking the original evidence.
-      if (!sqlitePlan) throw error;
-      const run = await priorRequest();
+      if (!continuation?.strictReplay) throw error;
+      const run = await continuation.repeated();
       if (!run) throw error;
       return { run: this.view(run), repeated: true, workspaceBinding: context.binding };
     }
@@ -303,16 +316,12 @@ export class SkillRuns {
       snapshot: prepared.snapshot, expectedRevision: prepared.selection.revision, workItemId: prepared.previous?.work_item_id, originalRerun: prepared.original };
     let admission;
     if (prepared.plan) {
-      inputRun.snapshot.plan!.generation = `manual:${id}`;
-      if (sqlitePlan) inputRun.snapshot.plan!.authorization.checkedAt = prepared.verifiedAt!;
-      const result = await context.repos.planTriggers.admit({ plan: prepared.plan, source: 'manual', generation: `manual:${id}`, occurrence: id,
-        sessionId: prepared.sourceSessionId, triggeredAt: new Date(), requestHash: hash, admission: inputRun });
-      if (!result.run) throw new Error(result.trigger.reason ?? '计划接续未获准。');
-      admission = { run: result.run, repeated: result.repeated };
+      if (!continuation) throw new Error('原计划接续信息已变化，请重新预览。');
+      admission = await continuation.admit(prepared.plan, inputRun, prepared.verifiedAt);
     } else admission = await context.repos.skillRuns.admitResult(inputRun);
     // The host owns the model lifetime. A lease covers admission and each
     // tool intent/receipt, rather than holding configuration changes forever.
-    if (!admission.repeated || !sqlitePlan) await this.launch(admission.run);
+    if (!admission.repeated || !continuation?.strictReplay) await this.launch(admission.run);
     return { run: this.view((await context.repos.skillRuns.get(admission.run.id))!), repeated: admission.repeated, workspaceBinding: context.binding };
   }
   private async launch(run: SkillRunRow, background = false): Promise<boolean> {
@@ -393,29 +402,12 @@ export class SkillRuns {
     return 'unknown';
   }
 
-  /** The managed business Skill the Lead routed an owner's request to (#350): checked as any run is — the
-   * package, the contract, the declared tools and the workspace's business allowlist — and pinned to its
-   * enabled version with the given parameters. The acceptance transaction admits it. */
-  async prepareDispatch(input: { name: string; parameters: unknown }, sourceSessionId: string): Promise<SkillDispatch> {
-    const repos = this.context().repos, entry = await businessSkillByName(repos, input.name);
-    // Said before the run module's own checks, in the routing terms the Lead acts on: the entry dispatches
-    // business work only.
-    const active = entry.active_version ? await repos.skills.version(entry.active_version) : null;
-    const declared = active?.definition?.metadata as { track?: unknown; pa24?: { mode?: unknown } } | undefined;
-    if (declared?.track === 'template') throw new Error(`「${entry.display_name}」是确定性模板，不经消息入口分派。`);
-    if (declared?.pa24?.mode === 'local') throw new Error(`「${entry.display_name}」是本地编程 Skill，不经消息入口分派。`);
-    const prepared = await this.prepare({ id: `managed:${entry.id}`, parameters: input.parameters as Record<string, unknown> }, { sourceSessionId });
-    const { selection, snapshot, context } = prepared, contract = snapshot.contract!;
-    return {
-      execution: {
-        kind: 'skill',
-        skill: { id: selection.runSkillId, versionId: selection.versionId, packageHash: snapshot.package.hash, parameters: snapshot.parameters },
-        admission: { skill_id: selection.runSkillId, version_id: selection.versionId, expectedRevision: selection.revision, source_session_id: sourceSessionId,
-          workspace_path: context.cwd, mode: 'business', trial: false, snapshot },
-      },
-      capabilities: actionGrants(contract.actions ?? []),
-      completionCriteria: contract.completionCriteria,
-    };
+  /** Prepares the exact executable definition. The admitting caller owns its authorization. */
+  async prepareBusiness(entryId: string, parameters: unknown, sourceSessionId: string): Promise<Omit<SkillRunAdmission, 'request_id' | 'request_hash' | 'workItemId'>> {
+    const { selection, snapshot, context, mode } = await this.prepare({ id: `managed:${entryId}`, parameters }, { sourceSessionId });
+    if (mode !== 'business' || !snapshot.contract) throw new Error('业务 Skill 的执行范围已变化，请重新检查。');
+    return { skill_id: selection.runSkillId, version_id: selection.versionId, expectedRevision: selection.revision, source_session_id: sourceSessionId,
+      workspace_path: context.cwd, mode, trial: false, snapshot };
   }
 
   /** Whether the isolated entry accepted the work item this run belongs to. */
@@ -427,7 +419,9 @@ export class SkillRuns {
    * the records the acceptance wrote. */
   private async contentOf(run: SkillRunRow): Promise<ContentBlock[]> {
     const repos = this.context().repos, item = await repos.workItems.get(run.work_item_id);
-    return this.host.content(run, item ? await dispatchBasis(repos, item) : null);
+    const basis = item?.decision_id ? await this.deps.dispatchBasis?.(repos, item) : null;
+    if (item?.decision_id && !basis) throw new Error('交办缺少授权、分派决定或主人原话，不能启动。');
+    return this.host.content(run, basis ?? null);
   }
   async attach(agent: DshAgent): Promise<void> {
     const context = this.deps.context();
@@ -621,9 +615,8 @@ export class SkillRuns {
     for (const row of pending) {
       if (row.status !== 'prepared') {
         const history = await this.host.history(run);
-        const messages = history?.ownEvents().filter(event => event.type === 'agent/inbox/spliced').flatMap(event => event.data.inserted ?? []) ?? [];
         let found = false;
-        for (const message of messages) if (await this.ownsResume(run, run.session_id, message, row.request_id)) found = true;
+        for (const message of admittedInputs(history?.ownEvents() ?? [])) if (await this.ownsResume(run, run.session_id, message, row.request_id)) found = true;
         if (!found) { await controls.unknown(row.request_id); await this.block(run, '补充输入的原生接纳结果待核对，不重复提交。'); }
         return true;
       }
@@ -652,9 +645,8 @@ export class SkillRuns {
     const canceled = this.host.canceledInputs(run, history, this.deps.closing?.() || run.status === 'waiting');
     if (!canceled.size) return false;
     const repo = this.context().repos.skillRuns, inputs = await repo.inputs(run.id);
-    const admissions = history.ownEvents().filter(event => event.type === 'agent/inbox/spliced').flatMap(event => event.data.inserted ?? []) as RunInput[];
     let owned = inputs.some(input => input.accepted && input.session_id === run.session_id && canceled.has(input.message_id));
-    for (const message of admissions) if (canceled.has(message.id) && (this.host.ownsInput(run, message) || await this.ownsResume(run, run.session_id, message))) {
+    for (const message of admittedInputs(history.ownEvents())) if (canceled.has(message.id) && (this.host.ownsInput(run, message) || await this.ownsResume(run, run.session_id, message))) {
       await repo.input(run.id, message, true, run.session_id); owned = true;
     }
     if (!owned) return false;
@@ -668,7 +660,7 @@ export class SkillRuns {
     const context = this.context(), history = await this.host.history(run);
     if (!history) return [];
     const events = history.ownEvents(), adopted = new Set(events.filter(event => event.type === 'user/message').map(event => event.data.id));
-    const candidates = events.filter(event => event.type === 'agent/inbox/spliced').flatMap(event => event.data.inserted ?? []) as RunInput[];
+    const candidates = [...admittedInputs(events)];
     candidates.push(...(await context.repos.skillRuns.inputs(run.id)).filter(row => row.accepted && row.session_id === run.session_id).map(row => row.message as RunInput));
     const remembered = (await context.repos.skillRuns.get(run.id))?.recovery?.message as RunInput | undefined;
     if (remembered) candidates.push(remembered);
@@ -734,12 +726,20 @@ export class SkillRuns {
     if (run.mode === 'business') try { this.deps.checkBusiness(run.snapshot.definition.name, run.snapshot.contract?.actions ?? []); }
     catch (error) { await this.waitForBlock(run, 'current-business', 'authorization', errorText(error)); throw error; }
   }
+  private async availableTools(mode: 'local' | 'business'): Promise<string[]> {
+    if (this.deps.tools) return this.deps.tools(mode);
+    if (mode === 'business') return ['pa24_work', 'pa24_memory', 'pa24_run'];
+    const resolved = await this.deps.host.sessionController.resolveAgent(await this.deps.sourceSession());
+    if ('error' in resolved) throw resolved.error;
+    return agentToolNames(resolved.agent);
+  }
+
   private async verifyPlan(run: SkillRunRow): Promise<void> {
     if (!run.snapshot.plan) return;
     if (!this.deps.verifyPlan) throw new Error('当前运行环境缺少计划授权核验。');
     if (this.context().repos.workPlanning.storage !== 'sqlite') return this.deps.verifyPlan(run);
     if (run.mode === 'business') {
-      const available = await this.deps.tools('business');
+      const available = await this.availableTools('business');
       if (run.snapshot.tools.some(name => !available.includes(name))) throw new Error('原计划声明的业务工具已不可用，请重新核验。');
     } else if (run.mode === 'template') this.deps.checkTemplate(run.snapshot.definition);
     else throw new Error('计划不可启动本地编程任务。');
@@ -840,10 +840,7 @@ export class SkillRuns {
     const parent = history.header.parentSession, parentId = typeof parent === 'string' ? parent : parent?.id;
     if (history.id !== run.session_id || history.header.cwd !== run.workspace_path || (run.mode === 'business' ? parentId !== run.source_session_id : !!parentId)) return this.block(run, '原会话的身份或工作区归属不符。');
     const events = history.ownEvents(), original = new Set<string>();
-    for (const event of events) {
-      if (event.type === 'user/message' && this.host.ownsInput(run, event.data as RunInput)) original.add(event.data.id);
-      if (event.type === 'agent/inbox/spliced') for (const message of event.data.inserted ?? []) if (this.host.ownsInput(run, message)) original.add(message.id);
-    }
+    for (const message of admittedInputs(events, true)) if (this.host.ownsInput(run, message)) original.add(message.id);
     const accepted = new Set((await repo.inputs(run.id)).filter(input => input.accepted && input.session_id === run.session_id).map(input => input.message_id));
     const ends = events.filter(event => event.type === 'turn/end' && [...consumedTurn(history, event.data.turn).messageIds].some(id => accepted.has(id)));
     const consumed = new Set(ends.flatMap(event => [...consumedTurn(history, event.data.turn).messageIds]));
@@ -872,7 +869,7 @@ export class SkillRuns {
     // What the owner is told is the entry's business (#350): the run hands over how it ended — its reply and,
     // where it did not complete, why — in the transaction that ends it.
     const text = status === 'completed' ? output : [output, reason].filter(Boolean).join('\n');
-    const settled = await repo.transition(run.id, status, reason, output, observedRequests, async tx => { await this.deps.resultDelivery?.(run, status, text, tx); });
+    const settled = await repo.transition(run.id, status, reason, output, observedRequests, async tx => this.deps.resultDelivery?.(run, status, text, tx));
     if (settled?.status !== status) return;
     const state = this.active.get(run.id); if (state) state.allowed = false;
     this.clock.disarm(run.id);

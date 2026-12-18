@@ -1,12 +1,14 @@
 import type { DshSession } from './host.js';
 import type { Repos } from './repo.js';
 import type { TaskPlanRow } from './repo/task-plan.js';
-import { planTriggerId, type PlanTriggerInput } from './repo/plan-trigger.js';
+import type { PlanTriggerInput } from './repo/plan-trigger.js';
+import type { SkillRunAdmission, SkillRunRow } from './repo/skill-run.js';
 import type { SkillRuns } from './skill-runs.js';
 import type { RunInput } from './skill-run-host.js';
 import type { TaskPlanAuthorization } from './task-plan.js';
-import { TaskPlanAccess, taskPlanFingerprint, planAuthorizationScope } from './task-plan-access.js';
+import { manualPlanTriggerId, planAuthorizationScope, planTriggerId, TaskPlanAccess, taskPlanFingerprint } from './task-plan-access.js';
 import { scheduleGeneration } from './digest-trigger.js';
+import { digestWindowKey } from './digest-period.js';
 import { scheduleReminders, remainingScheduleMessage, type NativeReminder } from './schedule-message.js';
 import { canceledInputIds } from './host-turn.js';
 
@@ -19,6 +21,38 @@ interface PlanEngineDeps {
 }
 const planId = (prompt: string) => prompt.match(/^\[24PA计划 ([^\]\r\n]+)\]/)?.[1];
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+/** Continues an original plan occurrence under a new, once-only owner request. */
+export function openPlanContinuation(repos: Repos<'planTriggers' | 'skillRuns' | 'workPlanning'>, priorRun: SkillRunRow,
+  requestId: string, input: Record<string, unknown>, legacyHash: string) {
+  const origin = priorRun.snapshot.plan;
+  if (!origin) throw new Error('原运行缺少计划发生记录。');
+  const strictReplay = repos.workPlanning.storage === 'sqlite';
+  const requestHash = strictReplay ? taskPlanFingerprint({ ...input, workspaceBinding: undefined }) : legacyHash;
+  const generation = `manual:${requestId}`, triggerId = manualPlanTriggerId(origin.id, requestId);
+  return {
+    requestHash, strictReplay,
+    async repeated() {
+      const trigger = await repos.planTriggers.get(triggerId);
+      if (!trigger) return null;
+      if (trigger.snapshot.requestHash !== requestHash && trigger.snapshot.requestHash !== legacyHash) throw new Error('运行操作标识已用于不同输入。');
+      if (!trigger.run_id) throw new Error(trigger.reason ?? '本次计划接续未获准。');
+      const run = await repos.skillRuns.get(trigger.run_id);
+      if (!run || (strictReplay && (run.request_id !== trigger.id || run.work_item_id !== priorRun.work_item_id))) throw new Error('接续记录与原交办不符。');
+      return run;
+    },
+    async admit(plan: TaskPlanRow, admission: SkillRunAdmission, verifiedAt?: string) {
+      const snapshot = admission.snapshot.plan;
+      if (!snapshot || plan.id !== origin.id || snapshot.id !== origin.id || (strictReplay && !verifiedAt)) throw new Error('接续记录与原计划授权不符。');
+      snapshot.generation = generation;
+      if (strictReplay) snapshot.authorization.checkedAt = verifiedAt!;
+      const result = await repos.planTriggers.admit({ plan, source: 'manual', generation, occurrence: requestId,
+        sessionId: admission.source_session_id, triggeredAt: new Date(), requestHash, admission });
+      if (!result.run) throw new Error(result.trigger.reason ?? '计划接续未获准。');
+      return { run: result.run, repeated: result.repeated };
+    },
+  };
+}
 
 /** Converts immutable native occurrences into the same Run admission used by
  * manual Skills. No model interprets the scheduler's control envelope. */
@@ -83,7 +117,7 @@ export class TaskPlanEngine {
     if (!/^[a-zA-Z0-9-]{16,100}$/.test(requestId)) throw new Error('缺少有效的运行操作标识。');
     const plan = await context.repos.taskPlans.get(String(input.id));
     if (!plan?.task_config) throw new Error('定时任务不存在或尚未完成迁移。');
-    const generation = `manual:${requestId}`, id = planTriggerId(plan.id, generation, requestId);
+    const generation = `manual:${requestId}`, id = manualPlanTriggerId(plan.id, requestId);
     // A new activation issues a different binding. The same authenticated
     // request in this ledger still refers to the original manual operation.
     const legacyHash = taskPlanFingerprint(input);
@@ -151,7 +185,7 @@ export class TaskPlanEngine {
     for (const batch of selected) {
       for (const { reminder, plan } of batch.owned) {
         const future = Date.parse(reminder.occurrence_at) > Date.now() + 1000;
-        await this.admit({ plan, source: 'schedule', generation: scheduleGeneration(reminder.reminder_prompt) ?? 'unverified',
+        await this.admit({ plan, source: 'schedule', legacyWindow: digestWindowKey, generation: scheduleGeneration(reminder.reminder_prompt) ?? 'unverified',
           occurrence: reminder.occurrence_at, triggeredAt: new Date(reminder.occurrence_at), sessionId,
           scheduleId: reminder.schedule_id, messageId: batch.message.id, nativeMessage: batch.message,
           rejectionCode: canceled.has(batch.message.id) ? 'cancelled' : future ? 'future' : undefined,

@@ -246,7 +246,14 @@ it.each(['template', 'business'])('WX-13 历史计划结果按原读取来源授
     expect(after.text).not.toContain(sensitive);
     expect(after.text).toContain('"result":null');
     expect(after.text).toMatch(/来源|授权/);
-    expect((await host.api('skills.run', { runId: run.id, workspaceBinding: binding })).run.result).toBe(local.run.result);
+    const protectedRun = await host.api('skills.run', { runId: run.id, workspaceBinding: binding });
+    expect(protectedRun.run.result).toBeNull();
+    expect(JSON.stringify(protectedRun)).not.toContain(sensitive);
+    const ledger = new SqliteDb(join(workspace, 'data', 'pa24.db'));
+    try {
+      const stored = await ledger.query('select result from pa24.skill_run where id=$1', [run.id]);
+      expect(stored.rows[0]?.result).toBe(local.run.result);
+    } finally { await ledger.close(); }
   } finally {
     await change('workspace.config-update', { config: { sources: prior } });
     await writeFile(eventsPath, originalEvents);

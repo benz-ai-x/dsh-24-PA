@@ -9,7 +9,8 @@ import { DEFAULT_CONFIG } from '../../lib/config.js';
 import { DesktopConversation } from '../../lib/desktop-conversation.js';
 import { ApplicationSamples } from '../../lib/application-sample.js';
 import { goalProofs, goalStep, saveGoalProof } from '../../lib/desktop-goal-proof.js';
-import { morningPreview, morningVoice } from '../../lib/morning-preview.js';
+import { morningPreview } from '../../lib/morning-preview.js';
+import { morningVoice } from '../../lib/morning-brief.js';
 import { HealthRepo } from '../../lib/repo/health.js';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { workspaceLedgerIdentity } from '../../lib/ledger-identity.js';
@@ -98,8 +99,8 @@ async function response(endpoint, payload, signal) {
   if (op === 'morning_read' && services.plan) return { workspaceBinding, itemId, timeZone, schedule, plan: services.plan,
     receipt: services.receipt, voice: morningVoice(services.tts, false) };
   if (op === 'morning_read' || op === 'morning_listen') {
-    const runtime = { config: { timeZone, tts: services.tts }, secretValue: () => null, repos: { health, digests: { listPlans: async () => [] } } };
-    return morningPreview(runtime, scope, payload, { synth: () => services.synth });
+    return morningPreview({ config: { timeZone, tts: services.tts }, voiceCredential: () => false,
+      repos: { health, digests: { listPlans: async () => [] } }, synth: () => services.synth }, scope, payload);
   }
   return desk.run(scope, payload);
 }
@@ -365,8 +366,8 @@ function verifiedChannels() {
   snapshot.workspace.config = { ...snapshot.workspace.config, mode: 'feishu' };
   snapshot.transport = { connected: true, name: 'feishu' };
   links.messages.feishu = { credentials: true, simulated: false, reply: { state: 'accepted', receivedAt: checkedAt, checkedAt } };
-  snapshot.weixin = { phase: 'polling', binding: { enabled: true, session_ready: true } };
-  links.messages.weixin = { reply: { state: 'accepted', receivedAt: checkedAt, checkedAt } };
+  snapshot.weixin = { phase: 'polling', binding: { generation: 'generation-a', enabled: true, session_ready: true } };
+  links.messages.weixin = { bindingGeneration: 'generation-a', reply: { state: 'accepted', receivedAt: checkedAt, checkedAt } };
 }
 
 it('混合交办确认后聚焦新组，接入可按账号核对、暂缓和继续，普通草稿单独调整', async () => {
@@ -465,6 +466,12 @@ it('个人微信仅凭连接、无本人私聊、模拟回复或未知回执不�
   await refresh();
   count(2, 5);
   expect(current().textContent).toContain('无法确认本人已读');
+  snapshot.weixin.binding.generation = 'generation-b';
+  await refresh();
+  count(1, 5);
+  links.messages.weixin.bindingGeneration = 'generation-b';
+  await refresh();
+  count(2, 5);
   snapshot.weixin.binding.session_ready = false;
   await refresh();
   count(1, 5);

@@ -1,7 +1,6 @@
 import { validateSkillPackage, parseSkillMarkdown, readSkillFile, skillContract } from './skill-package.js';
 import type { Repos, SkillRunRow } from './repo.js';
 import { matchesPlanDecision, matchesRun } from './plan-occurrence-evidence.js';
-import { jsonFingerprint } from './util.js';
 import { planAuthorizationScope, taskPlanFingerprint, type TaskPlanAccess } from './task-plan-access.js';
 import type { TaskPlanAuthorization } from './task-plan.js';
 import { captureBusinessReads } from './business-read-scope.js';
@@ -28,10 +27,10 @@ export async function assertPlanRun(repos: Repos<'planTriggers' | 'skills' | 'ta
   const tools = mode === 'template' ? [] : def.metadata?.tools;
   if (mode === 'local' || mode !== run.mode || !Array.isArray(tools)
     || skill.name !== snapshot.definition.name
-    || jsonFingerprint({ ...def, name: skill.name }) !== jsonFingerprint(snapshot.definition)
-    || jsonFingerprint([skillContract(def), [...new Set(tools)], pkg.files.map(file => file.path)])
-      !== jsonFingerprint([skill.contract, skill.tools, skill.resources])
-    || jsonFingerprint([snapshot.tools, snapshot.contract]) !== jsonFingerprint([skill.tools, skill.contract]))
+    || taskPlanFingerprint({ ...def, name: skill.name }) !== taskPlanFingerprint(snapshot.definition)
+    || taskPlanFingerprint([skillContract(def), [...new Set(tools)], pkg.files.map(file => file.path)])
+      !== taskPlanFingerprint([skill.contract, skill.tools, skill.resources])
+    || taskPlanFingerprint([snapshot.tools, snapshot.contract]) !== taskPlanFingerprint([skill.tools, skill.contract]))
     throw new Error('执行版本、工具或静态资源与本次计划授权不一致。');
   if (snapshot.provider) {
     if (skill.id !== snapshot.provider.id || skill.name !== def.name || run.version_id !== pkg.hash)

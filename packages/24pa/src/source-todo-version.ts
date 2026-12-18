@@ -1,4 +1,5 @@
-import { sourceObjectId, type ObservedSourceItem } from './repo/source-projection.js';
+import { sourceObjectId } from './source-config.js';
+import type { ObservedSourceItem } from './repo/source-projection.js';
 import type { SourceTarget } from './source-registry.js';
 import { activeTodoPerson, type TodoPerson } from './source-todo-reader.js';
 import { jsonFingerprint } from './util.js';

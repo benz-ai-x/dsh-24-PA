@@ -1,8 +1,8 @@
+import { sourceObjectId } from '../../lib/source-config.js';
 import { describe, expect, it, vi } from 'vitest';
 import { captureBusinessReads, emptyBusinessReadScope, IncompleteReadScope, mergeBusinessReadScopes, recordBusinessSource, unverifiedBusinessRead } from '../../lib/business-read-scope.js';
 import { TaskPlanAccess } from '../../lib/task-plan-access.js';
 import { SourceTodo } from '../../lib/source-todo.js';
-import { sourceObjectId } from '../../lib/repo/source-projection.js';
 
 const target = (id, revision = 1) => ({ sourceId: 'proof', domain: 'todo', platform: 'feishu', identityKey: 'owner',
   resource: { kind: 'tasklist', id }, registrationRevision: revision, scopeHash: 'scope', connectionHash: 'connection' });

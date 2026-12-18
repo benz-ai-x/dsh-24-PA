@@ -16,16 +16,16 @@ it('体验模式下，已选来源和只读授权与工作角色分开，查看�
     raw: { extra_identity_context: '授权真人用户身份： 名字：本人 ID：current-user 机器人身份： 名字：私助 ID：bot-a' }, data: {},
   });
   const { workspaceBinding, workspace } = rt.snapshot();
-  await action(rt, { type: 'application.check', scope: 'wecom.calendar', workspaceBinding, configVersion: workspace.configVersion });
+  await action(rt, { type: 'application.check', scope: 'wecom.calendar', workspaceBinding, configVersion: workspace.configVersion }, rt);
   run.mockClear();
   const report = await rt.maintenanceHealth.check({ workspaceBinding, scopes: ['wecom'] });
   expect(report.evidence[0]).toMatchObject({ state: 'partial', message: expect.stringContaining('已选择企微来源') });
-  const { access } = await rt.applicationLinks(workspaceBinding);
+  const { access } = await rt.applicationAccess.list(workspaceBinding);
   expect(access.find(row => row.domain === 'calendar' && row.platform === 'wecom')).toMatchObject({
     sourceId: 'legacy-calendar-wecom', roleEnabled: false, reason: 'demo', service: { state: 'verified' } });
   const previous = await rt.repos.health.latest();
   let route;
-  registerPanel({ effect: setup => setup(), connection: { fetch: { register: entry => { route = entry; } } } }, rt);
+  registerPanel({ effect: setup => setup(), connection: { fetch: { register: entry => { route = entry; } } } }, rt, rt);
   const response = await route.fetch(new Request('http://localhost/api/24pa', { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ endpoint: 'health.snapshot', payload: { workspaceBinding } }) }));
   expect(await response.json()).toMatchObject({ ok: true, value: { access } });
@@ -40,10 +40,10 @@ it('在原配置上只增加所选角色，预览遇到并发变更时失效', a
     folderToken: 'folder', tasklistId: 'list', enabledWorkers: ['memo'] }));
   const { workspaceBinding, workspace } = rt.snapshot();
   const patch = { enabledWorkers: [...workspace.config.enabledWorkers, 'calendar'] };
-  const impact = await rt.configurationImpact(patch, [], workspaceBinding);
+  const impact = await rt.workspacePreferences.impact(patch, [], workspaceBinding);
   const before = workspace.config;
   const save = () => action(rt, { type: 'workspace.config-update', workspaceBinding, expectedConfigHash: workspace.sourceHash,
-    expectedImpactVersion: impact.version, config: patch });
+    expectedImpactVersion: impact.version, config: patch }, rt);
   expect(rt.snapshot().workspace.config.enabledWorkers).toEqual(['memo']);
   const result = await save();
   expect(result.workspace.config).toEqual({ ...before, ...patch });

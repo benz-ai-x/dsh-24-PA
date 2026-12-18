@@ -5,7 +5,7 @@ import type { CalendarReference } from '../calendar-reference.js';
 import type { ObjectRef } from '../ontology-types.js';
 import type { PlanRead } from '../plan-calendar-read.js';
 import type { PaDb, PaQueryer } from '../db.js';
-import type { OwnerIntentRef } from './routing-eval.js';
+import type { OwnerIntentRef } from '../work-authorization.js';
 import type { TriggerEventRow } from './trigger-event.js';
 import type { SourceDomain } from '../source-config.js';
 import type { SourceCapability } from '../source-registry.js';

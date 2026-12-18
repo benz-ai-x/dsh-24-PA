@@ -11,8 +11,8 @@ try {
     await f.rt.bind(path);
     const lead = f.agents.get(await f.rt.openLocalSession());
     const work = await f.rt.delegate({ worker: 'memo', title: '竞争赢家', instruction: '保存赢家标记' }, lead);
-    await f.rt.work({ action: 'memo_save', topic: 'winner', content: f.rt.config.ownerOpenId }, { id: work.workId });
-    await f.rt.control({ action: 'stop', workId: work.workId }, lead);
+    await f.rt.workerActions.run({ action: 'memo_save', topic: 'winner', content: f.rt.config.ownerOpenId }, { id: work.workId });
+    await f.rt.workControls.tool({ action: 'stop', workId: work.workId }, lead);
     process.send({ accepted: true, path, owner: f.rt.config.ownerOpenId });
   } catch (error) { process.send({ accepted: false, path, error: error.message, sessions: f.agents.size }); }
 } finally { await f.cleanup(); process.disconnect(); }

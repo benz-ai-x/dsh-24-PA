@@ -1,8 +1,5 @@
 import type { PaDb, PaQueryer } from '../db.js';
-import { jsonFingerprint } from '../util.js';
-
-/** The owner's words one item rests on: an exact span of the trigger text. */
-export interface OwnerIntentRef { quote: string; start: number; end: number }
+import type { OwnerIntentRef } from '../work-authorization.js';
 
 /** One item of the list an event was first read as. Its identity is fixed by the trigger and the owner's
  * words, so a redelivery, a reorder or a new tool call ID never makes it a different item. */
@@ -13,9 +10,6 @@ export interface RoutingEvaluation {
   triggerId: string;
   items: Array<Omit<RoutingItem, 'id'> & { triggerId: string }>;
 }
-
-export const decisionItemId = (triggerId: string, ref: OwnerIntentRef): string =>
-  `item-${jsonFingerprint([triggerId, ref]).slice(0, 24)}`;
 
 /** One evaluation of one trigger, from the moment it is handed to the Lead until it is closed. */
 export interface RoutingEvalRow {

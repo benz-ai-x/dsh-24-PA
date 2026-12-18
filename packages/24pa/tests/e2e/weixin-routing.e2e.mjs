@@ -23,7 +23,7 @@ const route = (quote, action) => ({ name: 'pa24_route', input: {
 } });
 const worker = (quote, action) => ({ includes: `本项原文依据：「${quote}」`, steps: [{ action }], reply: '模型占位答复' });
 const handback = quote => ({ includes: `[本人补充] ${quote}`, steps: [{ tool: 'pa24_run', input: { action: 'handback', reason: '原查询只读，改期需要独立授权。' } }], reply: '已交回。' });
-const script = { mode: 'dispatch', leadRequestText: list, leadTool: route(list), leadReply: '已收到。',
+const script = { mode: 'dispatch', numberedReply: [{ includes: move, kind: 'supplement' }], leadRequestText: list, leadTool: route(list), leadReply: '已收到。',
   leadTools: [{ includes: move, tool: route(move, 'task_update') }, { includes: create, tool: route(create, 'task_create') }],
   workerScripts: [
     { includes: `[本人补充] ${progress}`, steps: [], reply: '原查询已完成，列表已发回。' },
@@ -350,9 +350,9 @@ it('微信混合查询和新建只授权后一项写入，重投不重复创建'
   expect((await writes()).map(call => call.args[2])).toEqual(['create']);
 });
 
-it('同名两项按微信接单回执顺序澄清，选定后只追问该项；交办编号和原生引用冲突时拒绝', async () => {
+it('同名两项按微信接单回执顺序给建议，完整编号才续办；交办编号和原生引用冲突时拒绝', async () => {
   const calendar = '查明天下午的日程', text = `${list}，再${calendar}`, title = '查询安排';
-  const { wx, rows, count, received, quote, delivery, checkTarget, writes, replay } = await scenario({
+  const { opened, wx, rows, count, received, quote, delivery, checkTarget, writes, replay } = await scenario({
     ...script, leadRequestText: text, leadTool: { name: 'pa24_route', input: {
       items: [{ quote: list, role: 'tasks', title }, { quote: calendar, role: 'calendar', title }],
       decisions: [{ quote: calendar, line: calendar }, { quote: list, line: list }],
@@ -377,12 +377,26 @@ it('同名两项按微信接单回执顺序澄清，选定后只追问该项；�
     `1. ${title}——「${calendar}」（编号 ${schedule}）`, `2. ${title}——「${list}」（编号 ${tasks}）`,
   ]);
   expect(count('worker_run_input')).toBe(2);
-  const choose = quote('第2项', { svr_id: question.message_id });
+  const ambiguous = quote('第2项', { svr_id: question.message_id });
+  const suggestion = await received(ambiguous);
+  const clarification = await delivery(suggestion.event_id, null);
+  checkTarget(clarification);
+  expect(textOf(clarification)).toContain('先核对第 2 项');
+  expect(count('worker_run_input')).toBe(2);
+  expect(count('routing_decision', "where kind='attach'")).toBe(0);
+  const choices = () => opened.llm.requests.filter(row => row.workChoice);
+  expect(choices()).toHaveLength(1);
+  expect(choices()[0].tools).toEqual([]);
+  expect(JSON.parse(choices()[0].lastUserText)).toMatchObject({ text: '第2项',
+    candidates: [{ title, quote: calendar }, { title, quote: list }] });
+
+  const choose = quote(tasks, { svr_id: clarification.message_id });
   await received(choose);
   const answer = await delivery(follow.event_id, tasks);
   checkTarget(answer);
   expect(textOf(answer)).toContain('原查询已完成');
-  await replay(ask, choose);
+  await replay(ask, ambiguous, choose);
+  expect(choices()).toHaveLength(1);
   expect(count('worker_run_input')).toBe(3);
   expect(rows("select reason_code, work_item_id from pa24_routing_decision where kind='attach'"))
     .toEqual([{ reason_code: 'owner_answer', work_item_id: tasks }]);
@@ -390,8 +404,46 @@ it('同名两项按微信接单回执顺序澄清，选定后只追问该项；�
   expect(await writes()).toEqual([]);
 });
 
+it('本人停止微信待补充交办后可查看及再次停止，不解释为补充或借用原交办', async () => {
+  const waiting = { ...script, workerScripts:[{
+    includes: `本项原文依据：「${list}」`,
+    steps: [{ tool: 'pa24_run', input: { action: 'wait', kind: 'input', reason: '请确认清单。' } }],
+    reply: '等待本人确认清单。',
+  }] };
+  const { opened, wx, rows, count, accept, received, delivery, checkTarget, writes, wait } = await scenario(waiting);
+  const { work } = await accept(wx.input(list));
+  await wait(() => rows("select id from pa24_work_item where id=? and status='waiting_input'", work.id)[0], '原 Worker 等待本人补充');
+  const stop = '停止 ' + work.id, inspect = '查看 ' + work.id + ' 的进度';
+  const control = (includes, action) => ({ includes, tool: { name: 'pa24_jobs', input: { action, workId: work.id } } });
+  await writeFile(opened.scriptPath, JSON.stringify({ ...script,
+    leadTools: [control(stop, 'stop'), control(inspect, 'inspect')],
+  }));
+  const settled = async request => {
+    const inbox = await received(request);
+    expect(inbox.status).toBe('delivered');
+    expect(JSON.parse(inbox.payload).numberedIntent).toMatchObject({ workId: work.id, state: 'ordinary' });
+    checkTarget(await delivery(inbox.event_id, null));
+  };
+  await settled(wx.input(stop));
+  await wait(() => rows("select id from pa24_work_item where id=? and status='stopped'", work.id)[0], '本人停止原交办');
+  const [stopped] = rows("select revision, active_worker_run_id from pa24_work_item where id=?", work.id);
+  await settled(wx.input(inspect));
+  await settled(wx.input(stop));
+  const answers = opened.llm.log.flatMap(row => row.toolResults).flatMap(toolAnswers);
+  expect(answers).toContainEqual(expect.objectContaining({ id: work.id, status: 'stopped' }));
+  const changes = rows("select record from pa24_work_change where work_item_id=?", work.id).map(row => JSON.parse(row.record));
+  expect(changes.map(({ op, phase, result }) => [op, phase, result?.work?.status]))
+    .toEqual([['stop', 'completed', 'stopped'], ['stop', 'completed', 'stopped']]);
+  expect(rows("select revision, active_worker_run_id from pa24_work_item where id=?", work.id)).toEqual([stopped]);
+  expect(rows('select id from pa24_worker_run where work_item_id=?', work.id)).toHaveLength(1);
+  expect(count('routing_decision', "where kind='attach'")).toBe(0);
+  expect(opened.llm.log.filter(row => row.numberedReply)).toHaveLength(0);
+  expect(count('action_operation')).toBe(0);
+  expect(await writes()).toEqual([]);
+});
+
 it('微信已接纳列表但未返回原生号时，按本人明确写出的交办编号核对唯一原列表改期', async () => {
-  const { opened, wx, rows, accept, delivery, checkTarget, platform, writes } = await scenario();
+  const { opened, wx, rows, count, target, accept, delivery, received, replay, checkTarget, platform, writes, wait } = await scenario();
   wx.state.modeFor = msg => msg.item_list[0].text_item.text.includes(original.summary) ? 'no-id' : 'native';
   const query = await accept(wx.input(list));
   const listed = await delivery(query.inbox.event_id, query.work.id);
@@ -399,6 +451,32 @@ it('微信已接纳列表但未返回原生号时，按本人明确写出的交�
   expect(JSON.parse(listed.acceptance).basis).toBe('explicit_zero');
   wx.state.modeFor = undefined;
   const instruction = `交办编号 ${query.work.id}，${move}`;
+  await writeFile(opened.scriptPath, JSON.stringify({ ...script,
+    numberedReply: [{ includes: instruction, kind: 'supplement', delayMs: 60000 }],
+  }));
+  const timeoutInput = wx.input(instruction);
+  const timedOut = await until(() => rows(`select * from pa24_inbox where source='weixin' and binding_generation=?
+    and json_extract(payload,'$.nativeId')=? and status='rejected'`, target.generation, timeoutInput.message_id)[0],
+  '超时的编号分类', opened.host, 240);
+  expect(JSON.parse(timedOut.payload).numberedIntent).toMatchObject({ workId: query.work.id, state: 'unconfirmed' });
+  expect(await writes()).toEqual([]);
+  await replay(timeoutInput);
+  expect(opened.llm.log.filter(row => row.numberedReply)).toHaveLength(1);
+
+  await writeFile(opened.scriptPath, JSON.stringify({ ...script,
+    numberedReply: [{ includes: instruction, kind: 'ordinary' }],
+    leadTools: [{ includes: instruction, tool: route(instruction, 'task_update') }],
+  }));
+  const ignoredInput = wx.input(instruction), ignored = await received(ignoredInput);
+  expect(ignored.status).toBe('delivered');
+  expect(JSON.parse(ignored.payload).numberedIntent).toMatchObject({ workId: query.work.id, state: 'ordinary' });
+  expect(count('work_item')).toBe(1);
+  expect(count('routing_decision', "where kind = 'attach'")).toBe(0);
+  await wait(() => opened.llm.log.find(row => row.toolResults.some(result => result.includes('未核验为该交办的补充'))), '普通话题无法沿编号授权待办改期');
+  expect(await writes()).toEqual([]);
+  await replay(ignoredInput);
+  expect(opened.llm.log.filter(row => row.numberedReply)).toHaveLength(2);
+
   await writeFile(opened.scriptPath, JSON.stringify({ ...script,
     leadTools: [{ includes: instruction, tool: route(instruction, 'task_update') }],
     workerScripts: [handback(instruction), worker(instruction, 'task_update')],
@@ -412,6 +490,31 @@ it('微信已接纳列表但未返回原生号时，按本人明确写出的交�
   expect(rows("select reason_code, work_item_id from pa24_routing_decision where kind='attach'"))
     .toEqual([{ reason_code: 'owner_number', work_item_id: query.work.id }]);
   expect(await platform()).toEqual([original, { ...original, due: { is_all_day: true, timestamp: String(Date.parse(DAY)) } }]);
+  expect((await writes()).map(call => call.args[2])).toEqual(['patch']);
+  expect(opened.llm.log.filter(row => row.numberedReply).map(row => row.tools)).toEqual([[], [], []]);
+
+  const withdraw = `撤回 ${query.work.id} 的授权`;
+  await writeFile(opened.scriptPath, JSON.stringify({ ...script,
+    leadTools: [{ includes: withdraw, tool: { name: 'pa24_route', input: { revokes: [{ quote: withdraw, workId: query.work.id }] } } }],
+  }));
+  await received(wx.input(withdraw));
+  await wait(() => rows("select id from pa24_work_item where id=? and mandate_state='revoked'", query.work.id)[0], '原查询授权撤回');
+  const inspect = `查看 ${query.work.id} 的进度`;
+  await writeFile(opened.scriptPath, JSON.stringify({ ...script,
+    leadTools: [
+      { includes: instruction, tool: route(instruction, 'task_update') },
+      { includes: inspect, tool: { name: 'pa24_jobs', input: { action: 'inspect', workId: query.work.id } } },
+      { includes: withdraw, tool: { name: 'pa24_route', input: { revokes: [{ quote: withdraw, workId: query.work.id }] } } },
+    ],
+  }));
+  const revokedReply = await received(wx.input(instruction));
+  expect(JSON.parse(revokedReply.payload).numberedIntent).toMatchObject({ workId: query.work.id, state: 'ordinary' });
+  const checked = await received(wx.input(inspect));
+  expect(JSON.parse(checked.payload).numberedIntent).toMatchObject({ workId: query.work.id, state: 'ordinary' });
+  await received(wx.input(withdraw));
+  await wait(() => opened.llm.log.find(row => row.toolResults.some(result => result.includes('repeated'))), '读取原撤回回执');
+  expect(opened.llm.log.filter(row => row.numberedReply)).toHaveLength(3);
+  expect(count('routing_decision', "where kind='revoke'")).toBe(1);
   expect((await writes()).map(call => call.args[2])).toEqual(['patch']);
 });
 

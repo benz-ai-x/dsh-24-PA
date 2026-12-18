@@ -3,10 +3,9 @@ import type { TaskPlanAuthorization } from '../task-plan.js';
 import type { SkillRunRow } from './skill-run.js';
 import type { TaskPlanRow } from './task-plan.js';
 import { enqueueOutbox, type OutboxRow } from './outbox.js';
-import { todoQueryFilters } from '../source-todo.js';
 import { jsonFingerprint } from '../util.js';
 import { buildSpokenVariant } from '../spoken-result.js';
-import { splitWeixinText } from '../weixin-protocol.js';
+import { splitWeixinText } from '../weixin-binding.js';
 import { FALLBACK_HORIZON_MS, FALLBACK_MINIMUM_MS, fallbackGroup, fallbackKey, fallbackText, standingRows, undelivered, type FallbackCause, type PlanDeliveryRow } from '../plan-fallback.js';
 
 export type PlanDeliveryStatus = 'not_requested' | 'suppressed' | 'pending' | 'sent' | 'partial' | 'limited' | 'failed' | 'unknown' | 'expired';
@@ -78,17 +77,7 @@ const SKILL_CALL_CONFIRMED = `(${RECOVERED_SKILL_WRITE} or (c.status = 'returned
   and (c.arguments->>'action' not in ('task_list', 'calendar_query', 'calendar_busy')
     or (c.result->'value'->'fresh' = 'true' and c.result->'value'->'complete' = 'true'))))`;
 
-// A rejected task_list filter has not run. It may be corrected for the same
-// source and query. An authorization refusal is not a validation error.
-function correctedTaskQuery(request: Record<string, unknown>, later: Record<string, unknown>[]): boolean {
-  const { invalid } = todoQueryFilters(request);
-  if (!invalid.length) return false;
-  return later.some(candidate => {
-    const corrected = { ...request };
-    for (const field of invalid) corrected[field] = candidate[field];
-    return jsonFingerprint(corrected) === jsonFingerprint(candidate);
-  });
-}
+type QueryCorrection = (request: Record<string, unknown>, later: readonly Record<string, unknown>[]) => boolean;
 
 /** The details and the retry transaction both require the original result and settled operations. */
 const SKILL_RESULT_CONFIRMED = `(r.status = 'completed' and trim(coalesce(r.result, '')) <> ''
@@ -332,7 +321,7 @@ export class PlanResultRepo {
   /** Check each original business request independently. SQLite stores JSON as text
    * and timestamps to milliseconds. Use the same stable order as Worker evidence and
    * a canonical fingerprint so key order never changes the identity of a retry. */
-  private async skillCallsConfirmed(runId: string, tx: PaQueryer): Promise<boolean> {
+  private async skillCallsConfirmed(runId: string, tx: PaQueryer, correctedQuery?: QueryCorrection): Promise<boolean> {
     const order = this.db.kind === 'sqlite' ? 'c.rowid' : 'c.call_id';
     const calls = (await tx.query<{ request: string | Record<string, unknown>; confirmed: boolean; invalid_filter: boolean }>(
       `select c.arguments as request, ${SKILL_CALL_CONFIRMED} as confirmed,
@@ -349,7 +338,7 @@ export class PlanResultRepo {
       const key = jsonFingerprint(args);
       if (success.has(key)) continue;
       if (!call.confirmed) {
-        if (call.invalid_filter && correctedTaskQuery(args, taskQueries)) continue;
+        if (call.invalid_filter && correctedQuery?.(args, taskQueries)) continue;
         return false;
       }
       success.add(key);
@@ -358,7 +347,7 @@ export class PlanResultRepo {
     return true;
   }
 
-  async skillResult(runId: string, tx: PaQueryer = this.db) {
+  async skillResult(runId: string, correctedQuery?: QueryCorrection, tx: PaQueryer = this.db) {
     // Keep outbox as the first FROM so SQLite decodes the acceptance used by deliveryFingerprint.
     const result = (await tx.query<OutboxRow & { delivery_status: PlanDeliveryStatus; confirmed: boolean }>(
       `select o.*, ${SKILL_RESULT_STATUS} as delivery_status, r.confirmed from pa24.outbox o
@@ -366,7 +355,7 @@ export class PlanResultRepo {
        on ${SKILL_RESULT_MATCH}`, [runId])).rows[0];
     if (!result) return [];
     const { delivery_status: deliveryStatus, confirmed, ...row } = result;
-    return [{ id: row.dedup_key, deliveryStatus, businessConfirmed: !!confirmed && await this.skillCallsConfirmed(runId, tx), fallback: false, kind: 'work_result' as const,
+    return [{ id: row.dedup_key, deliveryStatus, businessConfirmed: !!confirmed && await this.skillCallsConfirmed(runId, tx, correctedQuery), fallback: false, kind: 'work_result' as const,
       deliveries: [{ outbox_id: row.id, component: row.kind, outbox: row, fingerprint: deliveryFingerprint(row) }] }];
   }
 
@@ -389,7 +378,8 @@ export class PlanResultRepo {
     });
   }
   async repair(input: { requestId: string; requestHash: string; runId: string; outboxId: number; fingerprint: string;
-    op: 'retry' | 'review' | 'fallback'; outcome?: 'sent' | 'not_sent'; evidence?: string; messageId?: string; target?: string | null }): Promise<void> {
+    op: 'retry' | 'review' | 'fallback'; outcome?: 'sent' | 'not_sent'; evidence?: string; messageId?: string; target?: string | null },
+    correctedQuery?: QueryCorrection): Promise<void> {
     if (input.op !== 'retry' && input.op !== 'review' && input.op !== 'fallback') throw new Error('投递操作无效。');
     await this.db.withTransaction(async tx => {
       // Lock the immutable intent first, then its mutable delivery receipt.
@@ -403,7 +393,7 @@ export class PlanResultRepo {
             from pa24.skill_run r join pa24.outbox o on ${SKILL_RESULT_MATCH}
             where r.id = $1 and o.id = $2 for update`, [input.runId, input.outboxId])).rows[0];
           if (!skill) throw new Error('投递不属于此运行。');
-          if (input.op === 'retry' && (!skill.confirmed || !await this.skillCallsConfirmed(input.runId, tx))) throw new Error('缺少原业务成功证据，不能补投此结果。');
+          if (input.op === 'retry' && (!skill.confirmed || !await this.skillCallsConfirmed(input.runId, tx, correctedQuery))) throw new Error('缺少原业务成功证据，不能补投此结果。');
         }
       }
       const prior = (await tx.query<{ request_hash: string }>('select request_hash from pa24.task_plan_delivery_change where request_id = $1', [input.requestId])).rows[0];

@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from 'vitest';
-import { ChangedWork } from '../../lib/ontology-business.js';
+import { ChangedWork } from '../../lib/ontology-actions.js';
 import { routingFixture } from '../helpers/routing-runtime.mjs';
 import { calendarProof, frozenTarget } from '../../lib/source-write-proof.js';
 import { runLarkCli } from '../../lib/lark.js';
@@ -23,7 +23,7 @@ async function setup() {
   const item = await work('create');
   const reader = new SourceCalendarReader({ timeZone: () => 'Asia/Shanghai',
     lark: args => runLarkCli({ bin: f.options.larkCliBin, timeoutMs: 20000 }, args), wecom: async () => { throw Error('不应调用企微'); } });
-  const writer = f.rt.sourceCalendarWrites;
+  const writer = f.rt.workspaceSources.calendarWrites;
   const writes = async () => (await f.larkCalls()).filter(({ args }) => args[1] === 'events' && ['create', 'patch', 'delete'].includes(args[2])).map(({ args }) => args[2]);
   return { f, work, item, operations, writer, writes, reader };
 }

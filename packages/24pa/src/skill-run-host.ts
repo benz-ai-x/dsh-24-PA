@@ -1,20 +1,18 @@
 import { mkdir, mkdtemp, realpath, open, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { DshAgent, DshContext, DshSession, ContentBlock } from './host.js';
+import type { DshAgent, DshContext, DshSession, ContentBlock, RunInput } from './host.js';
 import type { SkillRegistryLike } from './skills.js';
 import type { SkillRunRow } from './repo/skill-run.js';
-import { readSkillFile, skillHash, validateSkillPackage } from './skill-package.js';
+import { hash } from './util.js';
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { submitResumePrompt, agentRelayBody, canceledInputIds, consumedTurn, hostContext, isDelegatedInputSource, readHostSession } from './host-turn.js';
+import { submitResumePrompt, admittedInputs, agentRelayBody, canceledInputIds, consumedTurn, hostContext, isDelegatedInputSource, readHostSession, recoverInputId, recoverInputMarker } from './host-turn.js';
 import { assertActiveSubagentTree, assertDirectChild, assertSubagentAccess, directChild } from './subagent-access.js';
 import type { DispatchBasis } from './dispatch-basis.js';
-import { dispatchedSkillRunHead, routeNoteLine } from './prompts.js';
-import { recoverInputId, recoverInputMarker } from './work-completion.js';
-import { applicationScope } from './skill-app-draft.js';
+import { applicationScope, dispatchedSkillRunHead, routeNoteLine } from './prompts.js';
 
-export interface RunInput { id: string; content: ContentBlock[]; source?: { kind?: string; rpcId?: string; name?: string; senderSessionId?: string }; [key: string]: unknown }
+export type { RunInput } from './host.js';
 interface RunAgent extends DshAgent {
   inbox: { nextTurn: RunInput[]; nextStep: RunInput[]; remove(id: string): boolean };
   runMaintenance<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T>;
@@ -77,7 +75,7 @@ export class SkillRunHost {
   private readonly resources = new Map<string, string>();
   private readonly resumeInputs = new Map<string, Map<string, ContentBlock[]>>();
   private readonly waitingTurns = new Map<string, Set<number>>();
-  constructor(readonly ctx: DshContext) {}
+  constructor(readonly ctx: DshContext, private readonly openPackage?: (pkg: SkillRunRow['snapshot']['package']) => (path: string) => Buffer) {}
 
   markWaiting(runId: string, turn?: number): void {
     turn ??= this.live.get(runId)?.session.ownEvents().filter(event => event.type === 'turn/start').at(-1)?.data.turn;
@@ -101,13 +99,10 @@ export class SkillRunHost {
     const canceled = canceledInputIds(session, message => this.recoveryInputId(run, message), turn =>
       preserveInputsOnParentAbort || this.waitingTurns.get(run.id)?.has(turn) === true);
     const owned = new Set<string>();
-    for (const event of session.ownEvents()) {
-      const messages: RunInput[] = event.type === 'agent/inbox/spliced' ? event.data.inserted ?? [] : event.type === 'user/message' ? [event.data] : [];
-      for (const message of messages) {
-        const recovered = this.recoveryInputId(run, message);
-        if (recovered) owned.add(recovered);
-        if (this.ownsQueuedInput(run, message)) owned.add(message.id);
-      }
+    for (const message of admittedInputs(session.ownEvents(), true)) {
+      const recovered = this.recoveryInputId(run, message);
+      if (recovered) owned.add(recovered);
+      if (this.ownsQueuedInput(run, message)) owned.add(message.id);
     }
     // Native context refresh also uses inbox.remove/canceled. It has no
     // authority to cancel an owner's task, even if accepted into its history.
@@ -236,7 +231,8 @@ export class SkillRunHost {
   }
 
   private async materialize(run: SkillRunRow): Promise<string> {
-    validateSkillPackage(run.snapshot.package);
+    const readFile = this.openPackage?.(run.snapshot.package);
+    if (!readFile) throw new Error('本次 Skill 固定资源不可用。');
     const workspace = await realpath(run.workspace_path);
     if (workspace !== run.workspace_path) throw new Error('原工作区路径已变更。');
     const cache = join(workspace, '.24pa', 'skill-runs');
@@ -246,7 +242,7 @@ export class SkillRunHost {
     for (const file of run.snapshot.package.files) {
       const path = join(root, file.path);
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-      await writeFile(path, readSkillFile(run.snapshot.package, file.path), { flag: 'wx', mode: 0o400 });
+      await writeFile(path, readFile(file.path), { flag: 'wx', mode: 0o400 });
     }
     this.resources.set(run.id, root);
     return root;
@@ -261,7 +257,7 @@ export class SkillRunHost {
       const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
       try {
         const info = await handle.stat();
-        if (!info.isFile() || info.size !== file.bytes || skillHash(await handle.readFile()) !== file.hash) throw new Error(`Skill 固定资源被修改：${file.path}`);
+        if (!info.isFile() || info.size !== file.bytes || hash(await handle.readFile()) !== file.hash) throw new Error(`Skill 固定资源被修改：${file.path}`);
       } finally { await handle.close(); }
     }
   }
@@ -310,10 +306,10 @@ export class SkillRunHost {
     if (run.mode !== 'local' || !this.live.has(run.session_id)) throw new Error('原运行权限尚未挂载，不能提交补充。');
     await submitResumePrompt(this.ctx, { sessionId: run.session_id, requestId: id, mode: 'queue', content });
     await this.checkpoint(resolved.agent.session);
-    const messages = resolved.agent.session.ownEvents().filter(event => event.type === 'agent/inbox/spliced').flatMap(event => event.data.inserted ?? []);
-    const accepted = messages.filter(message => message.source?.kind === 'user' && message.source.rpcId === id);
-    if (accepted.length !== 1) throw new Error('补充输入尚无唯一原生回执，需核对。');
-    return accepted[0].id;
+    const accepted = [...admittedInputs(resolved.agent.session.ownEvents())].filter(message => message.source?.kind === 'user' && message.source.rpcId === id);
+    const [receipt] = accepted;
+    if (!receipt || accepted.length !== 1) throw new Error('补充输入尚无唯一原生回执，需核对。');
+    return receipt.id;
   }
   async checkpoint(session: DshSession): Promise<void> {
     if (!await this.ctx.sessions.flush(session)) throw new Error('宿主尚未确认持久化运行证据。');

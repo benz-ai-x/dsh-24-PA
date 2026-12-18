@@ -1,6 +1,8 @@
 import type { InboxRow } from './repo/inbox.js';
 import type { OutboxRow } from './repo/outbox.js';
-import { sameWeixinIdentity, type WeixinEnvelope, type WeixinIdentity } from './weixin-protocol.js';
+import type { Repos } from './repo.js';
+import { matchesWeixinDelivery, sameWeixinIdentity, weixinIdentity, type WeixinIdentity } from './weixin-binding.js';
+import type { WeixinEnvelope } from './weixin-protocol.js';
 
 /** Only classify a whole message as seen when every part has owner evidence. */
 export function acceptedMessageState(rows: OutboxRow[], reviewed?: ReadonlySet<OutboxRow['id']>) {
@@ -27,8 +29,7 @@ export function messageProof(inbox: InboxRow | null, rows: OutboxRow[], target: 
   const age = now - Date.parse(receivedAt);
   if (age > 86_400_000 || age < -60_000) return { state:'stale', receivedAt };
   const replies = rows.filter(row => row.channel === channel && row.association?.inboxEventId === inbox.event_id &&
-    (typeof target === 'string' ? row.target === target : row.target === target.ownerId &&
-      row.binding_generation === target.generation && row.delivery_target && sameWeixinIdentity(row.delivery_target, target)));
+    (typeof target === 'string' ? row.target === target : matchesWeixinDelivery(row, target)));
   if (!replies.length) return { state:'unverified', receivedAt };
   if (replies.some(row => row.status === 'unknown')) return { state:'unknown', receivedAt };
   if (replies.some(row => ['pending','sending'].includes(row.status))) return { state:'pending', receivedAt };
@@ -43,10 +44,16 @@ export function messageProof(inbox: InboxRow | null, rows: OutboxRow[], target: 
   return { state:acceptedMessageState(replies), receivedAt, checkedAt };
 }
 
-export function weixinConnectionAnswer(previous: MessageProof) {
-  const prior = previous.state === 'accepted' ? '平台已接收这次绑定下上一条消息的回复，不能据此判断你是否已读。'
-    : previous.state === 'owner' ? '你已在电脑端确认看到了上次回复。'
-    : previous.state === 'unknown' ? '上次回复还要核对原回执，暂不重发。'
+/** Both the access report and the binding panel read the same original reply evidence. */
+export async function weixinReplyProof(repos: Repos<'inbox' | 'outbox'>, binding: Parameters<typeof weixinIdentity>[0], exclude?: string) {
+  const original = await repos.inbox.latestWeixinMessage(binding.generation, exclude);
+  return original ? messageProof(original, await repos.outbox.messageReplies(original.event_id), weixinIdentity(binding)) : null;
+}
+
+export function weixinConnectionAnswer(previous: MessageProof | null) {
+  const prior = previous?.state === 'accepted' ? '平台已接收这次绑定下上一条消息的回复，不能据此判断你是否已读。'
+    : previous?.state === 'owner' ? '你已在电脑端确认看到了上次回复。'
+    : previous?.state === 'unknown' ? '上次回复还要核对原回执，暂不重发。'
     : '此前的回复尚未核验。';
   return '已收到你从当前绑定的微信发来的这条私聊。' + prior +
     '这条回复发出前还没有本次平台回执。日程、待办等权限需单独核验。';

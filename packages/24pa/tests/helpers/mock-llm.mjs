@@ -100,11 +100,14 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
     const system = typeof body.system === 'string' ? body.system : JSON.stringify(body.system ?? null);
     // Tool-free requirement extraction is independent of the lead/worker and
     // trial scripts, including when invoked inside a workspace tool call.
-    const extraction = system.includes('PA24_TODO_ASSIGNMENTS_V1') ? 'todoAssignments'
+    const ownerDecision = system.includes('PA24_MINUTES_SAVE_V1') ? 'minutesSave'
+      : system.includes('PA24_WEIXIN_NUMBERED_REPLY_V1') ? 'numberedReply' : null;
+    const extraction = ownerDecision ?? (system.includes('PA24_TODO_ASSIGNMENTS_V1') ? 'todoAssignments'
       : system.includes('PA24_TODO_INTENT_V1') ? 'todoIntent'
       : system.includes('PA24_CALENDAR_INTENT_V1') ? 'calendarIntent'
       : system.includes('PA24_READ_INTENT_V1') ? 'readIntent'
-      : system.includes('PA24_REQUIREMENT_V1') ? 'requirement' : null;
+      : system.includes('PA24_REQUIREMENT_V1') ? 'requirement'
+      : system.includes('PA24_WORK_CHOICE_V1') ? 'workChoice' : null);
     // What the scripted model answered is added to this entry once it is chosen.
     const entry = { at: new Date().toISOString(), model: body.model, tools, toolResults, images, lastUserText,
       ...(extraction && { [extraction]: true }), ...(recordSystem ? { system } : {}),
@@ -114,6 +117,13 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
     await logQueue;
 
     const step = await updateScript(script => {
+      if (ownerDecision) {
+        const { message } = JSON.parse(lastUserText);
+        const matched = (script[ownerDecision] ?? []).find(entry => message.includes(entry.includes));
+        return { value: { delayMs: matched?.delayMs, text: JSON.stringify({ quote: message,
+          ...(ownerDecision === 'minutesSave' ? { save: matched?.save === true } : { kind: matched?.kind ?? 'ordinary' }),
+        }) } };
+      }
       if (extraction) {
         try {
           return { value: { text: requirementResponse(body, extraction) } };
@@ -233,6 +243,13 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
     const turn = requests.length;
     // A test may derive the outgoing model text from the tool result in this exact request.
     if (!extraction) await beforeReply?.(body, step);
+    if (step.delayMs) {
+      await new Promise(resolveDelay => {
+        const timer = setTimeout(resolveDelay, step.delayMs);
+        res.once('close', () => { clearTimeout(timer); resolveDelay(); });
+      });
+      if (res.destroyed) return;
+    }
     if (step.httpError) {
       res.writeHead(step.httpError.status, { 'content-type': 'application/json', 'retry-after': '0.01' });
       res.end(JSON.stringify({ error: { type: step.httpError.type, message: step.httpError.message ?? '隔离模型暂时拒绝请求' } }));

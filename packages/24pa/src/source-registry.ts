@@ -1,34 +1,12 @@
-import { CliUnavailableError } from './cli-source.js';
-import { WecomCliError, wecomFailure } from './wecom.js';
-import { LarkCliError } from './lark.js';
-import { createHash } from 'node:crypto';
-import { effectiveSources, mappedSourceId, selectSource, sourceScopeFingerprint, SourceError, type LegacySourceConfiguration, type SourceDomain, type SourcePlatform, type SourceRegistration, type SourceSelector } from './source-config.js';
+import { effectiveSources, mappedSourceId, selectSource, sourceIdentityKey, sourceScopeFingerprint, SourceError, type LegacySourceConfiguration, type SourceDomain, type SourceIdentity, type SourcePlatform, type SourceRegistration, type SourceSelector } from './source-config.js';
 import type { SourceRepo, SourceEvidenceRow, SourceRegistrationRow } from './repo/source.js';
-import { assertBusinessSource, recordBusinessSource } from './business-read-scope.js';
+import { assertBusinessSource, businessObservation, capturingBusinessReads, currentBusinessRows, recordBusinessSource, unverifiedBusinessRead } from './business-read-scope.js';
+import type { SourceObservation, SourceObservationQuery, SourceProjectionRepo } from './repo/source-projection.js';
 
-// Persist only local diagnostics. Platform strings may contain OAuth URLs or
-// private command output and this evidence is also visible to the assistant.
-function probeFailure(error: unknown): string {
-  if (error instanceof SourceError || error instanceof CliUnavailableError) return error.message;
-  if (error instanceof WecomCliError) {
-    const state = wecomFailure(error);
-    if (state === 'expired') return '权限已过期';
-    if (state === 'unauthorized') return '请在企微授权该服务后重新检查。';
-    if (state === 'unavailable') return '企业未开放该服务，请联系企业管理员。';
-  }
-  if ((error instanceof LarkCliError || error instanceof WecomCliError) && error.outcome === 'unknown') return '检查超时，请核实后重试。';
-  if (error instanceof Error && /权限已过期|授权已过期/.test(error.message)) return '权限已过期';
-  return '来源检查未通过，请核对应用登录、本人授权和目标后重试。';
-}
+export type { SourceIdentity } from './source-config.js';
 
 export type SourceCapability = 'read' | 'create' | 'update' | 'cancel' | 'leave' | 'reminders' | 'series';
 export type CapabilityVerdict = 'allowed' | 'attemptable' | 'denied' | 'unknown' | 'adapter_unavailable';
-export interface SourceIdentity {
-  platform: SourcePlatform;
-  ownerId: string;
-  /** Real application/tenant or bot identity returned by the same adapter. */
-  authority: string;
-}
 export interface SourceEvidence {
   checkedAt: string;
   state: 'verified' | 'pending' | 'failed';
@@ -39,6 +17,10 @@ export interface SourceEvidence {
   message: string;
   role?: string;
 }
+/** The adapter describes what a single read proved. The registry owns the complete durable evidence. */
+export type SourceProbeEvidence = Omit<SourceEvidence, 'capabilities'> & {
+  capabilities: Partial<SourceEvidence['capabilities']> | 'adapter_unavailable';
+};
 export interface SourceTarget {
   sourceId: string;
   domain: SourceDomain;
@@ -61,14 +43,22 @@ export interface SourceRegistryDeps {
   connectionHash(platform: SourcePlatform): string;
   /** Observed identity changes invalidate cached successes without changing configuration. */
   evidenceCurrent?(evidence: SourceEvidence): boolean;
-  probe(source: SourceRegistration): Promise<SourceEvidence>;
+  /** Return locally classified evidence. Raw connector errors stay at the probe boundary. */
+  probe(source: SourceRegistration): Promise<SourceProbeEvidence>;
   gate<T>(key: string, work: () => Promise<T>): Promise<T>;
 }
-export function unknownCapabilities(): SourceEvidence['capabilities'] {
-  return { read: 'unknown', create: 'unknown', update: 'unknown', cancel: 'unknown', leave: 'unknown', reminders: 'unknown', series: 'unknown' };
+function capabilitiesWithDefault(value: CapabilityVerdict): SourceEvidence['capabilities'] {
+  return { read: value, create: value, update: value, cancel: value, leave: value, reminders: value, series: value };
 }
-export function sourceIdentityKey(identity: SourceIdentity): string {
-  return createHash('sha256').update(JSON.stringify([identity.platform, identity.authority, identity.ownerId])).digest('hex');
+export function unknownCapabilities(): SourceEvidence['capabilities'] {
+  return capabilitiesWithDefault('unknown');
+}
+
+export function failedSourceEvidence(error?: unknown): SourceEvidence {
+  const message = error instanceof SourceError ? error.message
+    : error instanceof Error && /权限已过期|授权已过期/.test(error.message) ? '权限已过期'
+    : '来源检查未通过，请核对应用登录、本人授权和目标后重试。';
+  return { state: 'failed', checkedAt: new Date().toISOString(), identity: null, resource: null, capabilities: unknownCapabilities(), message };
 }
 
 export class SourceRegistry {
@@ -91,6 +81,18 @@ export class SourceRegistry {
     }));
     return { config, legacy: this.deps.config().sources == null, entries, removed };
   }
+  /** Read only persisted evidence for the current registration and actor. */
+  async visible() {
+    const { entries } = await this.list();
+    return entries.flatMap(row => {
+      const proof = row.evidence;
+      if (!row.enabled || !row.revision || proof?.state !== 'verified' || proof.capabilities.read !== 'allowed' || !proof.identity
+        || !proof.resource?.id || proof.resource.kind !== row.resourceKind || proof.resource.id === 'primary'
+        || (row.resourceId !== 'primary' && row.resourceId !== proof.resource.id)) return [];
+      return [{ ...row, revision: row.revision, resource: proof.resource, identityKey: sourceIdentityKey(proof.identity), checkedAt: proof.checkedAt, scopeHash: sourceScopeFingerprint(row) }];
+    });
+  }
+
   private validEvidence(source: SourceRegistration, row: SourceRegistrationRow, proof: SourceEvidenceRow | null): boolean {
     return !!proof && !row.removed && proof.registration_revision === row.revision && proof.scope_hash === sourceScopeFingerprint(source)
       && proof.connection_hash === this.deps.connectionHash(source.platform)
@@ -119,14 +121,16 @@ export class SourceRegistry {
       const repo = this.deps.repo(), row = (await repo.get(id))!, connection = this.deps.connectionHash(source.platform);
       let evidence: SourceEvidence;
       try {
-        evidence = await this.deps.probe(source);
+        const { capabilities, ...checked } = await this.deps.probe(source);
+        evidence = { ...checked, capabilities: capabilities === 'adapter_unavailable'
+          ? capabilitiesWithDefault('adapter_unavailable') : { ...unknownCapabilities(), ...capabilities } };
         if (!Number.isFinite(Date.parse(evidence.checkedAt))) throw new SourceError('来源检查缺少有效核验时间。');
         if (evidence.state === 'verified' && (!evidence.identity?.ownerId || !evidence.identity.authority || evidence.identity.platform !== source.platform
           || (source.ownerId && evidence.identity.ownerId !== source.ownerId) || !evidence.resource?.id || evidence.resource.id === 'primary'
           || evidence.resource.kind !== source.resourceKind || (source.resourceId !== 'primary' && evidence.resource.id !== source.resourceId))) throw new SourceError('实际身份或资源与登记来源不一致，不能沿用该检查结果。');
         if (evidence.state === 'verified' && row.identity_key && evidence.identity && row.identity_key !== sourceIdentityKey(evidence.identity)) throw new SourceError('来源的实际应用、机器人或真人身份已改变，请重新登记并核验，不会沿用旧来源执行。');
       } catch (error) {
-        evidence = { state: 'failed', checkedAt: new Date().toISOString(), identity: null, resource: null, capabilities: unknownCapabilities(), message: probeFailure(error) };
+        evidence = failedSourceEvidence(error);
       }
       const current = effectiveSources(this.deps.config()).entries.find(item => item.id === id);
       if (connection !== this.deps.connectionHash(source.platform) || !current || sourceScopeFingerprint(current) !== row.scope_hash) throw new SourceError('检查期间来源或接入身份已变更，请重试。');
@@ -207,4 +211,52 @@ export class SourceRegistry {
     const permitted = proof.capabilities[capability] === 'allowed' || (capability === 'create' && proof.capabilities.create === 'attemptable');
     if (proof.state !== 'verified' || !proof.identity || !proof.resource || !permitted) throw new SourceError(`来源「${name}」的 ${capability} 能力未核验通过：${proof.message}`);
   }
+}
+
+type ListedSource = Awaited<ReturnType<SourceRegistry['list']>>['entries'][number];
+export type SourceReadDeps = Pick<SourceRegistryDeps, 'config' | 'gate'> & {
+  registry: SourceRegistry;
+  projection(): SourceProjectionRepo;
+  read(target: SourceTarget, query: SourceObservationQuery): Promise<SourceObservation>;
+};
+
+/** Bind the saved registration before reading it and keep the cache scoped
+ * to that registration. Interactive replies may require this call's own rows. */
+export async function readSourceObservation(deps: SourceReadDeps, source: SourceRegistration, stored: ListedSource | undefined,
+  query: SourceObservationQuery, { refresh, capture = capturingBusinessReads(), currentOnly = capture, check }: {
+    refresh: boolean; capture?: boolean; currentOnly?: boolean; check?(): void;
+  }) {
+  check?.();
+  const scope = { sourceId: source.id, registrationRevision: stored?.revision ?? 0, scopeHash: sourceScopeFingerprint(source) };
+  let live: ReturnType<typeof businessObservation>, failure: string | null = null, refreshed = false;
+  if (refresh && source.enabled) {
+    try {
+      await deps.gate(`source-${source.domain}:${source.id}`, async () => {
+        const target = await deps.registry.bind(source.domain, { sourceId: source.id }, 'read', false, 'observation');
+        check?.();
+        if (target.registrationRevision !== scope.registrationRevision || target.scopeHash !== scope.scopeHash) {
+          throw new Error(source.domain === 'calendar' ? '查询期间来源已改变，请重新查询。' : '查询期间来源已改变，请重试。');
+        }
+        const read = await deps.read(target, query);
+        await deps.projection().observe(target, read);
+        if (capture) {
+          live = businessObservation(target, read);
+          if (!live) failure = read.reason ?? (source.domain === 'calendar' ? '日程读取失败，未采用旧缓存。' : '待办读取失败，未采用旧缓存。');
+        }
+      });
+      refreshed = true;
+    } catch (error) { failure = (error as Error).message; }
+  }
+  if (source.enabled && (!refreshed || failure)) unverifiedBusinessRead();
+  const { observation, items } = await deps.projection().cached(scope, query);
+  check?.();
+  const current = effectiveSources(deps.config()).entries.find(row => row.id === source.id);
+  if (!current || sourceScopeFingerprint(current) !== scope.scopeHash) throw new Error('查询期间来源配置已改变，请重新查询。');
+  const rows = currentOnly ? currentBusinessRows(items, live) : undefined;
+  let state = !source.enabled ? 'disabled' : failure ? 'failed' : !refreshed && stored?.evidence?.state === 'failed' ? 'failed'
+    : !refreshed && stored?.evidence?.state !== 'verified' ? 'unverified' : observation?.state ?? 'unverified';
+  if (state === 'complete' && rows?.complete === false) state = 'partial';
+  const details = { sourceId:source.id, name:source.name, platform:source.platform,
+    checkedAt:observation?.observed_at.toISOString() ?? null, lastCompleteAt:observation?.last_complete_at?.toISOString() ?? null };
+  return { state, refreshed, failure, live, observation, visible:rows?.visible ?? items, details };
 }

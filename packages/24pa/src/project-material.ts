@@ -5,7 +5,7 @@ import { noteDerivedContent, versionReview } from './note-derivation.js';
 import { canonicalDocument, documentText, meetingAttribution, parseNoteDocument, type DocumentNode } from './note-document.js';
 import { matchesMaterialRevision } from './note-trust.js';
 import type { NotePageRow, NoteVersionRow } from './repo.js';
-import type { DiscussionQuote } from './repo/project-discussion.js';
+import type { CheckDiscussionEvidence, DiscussionQuote } from './repo/project-discussion.js';
 import { hash } from './util.js';
 
 const unavailable = '无法核实当前会议资料，请核对原件、审核版本和来源权限。';
@@ -32,6 +32,22 @@ export function readQuote(transcript: string, quote: DiscussionQuote): string {
   if (!validText(text) || hash(text) !== quote.hash) throw new Error(invalidQuote);
   return text;
 }
+
+// The repository calls this under the same write transaction as the append.
+export const checkDiscussionEvidence: CheckDiscussionEvidence = async (value, notes) => {
+  const { noteId, versionId, fingerprint, participants, commitments } = value.selection;
+  const latest = await notes.latestVersion(noteId);
+  const material = await notes.material(noteId);
+  const changed = '资料版本或本人审核依据已变化，请重新核对。';
+  if (latest?.id !== versionId || latest.fingerprint !== fingerprint || latest.status !== 'approved'
+    || (latest.verify_result != null && (latest.verify_result !== 'matches' || latest.verify_fingerprint !== fingerprint))
+    || (await notes.getNote(noteId))?.status !== 'approved'
+    || material?.source.meeting?.workspaceId !== value.workspaceId || material.published_revision !== material.revision
+    || !matchesMaterialRevision(latest, material)) throw new Error(changed);
+  const review = versionReview(latest, value.owner, await notes.decisionsOf(noteId));
+  if (!review.approved || review.scope === 'unknown' || !participants.length) throw new Error(changed);
+  for (const quote of [...participants, ...commitments]) readQuote(material.draft.transcript, quote);
+};
 
 // Use the same normalized XML, originals and crops as publication. No remote
 // verification is started by a project read, or implied by this comparison.

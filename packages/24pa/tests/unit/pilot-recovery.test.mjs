@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { WorkspaceBackup, assertLiveWorkspace } from '../../lib/backup.js';
-import { inspectRecovery, previewRestore } from '../../lib/backup-restore.js';
+import { inspectRecovery, previewRestore } from '../helpers/backup-recovery.mjs';
 import { workspaceLedgerIdentity } from '../../lib/ledger-identity.js';
 import { createRepos } from '../../lib/repo.js';
 import { SqliteDb } from '../../lib/sqlite.js';
@@ -59,7 +59,7 @@ it('试点停机后从 SQLite 39 备份隔离恢复并升级，原交办、未�
     const { snapshot } = await f.repos.workMandates.forWork(workId);
     const grant = snapshot.capabilities.find(item => item.name === 'calendar_create');
     await f.larkNext({ loseNext: { command: 'calendar.events.create' } });
-    await expect(f.rt.work({ action: grant.name, summary: '项目讨论', start: grant.instruction.start }, f.agents.get(workId))).rejects.toThrow();
+    await expect(f.rt.workerActions.run({ action: grant.name, summary: '项目讨论', start: grant.instruction.start }, f.agents.get(workId))).rejects.toThrow();
     const events = await f.platformEvents(), calls = await f.larkCalls();
     expect(events).toHaveLength(1);
     await f.rt.stop();

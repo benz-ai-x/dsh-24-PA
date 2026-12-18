@@ -1,7 +1,73 @@
 import { assertWriteConsent } from './write-consent.js';
 import { isDeepStrictEqual } from 'node:util';
 import { absoluteInstant, localDay, localInstant } from './calendar-time.js';
-import { assertCalendarCreation, namedCalendarSource, type CalendarCreation, type CalendarInstructionSource } from './calendar-intent.js';
+import type { SourceMapping } from './source-config.js';
+
+export interface CalendarInstructionSource {
+  id: string;
+  name: string;
+  mappings: Pick<SourceMapping, 'kind' | 'name'>[];
+  /** Legacy grants alone retained other labels for the old title check. */
+  topicNames?: string[];
+}
+
+export interface CalendarCreation {
+  intent: 'create_event';
+  summary: string;
+  selector: string;
+  mapping: string;
+}
+
+function clarifyCreation(): never {
+  throw new Error('请明确一场单次日程的完整主题和唯一日历，或核对公司、项目对应的日历。');
+}
+
+function assertCalendarCreation(result: CalendarCreation, item: string) {
+  if (result?.intent !== 'create_event' || Object.keys(result).length !== 4 || !result.summary
+    || ![result.summary, result.selector, result.mapping].every(word => typeof word === 'string' && word.trim() === word && item.includes(word))
+    || !result.summary.includes(result.mapping)) return clarifyCreation();
+}
+
+function mappingLabel(label: string, { name, kind }: CalendarInstructionSource['mappings'][number]) {
+  const suffix = kind === 'project' ? '项目' : '公司';
+  return label === name || label === name + suffix;
+}
+
+/** Resolve literal source names, never meeting types. An explicit calendar wins
+ * even when the title describes a project that belongs to another calendar. */
+export function namedCalendarSource({ summary, selector, mapping }: CalendarCreation, sources: CalendarInstructionSource[]) {
+  const unique = (rows: CalendarInstructionSource[]) => rows.length === 1 ? rows[0]!.id : clarifyCreation();
+  if (selector) {
+    const named = sources.filter(row => [row.name, row.id].some(name => selector === name || selector === name + '日历'));
+    const label = selector.replace(/日历$/u, '');
+    return unique(named.length ? named : sources.filter(row => row.mappings.some(m => mappingLabel(selector, m) || mappingLabel(label, m))));
+  }
+
+  // A short code inside a longer identifier (IT in MIT or IT2) is not a separate source name.
+  const mentioned = (name: string) => {
+    for (let start = summary.indexOf(name); start >= 0; start = summary.indexOf(name, start + 1)) {
+      const end = start + name.length;
+      if (start && /[\w-]/u.test(name[0]!) && /[\w-]/u.test(summary[start - 1]!)) continue;
+      if (end < summary.length && /[\w-]/u.test(name.at(-1)!) && /[\w-]/u.test(summary[end]!)) continue;
+      return true;
+    }
+    return false;
+  };
+  if (mapping && (!mentioned(mapping) || summary.includes(mapping + '公司') || summary.includes(mapping + '项目'))) return clarifyCreation();
+  const candidates = sources.filter(row => row.mappings.some(m => mappingLabel(mapping, m)));
+  // Reject omissions and conflicting labels. An exact, delimited longer name
+  // distinguishes it from a shorter registered prefix.
+  for (const row of sources) {
+    if (candidates.includes(row)) continue;
+    for (const m of row.mappings) {
+      if (!mentioned(m.name)) continue;
+      if (mapping.startsWith(m.name) && (mapping.endsWith('公司') || mapping.endsWith('项目')
+        || /^[\s的]/u.test(summary.slice(summary.indexOf(mapping) + mapping.length)))) continue;
+      return clarifyCreation();
+    }
+  }
+  return mapping ? unique(candidates) : undefined;
+}
 
 /** A single, fully understood clause, evaluated once against the owner's message clock. */
 export interface CalendarInstruction {
@@ -15,7 +81,14 @@ export interface CalendarInstruction {
   durationMinutes?: number;
   defaultDuration?: true;
   reminderMinutes?: number[];
+  evidence?: CalendarWriteEvidence;
 }
+
+export type CalendarWriteEvidence =
+  | { action: 'calendar_create'; summary: string; selector: string; mapping: string; time: string; duration?: string; reminder?: string }
+  | { action: 'calendar_update'; time: string; duration?: string; target?: string }
+  | { action: 'calendar_reminders'; reminder: string | null; target?: string }
+  | { action: 'calendar_cancel'; target?: string };
 
 function clarify(): never {
   throw new Error('请明确一场会议的日期、时间和要办理的动作。取消会议须明确确认，调整提醒请注明提前多久。');
@@ -86,6 +159,7 @@ const event = '(?:这场|这次|这个|该|本次)(?:会议|日程)';
 const cancel = new RegExp('^我?(?:明确)?确认取消' + event + '$', 'u');
 const move = new RegExp('^(?:(?:把|将)?' + event + ')?(?:改到|改为|改期到|调整到|调整至|移到)(.+)$', 'u');
 const clear = new RegExp('^(?:确认)?只?(?:取消|清除)(?:' + event + '的)?(?:我的|本人的?)?提醒$', 'u');
+const exactEvent = new RegExp('^' + event + '$', 'u');
 const adjust = new RegExp('^(?:(?:把|将)?' + event + '的?)?(?:把|将)?(?:我的|本人)?提醒(?:时间)?(?:改为|改成|调整为|设为|设置为)提前(.+)$', 'u');
 
 /** Apply the same test to the entire owner message and to any single frozen clause. */
@@ -166,27 +240,39 @@ function creation(words: string, source: CalendarInstructionSource, evidence?: C
 }
 
 export function calendarInstruction(action: string, words: string, receivedAt: Date, timeZone: string, durationMinutes: number | null,
-  source: CalendarInstructionSource, evidence?: CalendarCreation): CalendarInstruction {
+  source: CalendarInstructionSource, pinned?: CalendarCreation | { write: CalendarWriteEvidence; originalTitle?: string }): CalendarInstruction {
   if (!source?.id?.trim() || !source.name?.trim() || !Array.isArray(source.mappings)
     || source.mappings.some(m => !m || (m.kind !== 'company' && m.kind !== 'project') || typeof m.name !== 'string' || !m.name.trim())
     || (source.topicNames !== undefined && (!Array.isArray(source.topicNames)
       || source.topicNames.some(name => typeof name !== 'string' || !name.trim() || !words.includes(name))))
     || !timeZone || !Number.isFinite(receivedAt.getTime()) || words.length > 1000) return clarify();
   try { new Intl.DateTimeFormat('en', { timeZone }); } catch { return clarify(); }
+  const structured = pinned && 'write' in pinned ? pinned : undefined;
+  const evidence = structured?.write;
+  if (evidence) {
+    if (evidence.action !== action || Object.entries(evidence).some(([key, value]) =>
+      key !== 'action' && value !== null && (typeof value !== 'string' || value.trim() !== value || !words.includes(value)))) return clarify();
+    if ('target' in evidence && evidence.target && !exactEvent.test(evidence.target) && evidence.target !== structured?.originalTitle) return clarify();
+  }
   let request = instructionText(words);
   assertDirectCalendarWords(request);
   const base = { timeZone, source: { id: source.id, name: source.name, mappings: [...source.mappings],
-    ...(source.topicNames?.length && { topicNames: [...source.topicNames] }) } };
+    ...(source.topicNames?.length && { topicNames: [...source.topicNames] }) }, ...(evidence && { evidence }) };
   if (action === 'calendar_cancel') {
     if (!cancel.test(request)) throw new Error('取消会议需主人明确确认取消这场会议。');
     return { ...base, action };
   }
   request = request.replace(/^(?:请|麻烦)?(?:帮我|替我|为我|给我)?\s*/u, '');
+  if (evidence && 'target' in evidence && evidence.target && evidence.target === structured?.originalTitle) {
+    request = request.replace(evidence.target, '这场会议');
+  }
   if (action === 'calendar_reminders') {
-    if (clear.test(request)) return { ...base, action, reminderMinutes: [] };
-    const amount = adjust.exec(request)?.[1] ?? /^(?:改为|改成|设置)?提前(.+?)提醒我?$/u.exec(request)?.[1];
-    if (!amount) return clarify();
-    return { ...base, action, reminderMinutes: reminder(amount) };
+    const amount = clear.test(request) ? null
+      : adjust.exec(request)?.[1] ?? /^(?:改为|改成|设置)?提前(.+?)提醒我?$/u.exec(request)?.[1];
+    if (amount === undefined) return clarify();
+    const reminderMinutes = amount === null ? [] : reminder(amount);
+    if (evidence?.action === action && !isDeepStrictEqual(reminderMinutes, evidence.reminder === null ? [] : reminder(evidence.reminder))) return clarify();
+    return { ...base, action, reminderMinutes };
   }
   if (action !== 'calendar_update' && action !== 'calendar_create') return clarify();
   const result: CalendarInstruction = { ...base, action };
@@ -198,9 +284,13 @@ export function calendarInstruction(action: string, words: string, receivedAt: D
   const length = /,?\s*(?:时长(?:为)?|持续)(.+)$/u.exec(request);
   if (length) request = request.slice(0, length.index).trim();
   let time: string;
+  const explicitLength = length?.[1];
   if (action === 'calendar_create') {
-    const parsed = creation(request, source, evidence);
-    if (evidence) result.creation = evidence;
+    const creationEvidence = evidence?.action === action
+      ? { intent: 'create_event' as const, summary: evidence.summary, selector: evidence.selector, mapping: evidence.mapping }
+      : pinned && 'intent' in pinned ? pinned : undefined;
+    const parsed = creation(request, source, creationEvidence);
+    if (creationEvidence) result.creation = creationEvidence;
     result.summary = parsed.summary;
     result.reminderMinutes ??= [5];
     time = parsed.time;
@@ -211,11 +301,21 @@ export function calendarInstruction(action: string, words: string, receivedAt: D
   }
   const { start, duration } = when(time.trim(), receivedAt, timeZone);
   result.start = start;
-  if (length && duration !== null) return clarify();
-  const explicit = length ? minutes(length[1]!) : duration;
+  if (explicitLength && duration !== null) return clarify();
+  const explicit = explicitLength ? minutes(explicitLength) : duration;
+  if (evidence?.action === 'calendar_create' || evidence?.action === 'calendar_update') {
+    const exact = when(evidence.time, receivedAt, timeZone);
+    const exactDuration = evidence.duration === undefined ? exact.duration : minutes(evidence.duration);
+    if ((evidence.duration !== undefined && exact.duration !== null) || start !== exact.start || explicit !== exactDuration) return clarify();
+    if (evidence.action === 'calendar_create'
+      && !isDeepStrictEqual(result.reminderMinutes, evidence.reminder === undefined ? [5] : reminder(evidence.reminder))) return clarify();
+  }
   if (explicit === null && action === 'calendar_update') return result;
   const value = explicit ?? durationMinutes;
-  if (!value || !Number.isInteger(value) || value < 1 || value > 1440) throw new Error('请补充明确的结束时间或会议时长（1–1440 分钟）。');
+  if (!value || !Number.isInteger(value) || value < 1 || value > 1440) {
+    if (evidence?.action === 'calendar_update') return clarify();
+    throw new Error('请补充明确的结束时间或会议时长（1–1440 分钟）。');
+  }
   result.durationMinutes = value;
   if (explicit === null) result.defaultDuration = true;
   return result;

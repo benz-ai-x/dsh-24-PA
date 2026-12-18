@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { createRepos } from '../../lib/repo.js';
 import { ExternalOperations } from '../../lib/external-operations.js';
+import { legacySourcePolicies } from '../../lib/workspace-sources.js';
 import { ReminderRouter } from '../../lib/reminder-router.js';
 import { OutboxDelivery } from '../../lib/outbox-delivery.js';
 import { TaskLifecycle } from '../../lib/task-lifecycle.js';
@@ -47,6 +48,7 @@ describe('渠道可靠性：真实账本与模块 interface', () => {
     larkBin = await cli('lark-cli', 'PA24_LARK_STUB_STATE');
     wecomBin = await cli('wecom-cli', 'PA24_WECOM_STUB_STATE');
     deps = bin => ({
+      ...legacySourcePolicies,
       repos: () => repos, config: () => config, cli: () => ({ bin, timeoutMs: 5000, source: 'config' }),
       notifyOwner: async () => {}, notifySourceChanged: async () => {}, linkedEventIdsInWindow: async () => [],
       gate: (_key, work) => work(), memory: () => null, isClosed: () => false,

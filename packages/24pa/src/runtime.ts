@@ -1,27 +1,24 @@
+import { isDeepStrictEqual } from 'node:util';
+import { WorkspaceStorage } from './workspace-storage.js';
+import { legacySourcePolicies, WorkspaceSources } from './workspace-sources.js';
+import { isMorningTestDelivery, planRunView, skillRunListView } from './plan-occurrence-evidence.js';
+import { MaterialActions, memoAcknowledged } from './material-actions.js';
+import { MinutesActions } from './minutes-actions.js';
 import { KeyedQueue } from './keyed-queue.js';
 import { requirementModel } from './requirement-model.js';
-import { understandWith } from './requirement.js';
+import { suggestWorkChoice, understandWith } from './requirement.js';
 import { DesktopConversation } from './desktop-conversation.js';
-import { goalProofs, goalStep, saveGoalProof } from './desktop-goal-proof.js';
-import { desktopHandoff } from './desktop-handoff.js';
-import { meetingDetail, assertMeetingSource } from './meeting-material.js';
-import { executeCandidate, materialCandidates, readNoteObject } from './ontology-notes.js';
-import { noteOperationKey, noteRequest, registerNoteAction, candidateDestination, candidateFingerprint, type CandidateSources } from './candidate-target.js';
-import { assertPlanningAccess, readPlanningObject } from './ontology-planning.js';
+import { OwnerWorkspace } from './owner-workspace.js';
+import { noteRequest, registerNoteAction, candidateRegistration, candidateCreation, isCandidateOperation, candidateDestination, type CandidateSources } from './candidate-target.js';
 import { hiddenPlanningItems, visibleMorningProgress, visiblePlanning } from './planning-projection.js';
-import { readLedgerObject } from './ontology-records.js';
-import { readMemoryObject } from './ontology-memory.js';
-import type { ObjectRef, ObjectView } from './ontology-types.js';
-import { actOnObject, checkLedger, fields, ontologyCatalog, readObject } from './ontology.js';
-import { canFinishDispatchedStep } from './run-control.js';
+import { actOnObject, checkLedger, ontologyCatalog, panelSourceOperation, readWorkspaceObject } from './ontology.js';
 import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 import { WorkspaceExecution } from './workspace-execution.js';
 import { consumedTurn, leadRequests, readHostSession, turnAnswers } from './host-turn.js';
 import { calendarProof, calendarReadCompletion, mayDeliverCalendar, reconcileCalendarReceipts } from './calendar-read-result.js';
-import { sessionUntouched } from './launch-recovery.js';
-import { ROLE_TOOLS, agentToolNames } from './local-tool-access.js';
 import { directChild } from './subagent-access.js';
-import type { BusinessToolPolicy } from './business-tool-scope.js';
+import { WorkerActions, weixinPlanWorkId } from './worker-actions.js';
+import { ToolAuthority, type ExtraTools } from './tool-authority.js';
 import { TaskPlanAccess, taskPlanFingerprint, itemReadAllowed } from './task-plan-access.js';
 import { MORNING_APPLICATION } from './skill-app-draft.js';
 import { capturePlanReads, verifyPlanExecution } from './plan-run-access.js';
@@ -29,149 +26,107 @@ import { detachedSchedule } from './schedule-bridge.js';
 import { DigestPlanCatalog, DigestPlanCommands } from './digest-plans.js';
 import { TaskPlanService } from './task-plan-service.js';
 import { SkillApplications } from './skill-applications.js';
-import { projectMeeting } from './project-meeting.js';
-import { ProjectConversation, reviewProject } from './project-conversation.js';
 import { SetupConversation } from './setup-conversation.js';
 import { PlanConversation, WeixinPlanRefusal, weixinPlanAllowed } from './plan-conversation.js';
 import type { TaskPlanRow } from './repo/task-plan.js';
-import { TaskPlanEngine } from './task-plan-engine.js';
+import { TaskPlanEngine, openPlanContinuation } from './task-plan-engine.js';
 import { PlanResults } from './plan-results.js';
-import { serviceKind, type TaskPlanAuthorization } from './task-plan.js';
+import type { TaskPlanAuthorization } from './task-plan.js';
 import type { RunInput } from './skill-run-host.js';
-import { randomUUID, createHash } from 'node:crypto';
-import { assertLiveWorkspace } from './backup.js';
+import { randomUUID } from 'node:crypto';
 import { WorkspaceMaintenance } from './maintenance.js';
-import { parseWorkspaceIdentity } from './ledger-identity.js';
 import { ConnectionHealth } from './connection-health.js';
 import { ConnectionTests } from './connection-tests.js';
-import { redactDiagnostic } from './diagnostic-redaction.js';
 import type { HealthIdentity, HealthIdentityRow } from './repo/health.js';
-import { isDeepStrictEqual } from 'node:util';
 
 /** Whether a configuration switches the Feishu channel on: sources are verified and used in Feishu mode only. */
 const feishuSwitchedOn = (config: PaConfig | null | undefined): boolean => config?.mode === 'feishu';
 
 /** F42：角色注册占位（≥10 字过校验）；真实 persona 在 Worker 启动时自 skill 目录装载。 */
 const SKILL_SOURCED_PERSONA_PLACEHOLDER = '职责、完成标准与边界经任务 skill（worker-persona-*）在会话启动时装载；此处仅注册占位。';
-import { createRuntimeJson, replaceRuntimeJson } from './runtime-json.js';
-import { resolveVersions } from './readiness.js';
-import { lstat, mkdir, mkdtemp, readdir, realpath, rmdir, stat, readFile, rm } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import type { DshContext, DshAgent, DshSession, ContentBlock, WorkspaceInfo, ContinuableStartSpec, SessionTitleService, AgentRegistry, ProfileContextService } from './host.js';
-import { draftDefaults, quietUntil } from './preferences.js';
-import { ApplicationSamples, sampleHistory } from './application-sample.js';
+import { mkdir, realpath } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { DshContext, DshAgent, DshSession, ContentBlock, WorkspaceInfo, ProfileContextService, UserQuestions } from './host.js';
+import { quietUntil } from './preferences.js';
+import { ApplicationAccess } from './application-access.js';
 import { InstallationStatus } from './installation.js';
-import { MaintenanceHealth } from './maintenance-health.js';
+import { ConnectionDiagnostics, MaintenanceHealth } from './maintenance-health.js';
 import { VendorClis, CliUnavailableError, hasOfficialConnectors, unusableCli, type CliLocation, type PackageResolver, type VendorCli } from './cli-source.js';
 import type { ChannelCli } from './channel-deps.js';
 import { feishuAccessReport, wecomAccessReport, type AccessAccount } from './connector-account.js';
-import { PaDatabase, resolveDsn } from './pg.js';
-import { SqliteDb } from './sqlite.js';
 import type { PaDb, PaQueryer } from './db.js';
-import { workspaceLedgerIdentity } from './ledger-identity.js';
 import { InboxLifecycle, INTERRUPTED } from './inbox-lifecycle.js';
 import { WeixinAccess } from './weixin-access.js';
 import { matchesWeixinInput, weixinIdentity } from './repo/weixin.js';
-import { weixinWorkIds } from './weixin-reference.js';
-import { sameWeixinIdentity, type WeixinEnvelope, type WeixinIdentity, type WeixinRequestFn } from './weixin-protocol.js';
-import { inspectWeixinInput, readWeixinSession, weixinFinalAnswer } from './weixin-session.js';
+import { WeixinEntry } from './weixin-entry.js';
+import type { WeixinIdentity } from './weixin-binding.js';
+import type { WeixinRequestFn } from './weixin-protocol.js';
+import { readWeixinSession, weixinFinalAnswer } from './weixin-session.js';
 import type { InboxRow } from './repo/inbox.js';
 import { ModelBudgets } from './model-budgets.js';
 import { WorkerRuns } from './worker-runs.js';
-import { WorkItemLifecycle, type WorkEnd } from './work-item-lifecycle.js';
-import { WorkCompletionHistory, workExecutionContent, dispatchedResult, isWorkExecutionInput, recoverInputMarker, neverRan, type WorkCompletion } from './work-completion.js';
-import { enqueueOutbox } from './repo/outbox.js';
+import { jsonFingerprint } from './util.js';
+import { WorkControls } from './work-controls.js';
+import { WorkItemLifecycle } from './work-item-lifecycle.js';
+import { WorkCompletionHistory, dispatchedResult, readLaunchEvidence, untouchedWorkerSession } from './work-completion.js';
 import { createRepos, type Repos, type WorkItemRow, type CalendarEventRow, type NewOutbox, type TriggerEventRow } from './repo.js';
-import { recoverWeixinReply } from './weixin-recovery.js';
 import { RoutingEntry, leadRequestId } from './routing-entry.js';
-import { RoutingTools, roleGrant, type DelegationArgs, type RouteDecisionInput, type RouteItemInput, type RouteRevokeInput } from './routing-tools.js';
-import { RunAdmission, type LaunchIntent, type LaunchOutcome, type LaunchRead, LAUNCH_GAPS, DEFAULT_START_AGAIN_DELAY_MS, isCurrentLaunch, isWaitingForLaunch } from './run-admission.js';
-import { launchWaitingWords } from './repo/work-item-state.js';
+import { RoutingTools, type DelegationArgs, type RouteDecisionInput, type RouteItemInput, type RouteRevokeInput } from './routing-tools.js';
+import { RunAdmission, type LaunchIntent, type LaunchOutcome, DEFAULT_START_AGAIN_DELAY_MS } from './run-admission.js';
 import type { Pa24Events } from './host-events.js';
-import { PILOT_ROUTER_ENTRY_TEXT, ROUTER_ENTRY_SECTION, dispatchableExecutors } from './prompts.js';
-import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
+import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, prepareSkillDispatch, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
+import { WorkerLaunch } from './worker-launch.js';
 import { dispatchBasis } from './dispatch-basis.js';
-import { todoCompletion, todoGrant, todoPending, todoReference, todoResult, todoScopeQuestion } from './todo-reference.js';
-import { bindTodoInstruction } from './todo-instruction.js';
-import type { TodoPage } from './todo-page.js';
-import { calendarGrant, calendarReference } from './calendar-reference.js';
-import { bindCalendarInstruction } from './calendar-instruction.js';
-import { projectMeetingWorkId, isProjectMeetingWork, projectMeetingGrant, type ProjectMeetingGrant } from './project-meeting-worker.js';
-import { desktopBind, desktopRead, type DesktopScope } from './desktop-journal.js';
-import { desktopAction, desktopGrant, desktopOwnerInput, desktopRole, desktopWorkId, isDesktopWork, type DesktopApproval } from './desktop-work.js';
-import { ChangedWork, currentWork, panelSourceActions, workActions } from './ontology-business.js';
-import { isPlanReadWork, planReadCompletion, planReadHold } from './accepted-plan-result.js';
-import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools, isPilotPolicy, knownTenant, pilotPolicy } from './ontology-worker.js';
-import { WorkAttach, pickItem, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
-import { WorkHandback } from './work-handback.js';
-import { authorizeWorkAction, type ActionVerdict } from './work-authorization.js';
+import { todoCompletion, todoReference, todoScopeQuestion } from './todo-reference.js';
+import { planReadCompletion, planReadHold } from './accepted-plan-result.js';
+import { assertRoutedEntry, checkEntry, evidenceTools, pilotPolicy } from './routed-authority.js';
+import { choiceSnapshot, pickItem, pickWorkNumber, sameNames, type AttachCandidate, type AttachReason, type Located } from './work-attach.js';
 import { IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
 import { acquireHostLock, type HostLock } from './lock.js';
-import { template, ConfigError, validateConfig, VOLC_TTS_VOICES, requiredNoteParent, type PaConfig } from './config.js';
-import { appEvidence, appTools, checkWecomService } from './application-links.js';
-import { FeishuSetup, feishuBindingConflict } from './feishu-setup.js';
-import { isWeixinConnectionQuestion, messageProof, weixinConnectionAnswer } from './message-proof.js';
-import { morningPreview, morningVoice } from './morning-preview.js';
+import { ConfigError, VOLC_TTS_VOICES, type PaConfig } from './config.js';
+import { FeishuSetup, feishuBindingConflict, knownTenant } from './feishu-setup.js';
 import { runLarkCli, sendLarkAudioMessage } from './lark.js';
 import { resolveTtsEngine, probeTts, type TtsReadiness } from './tts.js';
-import { writeSecretStore, secretStatus, resolveSecret, secretRefs, secretEnvironment, SECRET_KEYS, type SecretKey, type SecretStore, type SecretStatus } from './secrets.js';
-import { readWorkspaceConfiguration, writeWorkspaceConfiguration, mergeWorkspaceConfiguration, type ReserveOwner, type WorkspaceConfiguration } from './workspace-config.js';
-import { configurationImpactKinds } from './config-impact.js';
-import { SdkFeishuTransport, FakeFeishuTransport, inspectAccess, cliOptions, type FeishuTransport, type InboundEvent, type AccessDiagnostics } from './feishu.js';
+import { secretStatus, resolveSecret, secretRefs, secretEnvironment, SECRET_KEYS, type SecretKey, type SecretStore, type SecretStatus } from './secrets.js';
+import { readWorkspaceConfiguration, WorkspacePreferences, type WorkspaceConfiguration } from './workspace-config.js';
+import { SdkFeishuTransport, FakeFeishuTransport, cliOptions, type FeishuTransport, type InboundEvent } from './feishu.js';
 import { HandwritingPipeline } from './handwriting-pipeline.js';
 import { matchesMaterialRevision } from './note-trust.js';
-import { candidateParameters, materialFingerprint, qwenAccess, qwenReadObservation, type MaterialSource } from './material-draft.js';
-import { WecomChannels, wecomRepeatRule, type WecomDiagnostics } from './wecom-channels.js';
-import { WecomIndependentRead, wecomReadStatus } from './wecom-independent-read.js';
+import type { MaterialSource } from './material-draft.js';
+import { qwenAccess, qwenReadEvidence, qwenReadObservation } from './qwen-read-evidence.js';
+import { WecomChannels, wecomRepeatRule } from './wecom-channels.js';
 import { DigestService } from './digest-service.js';
 import { WorkPlanning } from './work-planning.js';
-import { captureDesktopMessage, captureWorkOwnerInput, workOwnerInputPrompt, type WorkOwnerInput } from './work-owner-input.js';
-import { fixedPlanningWindow } from './work-planning-validation.js';
-import { ExternalOperations, isCandidateOperation } from './external-operations.js';
-import { noteDerivedContent } from './note-derivation.js';
+import { captureWorkOwnerInput, type WorkOwnerInput } from './work-owner-input.js';
+import { ExternalOperations } from './external-operations.js';
 import { OutboxDelivery, DeliveryHeld, checkDeliveryHold } from './outbox-delivery.js';
-import { calendarReadMetadata, hasCalendarReturn, planReadMetadata, RunHistory } from './run-history.js';
+import { RunHistory } from './run-history.js';
 import { WaitingFollowups } from './waiting-followups.js';
 import { TaskTemplates } from './task-templates.js';
 import { TaskLifecycle, taskFingerprint } from './task-lifecycle.js';
-import { assertToolDeclaration, type ResolvedTaskSkill, DEFAULT_PENDING_REMIND_TEMPLATE } from './skills.js';
+import { type ResolvedTaskSkill, DEFAULT_PENDING_REMIND_TEMPLATE } from './skills.js';
 import { WorkspaceSkills } from './workspace-skills.js';
-import { SkillRuns, businessSkillByName } from './skill-runs.js';
-import { SourceRegistry, type SourceTarget } from './source-registry.js';
+import { SkillRuns } from './skill-runs.js';
+import type { SourceTarget } from './source-registry.js';
 import type { ObservedSourceItem } from './repo/source-projection.js';
-import { SourceAccess } from './source-access.js';
-import { SourceCalendarReader } from './source-calendar-reader.js';
-import { SourceTodoReader } from './source-todo-reader.js';
-import { SourceTodo, TodoQueryValidationError } from './source-todo.js';
-import { SourceTodoWrites } from './source-todo-writes.js';
+import { TodoQueryValidationError } from './source-todo.js';
 import { readDigestTasks, readProjectTasks } from './project-tasks.js';
-import { SourceCalendar } from './source-calendar.js';
-import { SourceCalendarWrites } from './source-calendar-writes.js';
 import { OperationReceipts } from './operation-receipts.js';
+import { SourcePanelReads, SourcePanelVerification } from './source-panel.js';
 import { effectiveSources, usesWecomCli, sourceConfigurationFingerprint, sourceScopeFingerprint, SourceError, SourcePreparationError } from './source-config.js';
 import { legacyContinuationEvidence, type LegacyEvidence } from './legacy-work-evidence.js';
-import { skillHash, readSkillFile } from './skill-package.js';
+import { skillHash } from './skill-package.js';
 import { FeishuChannels } from './feishu-channels.js';
 import { text, nowIso, isoDate, eventFingerprint, hash, platformMessageKey } from './util.js';
-import { localDay, localInstant } from './calendar-time.js';
 
-import { RoleRegistry, bindBuiltinAction, type BuiltinAction, type WorkerRoleDefinition,
+import { WorkspaceRoles, bindBuiltinAction, roleGrant, workerRoleTools, WORKER_CONTRACTS, type BuiltinAction, type BuiltinWorkerId, type WorkerRoleDefinition,
   type WorkerActionHandler, type WorkerActionGuard, type RuntimeRole } from './roles.js';
-import {
-  WORKER_PROMPTS, type BuiltinWorkerId,
-  workerPersonaFor,
-  workerStartPrompt,
-  workspaceRulesSection,
-  dispatchedWorkerStartPrompt,
-  WORKER_RUN_GUIDANCE,
-} from './prompts.js';
 import { MemoryStore, type MemoryChange } from './memory.js';
 import { ReminderLedger } from './reminders.js';
 import { ReminderRouter } from './reminder-router.js';
 import {
-  candidateUnknowns, RECOGNITION_PAGE_LIMIT,
+  RECOGNITION_PAGE_LIMIT,
   advanceReminder,
-  type NoteCandidate,
 } from './handwriting.js';
 import type { NoteRow } from './repo.js';
 
@@ -181,8 +136,6 @@ const textOf = (content: readonly ContentBlock[] | undefined): string =>
 
 
 const SOURCE_LABELS: Record<'task' | 'calendar', string> = { task: '任务', calendar: '日程' };
-/** The binding changes the desktop may preview and confirm (#314 added rebuild). */
-const WEIXIN_BINDING_OPS = ['activate', 'enable', 'disable', 'retire', 'rebuild'] as const;
 
 export type { RuntimeRole } from './roles.js';
 
@@ -191,15 +144,6 @@ export class HostStartupError extends Error {
     super(message);
     this.name = 'HostStartupError';
   }
-}
-
-interface SetupWriteGuard {
-  binding: string;
-  sourcesHash: string;
-  sourceHash: string;
-  impactVersion: string;
-  verifyTarget(): Promise<void>;
-  reserveOwner?: ReserveOwner;
 }
 
 export interface RuntimeOptions {
@@ -239,48 +183,9 @@ const WECOM_AUTH_FIRST_CHECK_DELAY_MS = 10 * 60 * 1000;
 type OwnerMessage = Parameters<RoutingEntry['registerMessage']>[0];
 type OwnedSessionPlan = 'reuse' | 'claim' | 'replace';
 
-// A quoted supplement is admitted to a Worker. A crash can leave it open after the
-// adopted input and the run's delivery were committed. This only settles the inbox.
-async function weixinSupplementFinished(repos: Repos, workspaceId: string | null, trigger: TriggerEventRow, row: InboxRow) {
-  if (!workspaceId || !row.binding_generation || !row.target_session || !row.request_id) return false;
-  const binding = await repos.weixin.get(row.binding_generation);
-  const identity = weixinIdentity(binding);
-  if (binding.workspace_id !== workspaceId || !matchesWeixinInput(workspaceId, identity, trigger, row)) return false;
-  const receipt = await repos.workerRuns.supplementResult(trigger.id, row.target_session);
-  if (!receipt || (row.request_id !== receipt.native_message_id && row.request_id !== `followup:${row.event_id}`)) return false;
-  const { scope } = receipt;
-  if (scope.workspaceId !== workspaceId || scope.parentSessionId !== identity.sessionId
-    || scope.childSessionId !== row.target_session || scope.ownerInput?.kind !== 'weixin'
-    || !isDeepStrictEqual(scope.ownerInput.remoteIdentity, identity)) return false;
-  const delivery = await repos.outbox.get(receipt.outbox_id);
-  return delivery?.channel === 'weixin' && delivery.binding_generation === identity.generation
-    && delivery.target === identity.ownerId && isDeepStrictEqual(delivery.delivery_target, identity)
-    && delivery.association?.workerRunId === receipt.run_id && delivery.association.workItemId === receipt.work_item_id;
-}
-
-// A Worker receives agent messages without a Lead rpcId. A cold host reports queue=null,
-// so replay both inboxes before treating that session as idle.
-function hasQueuedWorkerInput(history: DshSession): boolean {
-  const queues = new Map<string, number>();
-  for (const event of history.ownEvents()) {
-    if (event.type !== 'agent/inbox/spliced') continue;
-    const { target, start, removedCount = 0, inserted = [] } = event.data;
-    const length = queues.get(target) ?? 0;
-    if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(removedCount)
-      || removedCount < 0 || start + removedCount > length || !Array.isArray(inserted)) throw new Error('原会话的持久队列无法核对。');
-    queues.set(target, length - removedCount + inserted.length);
-  }
-  return [...queues.values()].some(length => length > 0);
-}
-
-// The plan-only compatibility path has one durable id per owner message.
-// Ordinary delegations (including those predating the pilot) use random UUIDs.
-const weixinPlanWorkId = (sessionId: string, eventId: string) =>
-  `pa24-work-reminders-${taskPlanFingerprint([sessionId, eventId])}`;
-const ordinaryWeixinReminder = /^pa24-work-reminders-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-
 export class PaRuntime {
   private readonly ctx: DshContext;
+  private readonly workspaceStorage: WorkspaceStorage;
   readonly options: RuntimeOptions;
   private readonly env: Record<string, string | undefined>;
   /** How each vendor CLI is supplied (#306, see cli-source.ts); what it says reaches callers through `located` and readiness. */
@@ -289,27 +194,23 @@ export class PaRuntime {
   private readonly officialConnectors: boolean;
   private readonly changes = new KeyedQueue();
   private readonly executions = new WorkspaceExecution();
-  private builtInRoles: WorkerRoleDefinition[] = [];
-  private readonly workerParents = new Set<string>();
   /** The Worker runs this process already asked the host to go on with after a restart: asked once, whatever
    *  brings the lifecycle to look at the run again. */
-  private readonly woken = new Set<string>();
   private readonly gate = new KeyedQueue().run;
   /** The isolated message entry (#349), built for the ledger in use; see routingFor(). */
   private routingInstance: { repos: Repos; entry: RoutingEntry } | null = null;
   /** The run admission for the ledger in use: how work the entry accepted is started (#350). */
   private admissionInstance: { repos: Repos; admission: RunAdmission } | null = null;
   /** Items found to have lost their authorization (#352): said in the log once for each. */
-  private readonly mandateMissing = new Set<string>();
-  private readonly interpretRequirement: (system: string, input: string) => Promise<string>;
+  private readonly interpretRequirement: (system: string, input: string, signal?: AbortSignal) => Promise<string>;
   /** The two tools the Lead has for new work (#349), over the entry's acceptance interface. */
   private readonly routingTools = new RoutingTools({
     interpretRequirement: (system, input) => this.interpretRequirement(system, input),
     entry: () => this.routingFor(), pilot: () => this.routerPilot, config: () => this.config, roleDefinition: id => this.roles.get(id),
     verdict: trigger => this.routingVerdict(trigger),
-    reference: trigger => this.quotedCalendar(trigger),
-    todoReference: async (trigger, instruction) => {
-      const ref = await todoReference(this.quotedContext(trigger), trigger, instruction.selector);
+    reference: trigger => this.workerActions.quotedCalendar(trigger),
+    todoReference: async (trigger, instruction, otherSelectors) => {
+      const ref = await todoReference(this.workerActions.quotedContext(trigger), trigger, instruction.selector, otherSelectors);
       const question = todoScopeQuestion(instruction, ref);
       if (question) {
         await this.notifyEntry(`todo-scope:${trigger.id}`, question, trigger);
@@ -336,7 +237,7 @@ export class PaRuntime {
   private backupWorkspaceId: string | null = null;
   private lock: HostLock | null = null;
   /** Best-effort usage counters since host start (P39 预算观测). */
-  readonly usage = { modelRequests: 0, notePagesInput: 0, noteCrops: 0 };
+  private readonly usage = { modelRequests: 0, notePagesInput: 0, noteCrops: 0 };
   private db: PaDb | null = null;
   /** Resolved connection used by the active ledger, independent of later env/store edits. */
   private activePostgresDsn: string | null = null;
@@ -348,11 +249,16 @@ export class PaRuntime {
   config: PaConfig | null = null;
   private instructions = '';
   private sourceHash = '';
-  private readonly configurationEditKey = randomUUID();
   private loadedAt: string | null = null;
   private configError: string | null = null;
 
-  readonly roles = new RoleRegistry();
+  readonly roles = new WorkspaceRoles(name => Object.hasOwn(this.builtInActions, name) ? this.builtInActions[name] : undefined);
+  readonly toolAuthority = new ToolAuthority({
+    host: () => this.ctx, roles: this.roles, remote: () => this.weixin, item: id => this.workItemByChild.get(id),
+    mandates: () => this.repos?.workMandates, skills: () => this.workspaceSkills.dispatchable,
+    state: () => ({ cwd: this.workspace?.statePath, workspaceId: this.backupWorkspaceId, accessSessionId: this.accessSessionId,
+      config: this.config, instructions: this.instructions, routing: this.routerEntry, pilot: this.routerPilot, pending: this.preparingWorkspace }),
+  });
   memory: MemoryStore | null = null;
   reminders: ReminderLedger | null = null;
   workspace: (WorkspaceInfo & { statePath: string }) | null = null;
@@ -361,26 +267,25 @@ export class PaRuntime {
   private accessSessionId: string | null = null;
   private localSessionId: string | null = null;
   readonly weixin: WeixinAccess;
-  private preparingWorkspace: { routing: boolean; workspace: WorkspaceInfo & { statePath: string }; config: PaConfig; accessSessionId: string; localSessionId: string; sessionNotices: { dedupKey: string; text: string }[]; extraToolResolution?: { requested: string[]; active: string[]; filtered: string[] } } | null = null;
-  workspaceChanging = false;
+  private preparingWorkspace: { routing: boolean; workspace: WorkspaceInfo & { statePath: string }; config: PaConfig; accessSessionId: string; localSessionId: string; sessionNotices: { dedupKey: string; text: string }[]; extraToolResolution?: ExtraTools } | null = null;
+  private workspaceChanging = false;
 
   private transport: FeishuTransport | null = null;
   private transportError: string | null = null;
   private lastReceivedAt: string | null = null;
   private lastSentAt: string | null = null;
-  private diagnostics: AccessDiagnostics | null = null;
   private wecomIdentity: HealthIdentityRow | null = null;
-  private checking: Promise<AccessDiagnostics> | null = null;
 
   private pollingRuns = false;
 
-  private readonly externalOperations = new ExternalOperations(() => this.repos!.operations,
-    async input => {
-      const repos = this.repos!;
-      const request = noteRequest(input);
-      await this.checkMaterialAccess(request._authorization.noteId, true);
+  private readonly externalOperations = new ExternalOperations(() => this.repos!.operations, {
+    register: candidateRegistration(() => this.repos!.operations, async input => {
+      const repos = this.repos!, request = noteRequest(input);
+      await this.materialActions.checkAccess(request._authorization.noteId, true);
       return this.dbRef.withTransaction(() => registerNoteAction(repos, input, request));
-    });
+    }),
+    acknowledged: memoAcknowledged,
+  });
   private readonly outboxDelivery = new OutboxDelivery({
     repo: () => this.repos!.outbox,
     routes: () => this.repos!.messageRoutes,
@@ -396,7 +301,7 @@ export class PaRuntime {
         { target: row.target, outboxId: row.id, deliveryId: messageId, nativeMessageId: row.channel === 'feishu' ? messageId : null });
     },
     beforeSend: async row => await this.planResults.beforeSend(row) ?? await this.weixin.beforeSend(row)
-      ?? await planReadHold(this.repos!, row, item => this.readAcceptedEvidence(item),
+      ?? await planReadHold(this.repos!, row, item => this.workerActions.readAcceptedEvidence(item),
         async item => assertRoutedEntry(this.entryContext((await this.ontologyWorkspace()).workspaceId), item, 'identify')),
     updated: row => this.planResults.updated(row),
     adapters: {
@@ -407,9 +312,9 @@ export class PaRuntime {
         send: row => this.gate(row.target, async () => {
           const resolved = await this.ctx.sessionController.resolveAgent(row.target).catch(error => { throw Object.assign(new Error(`原发起会话暂不可用：${(error as Error).message}`), { outcome: 'failed' }); });
           if ('error' in resolved) throw Object.assign(new Error('原发起会话暂不可用，稍后补交事项结果。'), { outcome: 'failed' });
-          if (row.association?.calendarCallId && (this.roleFor(resolved.agent) !== 'local-robot'
+          if (row.association?.calendarCallId && (this.toolAuthority.roleFor(resolved.agent) !== 'local-robot'
             || !this.config?.enabledWorkers.includes('calendar') || !await mayDeliverCalendar(this.repos!, row, {
-              ...this.calendarReadScope(), identity: platform => this.sourceAccess.identity(platform),
+              ...this.calendarReadScope(), identity: platform => this.workspaceSources.access.identity(platform),
             }).catch(() => false))) {
             throw new DeliveryHeld({ status: 'failed', error: '日程已读，原身份、会话或读取权限未通过复核，未回传。' });
           }
@@ -461,7 +366,7 @@ export class PaRuntime {
     notifyOwner: (key: string, body: string) => this.notifyOwner(key, body),
   };
   private readonly platformDeps = {
-    ...this.workspaceData, external: this.externalOperations, gate: this.gate,
+    ...this.workspaceData, ...legacySourcePolicies, external: this.externalOperations, gate: this.gate,
     notifySourceChanged: (type: 'calendar' | 'task', id: string, fp: string | null) => this.notifySourceChanged(type, id, fp),
   };
 
@@ -475,9 +380,9 @@ export class PaRuntime {
     transport: () => this.transport,
     assertLive: context => this.assertFeishuLive(context),
     trackWorkItem: item => this.trackWorkItem(item),
-    roleFor: agent => this.roleFor(agent),
+    roleFor: agent => this.toolAuthority.roleFor(agent),
     reviewQueue: () => this.reviewQueue(),
-    assertMaterialAccess: async noteId => { await this.checkMaterialAccess(noteId, true); },
+    assertMaterialAccess: async noteId => { await this.materialActions.checkAccess(noteId, true); },
     usage: this.usage,
     dbRef: () => this.dbRef,
   });
@@ -498,18 +403,33 @@ export class PaRuntime {
     createCalendar: (item, args) => this.calendarWrite(item, 'create', args),
   });
 
+  private readonly materialActions = new MaterialActions({
+    repos: () => this.repos!, config: () => this.config!, gate: this.gate, operations: this.externalOperations,
+    feishu: this.feishu, handwriting: this.handwriting,
+    sqlite: () => this.dbRef.kind === 'sqlite', ledger: () => this.ontologyWorkspace(),
+    canRead: source => this.mayReadMaterial(source), candidates: () => this.candidateSources(),
+    calendarCreate: (item, args, id) => this.calendarWrite(item, 'create', args, id),
+    taskCreate: (item, args, guard) => this.taskLifecycle.create(item, args, guard),
+  });
+  private readonly minutesActions = new MinutesActions({
+    repos: () => this.repos!, gate: this.gate, sqlite: () => this.dbRef.kind === 'sqlite', handwriting: this.handwriting,
+    saveMemo: (item, args) => this.materialActions.saveMemo(item, args),
+    calendarCreate: (item, args, id) => this.calendarWrite(item, 'create', args, id),
+    taskCreate: (item, args, guard) => this.taskLifecycle.create(item, args, guard),
+  });
+
   readonly feishuSetup = new FeishuSetup({
     read: work => this.inspectWorkspace(work),
     context: binding => {
       this.assertWorkspaceBinding(binding);
       if (!this.config || !this.repos || this.closed) throw new Error('工作区不可用。');
       const appId = this.secretValue('feishuAppId');
-      return { binding, appId, config: this.config, repos: this.repos, sources: this.sourceRegistry, version: this.connectionVersion(), sourceHash: this.sourceHash,
+      return { binding, appId, config: this.config, repos: this.repos, sources: this.workspaceSources.registry, version: this.connectionVersion(), sourceHash: this.sourceHash,
         credentials: !!appId && !!this.secretValue('feishuAppSecret'), connected: !!this.transport,
         run: async args => (await runLarkCli({ ...this.larkOptions, timeoutMs: Math.min(this.options.cliTimeoutMs, 10_000) }, args)).data };
     },
-    impact: (...args) => this.configurationImpact(...args),
-    save: (...args) => this.updateWorkspaceConfig(...args),
+    impact: (...args) => this.workspacePreferences.impact(...args),
+    save: (...args) => this.workspacePreferences.update(...args),
   });
 
   private async feishuBindingMatches(appId: string, tenantKey: string): Promise<boolean> {
@@ -518,26 +438,16 @@ export class PaRuntime {
       && !await feishuBindingConflict(this.repos, this.config.ownerOpenId, appId, tenantKey);
   }
 
-  private readonly sourceAccess = new SourceAccess({
+  readonly workspaceSources = new WorkspaceSources({
+    ...this.workspaceData, gate: this.gate, operations: this.externalOperations,
+    lark: args => runLarkCli(this.larkOptions, args), wecom: args => this.wecomChannels.wecomRun(args),
     feishuBindingMatches: (appId, tenantKey) => this.feishuBindingMatches(appId, tenantKey),
-    config: () => this.config!,
-    lark: args => runLarkCli(this.larkOptions, args),
-    wecom: args => this.wecomChannels.wecomRun(args),
     observeWecomIdentity: identity => this.observeWecomIdentity(identity),
-  });
-  readonly sourceRegistry = new SourceRegistry({
-    config: () => this.config!, repo: () => this.repos!.sources,
     connectionHash: platform => this.sourceConnectionHash(platform),
-    evidenceCurrent: evidence => evidence.identity?.platform !== 'wecom' || !this.wecomIdentity ||
-      !this.wecomIdentity.changed && evidence.identity.ownerId === this.wecomIdentity.observed.ownerId
-      && evidence.identity.authority === this.wecomIdentity.observed.authority
-      && Date.parse(evidence.checkedAt) >= Math.max(new Date(this.wecomIdentity.accepted_at).getTime(), new Date(this.wecomIdentity.observed_at).getTime()),
-    probe: source => {
-      if (this.config!.mode !== 'feishu') throw new Error('体验模式不核验真实平台来源；切换真实接入后由本人发起检查。');
-      // A platform whose CLI cannot run as given is refused before any platform call; the evidence keeps the sentence.
-      this.located(source.platform === 'feishu' ? 'lark' : 'wecom');
-      return this.sourceAccess.check(source);
-    }, gate: this.gate,
+    identity: () => this.wecomIdentity,
+    locate: platform => this.located(platform === 'feishu' ? 'lark' : 'wecom'),
+    invalidateMeeting: (id, fingerprint, source) => this.stopChangedMeetingPreps(id, fingerprint, source),
+    notify: (domain, id, fingerprint, mode) => this.notifySourceChanged(domain, id, fingerprint, mode),
   });
   private async observeWecomIdentity(identity: HealthIdentity): Promise<void> {
     const row = await this.repos!.health.observeIdentity('wecom', { ownerId: identity.ownerId, authority: identity.authority });
@@ -552,50 +462,53 @@ export class PaRuntime {
       ? [this.config!.mode, this.config!.larkProfile, this.config!.ownerOpenId, this.cliPath('lark'), this.transportIdentity(this.config, this.secretStore)]
       : [this.config!.mode, this.cliPath('wecom')]));
   }
-  private readonly taskPlanAccess = new TaskPlanAccess({ sources: this.sourceRegistry,
+  private readonly taskPlanAccess = new TaskPlanAccess({ sources: this.workspaceSources.registry,
     readSources: () => this.dbRef.kind !== 'sqlite' ? undefined : this.config?.mode === 'feishu' ? effectiveSources(this.config).entries : [],
     canReadDomain: (skillId, domain) => this.dbRef.kind !== 'sqlite' || skillId !== MORNING_APPLICATION
       || !!this.config?.enabledWorkers.includes(domain === 'calendar' ? 'calendar' : 'tasks'),
     owner: async channel => {
       if (this.config?.mode !== 'feishu') throw new Error('体验模式不能把飞书、企微或微信的主人设为投递身份。');
       if (channel === 'weixin') return this.weixin.notificationTarget();
-      const identity = await this.sourceAccess.identity(channel);
+      const identity = await this.workspaceSources.access.identity(channel);
       return { channel, target: identity.ownerId, identityKey: hash(JSON.stringify(identity)), connectionHash: this.sourceConnectionHash(channel) };
     } });
-  private readonly sourceCalendarReader = new SourceCalendarReader({
-    timeZone: () => this.config!.timeZone,
-    lark: args => runLarkCli(this.larkOptions, args),
-    wecom: args => this.wecomChannels.wecomRun(args),
+  readonly connectionDiagnostics: ConnectionDiagnostics = new ConnectionDiagnostics({
+    executions: this.executions, transition: change => this.transition(change),
+    context: () => ({ workspace: this.workspace, config: this.config, sourceHash: this.sourceHash }),
+    repo: () => this.repos!.health, health: () => this.connectionHealth,
+    versionInput: () => ({ sourceHash: this.sourceHash, config: this.config,
+      transport: this.transportIdentity(this.config, this.secretStore), cli: [this.cliPath('lark'), this.cliPath('wecom')] }),
+    assertBinding: value => this.assertWorkspaceBinding(typeof value === 'string' ? value : null),
+    findLark: () => this.findCli('lark'), secret: key => this.secretValue(key),
+    feishuBindingMatches: (appId, tenantKey) => this.feishuBindingMatches(appId, tenantKey),
+    wecom: () => this.wecomChannels.wecomCheck(), changed: () => this.accessAccountChanged(),
+    status: () => ({ transport: this.transportSnapshot(), wecom: this.wecomChannels.wecomDiagnosticsSnapshot() }),
+    visionRoute: () => this.maintenanceHealth.visionRoute(),
+    accepted: row => { this.wecomIdentity = row; this.forgetWecomAccess(); },
   });
-  readonly sourceCalendar = new SourceCalendar({
-    config: () => this.config!, registry: this.sourceRegistry, projection: () => this.repos!.sourceProjection,
-    read: (target, query) => this.sourceCalendarReader.read(target, query), gate: this.gate,
-    object: (target, eventId) => this.sourceCalendarReader.object(target, eventId),
-  });
-
-  readonly connectionHealth = new ConnectionHealth({
-    repo: () => this.repos!.health, outbox: () => this.repos!.outbox, config: () => this.config!, version: () => this.connectionVersion(), registry: this.sourceRegistry,
-    feishu: () => this.inspectFeishuAccess(), wecom: () => this.wecomChannels.wecomCheck(), local: scope => this.maintenanceHealth.checkLocal(scope),
+  readonly connectionHealth: ConnectionHealth = new ConnectionHealth({
+    repo: () => this.repos!.health, outbox: () => this.repos!.outbox, config: () => this.config!, version: () => this.connectionVersion(), registry: this.workspaceSources.registry,
+    feishu: () => this.connectionDiagnostics.probeFeishu(), wecom: () => this.wecomChannels.wecomCheck(), local: scope => this.maintenanceHealth.checkLocal(scope),
     notify: (key, body) => this.ownerNotification(key, body), silentUntil: () => this.silencePolicy.silentUntil(), gate: this.gate,
-    sanitize: value => this.sanitizeDiagnostic(value),
+    secretValues: () => [this.secretValue('feishuAppSecret'), this.secretValue('pgDsn'), this.secretValue('volcTtsKey')],
   });
   readonly installationStatus = new InstallationStatus({
     host: () => this.ctx, read: work => this.executions.read(work),
     selection: () => ({ workspaceBinding: this.workspaceBinding, setupState: this.setupState }),
-    savedWorkspace: () => this.readSavedWorkspace(),
+    savedWorkspace: () => this.workspaceStorage.readRecord(),
     ledger: () => this.db?.kind === 'sqlite' ? this.repos : null,
     findCli: id => this.findCli(id),
   });
   readonly maintenanceHealth: MaintenanceHealth = new MaintenanceHealth({
-    executions: this.executions, connection: this.connectionHealth, sources: this.sourceRegistry,
-    calendar: this.sourceCalendar, installation: this.installationStatus,
+    executions: this.executions, connection: this.connectionHealth, sources: this.workspaceSources.registry,
+    calendar: this.workspaceSources.calendar, installation: this.installationStatus,
     assertBinding: value => this.assertWorkspaceBinding(typeof value === 'string' ? value : null),
-    configurationVersion: () => this.connectionVersion(), configurationEvidence: () => this.configurationEvidence(),
+    configurationVersion: () => this.connectionVersion(), configurationEvidence: () => this.workspacePreferences.evidence(),
     checkLedger: () => this.dbRef.check(), sanitize: value => this.sanitizeDiagnostic(value),
-    independentReads: () => this.wecomReadStatus(), memory: () => this.memory!, skills: () => this.workspaceSkills.management,
+    independentReads: () => this.ownerWorkspace.wecomStatus(), memory: () => this.memory!, skills: () => this.workspaceSkills.management,
     context: () => ({ config: this.config, repos: this.repos, binding: this.workspaceBinding, storage: this.db?.kind,
-      startedAt: this.startedAt, usage: this.usage, diagnostics: this.diagnostics, wecomDiagnostics: this.wecomChannels.diagnostics,
-      voice: this.ttsProbeCache, extraTools: this.extraToolResolution }),
+      startedAt: this.startedAt, usage: this.usage, diagnostics: this.connectionDiagnostics.diagnostics, wecomDiagnostics: this.wecomChannels.diagnostics,
+      voice: this.ttsProbeCache, extraTools: this.toolAuthority.extra }),
     readinessInput: () => ({
       config: this.config, configError: this.configError, loadedAt: this.loadedAt, sourceHash: this.sourceHash, db: this.db,
       workspace: this.workspace, startedAt: this.startedAt, startupError: this.startupError, closed: this.closed,
@@ -604,11 +517,23 @@ export class PaRuntime {
       connectorVersions: () => this.officialConnectors ? this.vendorClis.connectors() : null, findCli: id => this.findCli(id),
     }),
   });
+  readonly applicationAccess = new ApplicationAccess({
+    host: () => this.ctx, executions: this.executions, shutdown: () => this.lifetime.signal, gate: this.gate,
+    context: () => ({ binding: this.workspaceBinding, workspace: this.workspace, workspaceId: this.backupWorkspaceId,
+      sessionId: this.localSessionId, accessSessionId: this.accessSessionId, repos: this.repos, config: this.config,
+      storage: this.db?.kind, activeTools: this.toolAuthority.extra?.active, fakeTransport: this.fakeTransport, closed: this.closed }),
+    ledger: () => this.dbRef, assertBinding: value => this.assertWorkspaceBinding(typeof value === 'string' ? value : null),
+    version: () => this.connectionVersion(), secret: key => this.secretValue(key),
+    isLocalOwner: agent => this.toolAuthority.roleFor(agent) === 'local-robot', isRemote: sessionId => !!this.weixin.remote(sessionId),
+    isWorker: sessionId => this.workItemByChild.has(sessionId), sources: this.workspaceSources.registry, wecom: this.wecomChannels,
+    connection: this.connectionHealth, health: this.maintenanceHealth, installation: this.installationStatus,
+    qwenAccess: () => this.qwenAccess(), connectors: () => this.vendorClis.connectors(), changed: () => this.accessAccountChanged(),
+  });
   readonly connectionTests = new ConnectionTests({
-    repo: () => this.repos!.health, config: () => this.config!, version: () => this.connectionVersion(), registry: this.sourceRegistry,
+    executions: this.executions, repo: () => this.repos!.health, config: () => this.config!, version: () => this.connectionVersion(), registry: this.workspaceSources.registry,
     assertBinding: value => this.assertWorkspaceBinding(typeof value === 'string' ? value : null), gate: this.gate,
-    wecomIdentity: () => this.sourceAccess.identity('wecom'), feishuIdentity: async () => {
-      const result = await this.checkAccess();
+    wecomIdentity: () => this.workspaceSources.access.identity('wecom'), feishuIdentity: async () => {
+      const result = await this.connectionDiagnostics.verifyFeishu();
       if (result.auth.state !== 'ok' || result.auth.applicationMatched !== true) throw new Error('飞书主人与实际应用身份尚未核验一致。');
     },
     send: async (platform, target, body, key) => platform === 'wecom'
@@ -621,55 +546,12 @@ export class PaRuntime {
   /** What came of platform writes the ledger has no answer for (#352). */
   readonly operationReceipts = new OperationReceipts({ repos: () => this.repos!,
     checkedWorkspace: async () => this.dbRef.kind === 'sqlite' ? (await this.ontologyWorkspace()).repos : null,
-    calendar: () => this.sourceCalendarWrites, reader: () => this.sourceCalendarReader,
-    todo: () => this.sourceTodoWrites, todoReader: () => this.sourceTodoReader, registry: this.sourceRegistry,
+    calendar: () => this.workspaceSources.calendarWrites, reader: () => this.workspaceSources.calendarReader,
+    todo: () => this.workspaceSources.todoWrites, todoReader: () => this.workspaceSources.todoReader, registry: this.workspaceSources.registry,
     sanitize: message => this.sanitizeDiagnostic(message), inFlight: id => this.externalOperations.inFlight(id) });
-  readonly sourceCalendarWrites = new SourceCalendarWrites({
-    config: () => this.config!, registry: this.sourceRegistry, reader: this.sourceCalendarReader, repos: () => this.repos!, external: this.externalOperations,
-    lark: args => runLarkCli(this.larkOptions, args),
-    wecom: args => this.wecomChannels.wecomRun(args), gate: this.gate,
-    mirror: async (target, observed, mode) => {
-      const eventId = String(observed.locator.eventId), old = await this.repos!.calendar.findEvent(eventId);
-      const calendarId = target.platform === 'wecom' ? 'wecom' : target.resource.id;
-      const fingerprint = observed.active ? eventFingerprint({ event_id: eventId, summary: String(observed.body.summary), start_time: observed.startTime! }) : null;
-      if (mode === 'write') await this.stopChangedMeetingPreps(eventId, fingerprint, target);
-      // Legacy links retain their original ownership. A colliding native ID
-      // remains available through the new object/location projection instead.
-      if (old && (old.channel !== target.platform || old.calendar_id !== calendarId)) return;
-      await this.repos!.calendar.upsertEvent({ event_id: eventId, calendar_id: calendarId, channel: target.platform,
-        summary: String(observed.body.summary ?? ''), start_time: observed.startTime!, end_time: observed.endTime!,
-        is_all_day: observed.body.allDay === true, timezone: String(observed.body.timezone ?? this.config!.timeZone),
-        status: observed.active ? 'active' : 'canceled', recurring: observed.body.recurring === true, attendees: null,
-        url: typeof observed.locator.url === 'string' ? observed.locator.url : null, raw: { sourceTarget: target, ...observed.locator } });
-      if (old && (mode === 'recheck' || !observed.active || old.summary !== observed.body.summary || old.start_time.getTime() !== observed.startTime!.getTime())) {
-        await this.notifySourceChanged('calendar', eventId, fingerprint, mode);
-      }
-    },
-  });
-
-  private readonly sourceTodoReader = new SourceTodoReader({
-    timeZone: () => this.config!.timeZone,
-    lark: args => runLarkCli(this.larkOptions, args),
-    wecom: args => this.wecomChannels.wecomRun(args),
-  });
-  readonly sourceTodo = new SourceTodo({
-    config: () => this.config!, registry: this.sourceRegistry, projection: () => this.repos!.sourceProjection,
-    read: target => this.sourceTodoReader.read(target), object: (target, guid) => this.sourceTodoReader.object(target, guid),
-    localTasks: () => this.repos!.tasks.all(), operation: id => this.repos!.operations.get(id), relations: () => this.repos!.operations.todoRelations(),
-    projectTasks: id => this.repos!.projects.tasksOf(id), gate: this.gate,
-  });
-  readonly sourceTodoWrites = new SourceTodoWrites({
-    config: () => this.config!, registry: this.sourceRegistry, todos: this.sourceTodo, reader: this.sourceTodoReader,
-    repos: () => this.repos!, external: this.externalOperations,
-    lark: args => runLarkCli(this.larkOptions, args),
-    wecom: args => this.wecomChannels.wecomRun(args), gate: this.gate,
-    notify: (guid, fingerprint, mode) => this.notifySourceChanged('task', guid, fingerprint, mode),
-  });
-
   private readonly taskLifecycle = new TaskLifecycle({
     operations: () => this.repos!.operations,
-    external: this.externalOperations,
-    sources: this.sourceTodoWrites,
+    sources: this.workspaceSources.todoWrites,
     gate: this.gate,
     adapters: {
       feishu: {
@@ -683,92 +565,36 @@ export class PaRuntime {
     },
   });
 
-  async homeSnapshot(input: Record<string, unknown> = {}): Promise<unknown> {
-    if (!this.config || !this.repos) throw new Error('尚未绑定工作区。');
-    if (input.workspaceBinding !== undefined) this.assertWorkspaceBinding(String(input.workspaceBinding));
-    const workspaceBinding = this.workspaceBinding;
-    const [calendar, todos, review, plans, runs, workPlanning] = await Promise.all([
-      this.calendarSnapshot({ workspaceBinding, period: 'day', offset: 0, limit: 50 }),
-      this.todoSnapshot({ workspaceBinding, status: 'open', deadline: 'all', offset: 0, limit: 50 }),
-      this.reviewQueue(),
-      this.taskPlans.summary({ workspaceBinding }),
-      this.runHistory.summary({ workspaceBinding }),
-      this.planningResult(this.workPlanning.snapshot()),
-    ]);
-    return { calendar, todos, review, plans, runs, workPlanning, observedAt: new Date().toISOString(), workspaceBinding };
-  }
-
-  async todoSnapshot(input: Record<string, unknown> = {}): Promise<unknown> {
-    if (!this.config || !this.repos) throw new Error('尚未绑定工作区。');
-    if (input.workspaceBinding !== undefined) this.assertWorkspaceBinding(String(input.workspaceBinding));
-    return this.panelSource(input, 'todo_history');
-  }
-
-  async verifyTodos(input: Record<string, unknown>): Promise<unknown> {
-    return this.executions.run(async () => {
-      this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
-      if (!this.config || !this.repos) throw new Error('尚未绑定工作区。');
-      return this.panelSource(input, 'todo_verify');
-    });
-  }
-
-  async checkSource(input: Record<string, unknown>): Promise<unknown> {
-    return this.executions.run(async () => {
-      this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
-      if (!this.config || !this.repos) throw new Error('尚未绑定工作区。');
-      await this.sourceRegistry.check(String(input.sourceId ?? ''));
-      return this.sourceRegistry.list();
-    });
-  }
-
-  async sourcesSnapshot(input: Record<string, unknown> = {}): Promise<unknown> {
-    if (!this.config || !this.repos) throw new Error('尚未绑定工作区。');
-    if (input.workspaceBinding !== undefined) this.assertWorkspaceBinding(String(input.workspaceBinding));
-    return { ...await this.sourceRegistry.list(), configHash: sourceConfigurationFingerprint(effectiveSources(this.config)), workspaceBinding: this.workspaceBinding };
-  }
-
-  private calendarPanelRange(input: Record<string, unknown>): Record<string, unknown> {
-    if (input.from !== undefined || input.to !== undefined) return input;
-    const zone = this.config!.timeZone, day = localDay(input.date ? String(input.date) : new Date(), zone);
-    const period = String(input.period ?? 'day');
-    if (!['day', 'morning', 'afternoon', 'evening'].includes(period)) throw new Error('日程时段筛选无效。');
-    const noon = localInstant(day.date, '12:00:00', zone), evening = localInstant(day.date, '18:00:00', zone);
-    return { ...input, from: (period === 'afternoon' ? noon : period === 'evening' ? evening : day.from).toISOString(),
-      to: (period === 'morning' ? noon : period === 'afternoon' ? evening : day.to).toISOString() };
-  }
-
-  private async panelSource(input: Record<string, unknown>, action: keyof typeof panelSourceActions, request?: { ref: unknown }) {
-    const query = async () => {
-      const rows = action === 'todo_history' || action === 'todo_verify'
-        ? await this.sourceTodo.query(input, action === 'todo_verify')
-        : await this.sourceCalendar.query(this.calendarPanelRange(input), action === 'calendar_verify');
-      return { ...rows, workspaceBinding: this.workspaceBinding };
-    };
-    if (this.dbRef.kind !== 'sqlite') return query();
-    const binding = this.workspaceBinding, { workspaceId } = await this.ontologyWorkspace();
-    return actOnObject({ workspaceId, role: 'local-panel', check: async () => this.assertWorkspaceBinding(binding), run: query },
-      action, request ? request.ref : { workspaceId, kind: 'workspace', id: workspaceId }, input);
-  }
-
-  async calendarSnapshot(input: Record<string, unknown> = {}): Promise<unknown> {
-    if (!this.config || !this.repos) throw new Error('尚未绑定工作区。');
-    if (input.workspaceBinding !== undefined) this.assertWorkspaceBinding(String(input.workspaceBinding));
-    return this.panelSource(input, 'calendar_history');
-  }
-
-  async verifyCalendar(input: Record<string, unknown>): Promise<unknown> {
-    return this.executions.run(async () => {
-      this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
-      if (!this.config || !this.repos) throw new Error('尚未绑定工作区。');
-      return this.panelSource(input, 'calendar_verify');
-    });
-  }
+  private readonly sourcePanelWorkspace = {
+    context: () => this.config && this.repos ? { workspaceBinding: this.workspaceBinding, config: this.config, sqlite: this.dbRef.kind === 'sqlite' } : null,
+    assertBinding: (binding: string | null) => this.assertWorkspaceBinding(binding),
+    workspaceId: async () => (await this.ontologyWorkspace()).workspaceId,
+  };
+  readonly sourcePanel = new SourcePanelReads({
+    ...this.sourcePanelWorkspace,
+    read: work => this.executions.read(work),
+    storedCalendar: input => this.workspaceSources.calendar.query(input, false),
+    storedTodos: input => this.workspaceSources.todos.query(input, false),
+    listSources: () => this.workspaceSources.registry.list(),
+    reviewQueue: () => this.reviewQueue(),
+    planSummary: workspaceBinding => this.taskPlans.summary({ workspaceBinding }),
+    runSummary: workspaceBinding => this.runHistory.summary({ workspaceBinding }),
+    workPlanning: () => this.planningResult(this.workPlanning.snapshot()),
+  });
+  readonly sourceVerification = new SourcePanelVerification({
+    ...this.sourcePanelWorkspace,
+    run: work => this.executions.run(work),
+    observeCalendar: input => this.workspaceSources.calendar.query(input, true),
+    observeTodos: input => this.workspaceSources.todos.query(input, true),
+    checkSource: id => this.workspaceSources.registry.check(id),
+    listSources: () => this.workspaceSources.registry.list(),
+  });
 
   private readonly reminderRouter = new ReminderRouter({
     config: () => this.config!,
     repos: () => this.repos!,
     calendarWrite: (item, kind, args, operationId) => this.calendarWrite(item, kind, args, operationId),
-    bindCalendar: args => this.sourceCalendarWrites.target(args),
+    bindCalendar: args => this.workspaceSources.calendarWrites.target(args),
     gate: this.gate,
   });
 
@@ -777,205 +603,9 @@ export class PaRuntime {
   readonly taskPlans: TaskPlanService;
   readonly applications: SkillApplications;
   private readonly planConversation: PlanConversation;
-  private readonly projectConversation = new ProjectConversation();
+  readonly ownerWorkspace: OwnerWorkspace;
 
-  projectWorkspace(input: Record<string, unknown>, agent: DshAgent) {
-    return this.executions.run(() => this.gate('project:' + agent.id, async () => {
-      if (this.dbRef.kind !== 'sqlite' || !this.workspaceBinding || this.roleFor(agent) !== 'local-robot'
-        || this.localSessionId !== agent.id) throw new Error('请在当前工作区的电脑端24私助本人会话中核对项目。');
-      const context = await this.ontologyWorkspace();
-      return this.projectConversation.run({
-        ...context, registry: this.sourceRegistry, canRead: source => this.mayReadMaterial(source),
-        binding: this.workspaceBinding, sessionId: agent.id, authority: this.planConversationAuthority(),
-        ownerInput: () => this.captureOwnerInput(agent),
-        withMaterial: (id, work) => this.handwriting.withCurrentMaterial(id, work),
-        tasks: id => readProjectTasks({ repos: context.repos, registry: this.sourceRegistry, todos: this.sourceTodo }, id),
-      }, input);
-    }));
-  }
-
-  private readonly desktopConversation: DesktopConversation;
-  private readonly independentRead = new WecomIndependentRead();
-
-  // Only saved, read-only progress uses this narrower version. Every pending
-  // confirmation still checks the full binding, config and live actor.
-  private wecomReadContext() {
-    const { timeZone } = this.config!;
-    const version = hash(JSON.stringify([this.backupWorkspaceId, this.localSessionId, timeZone, this.cliPath('wecom')]));
-    return { health:this.repos!.health, sessionId:this.localSessionId!, sources:effectiveSources(this.config!).entries, timeZone, version };
-  }
-
-  async wecomReadStatus() {
-    if (!this.config || !this.localSessionId || !this.repos || this.dbRef.kind !== 'sqlite') return wecomReadStatus();
-    return wecomReadStatus(this.wecomReadContext());
-  }
-
-  async desktopWorkspace(input: Record<string, unknown>, agent?: DshAgent) {
-    const sessionId = this.localSessionId;
-    const binding = agent ? this.workspaceBinding : typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null;
-    return this.executions.run(() => this.gate('desktop:' + sessionId, async () => {
-      this.assertWorkspaceBinding(binding);
-      const workspaceId = this.backupWorkspaceId;
-      if (!binding || !workspaceId || !sessionId || this.dbRef.kind !== 'sqlite' || !this.config)
-        throw new Error('请先在电脑端绑定本地工作区。');
-      const current = () => taskPlanFingerprint([this.planConversationAuthority(), this.sourceHash, this.connectionVersion()]);
-      const authority = current(), { ownerOpenId: owner, timeZone } = this.config;
-      const active = () => {
-        this.assertWorkspaceBinding(binding);
-        if (sessionId !== this.localSessionId || workspaceId !== this.backupWorkspaceId || authority !== current()
-            || this.config?.timeZone !== timeZone || agent && (agent.id !== sessionId || this.roleFor(agent) !== 'local-robot'))
-          throw new Error('原工作区、身份或授权已变化，请重新核对后再办理。');
-      };
-      active();
-      const sources = effectiveSources(this.config);
-      const destinations = this.config.mode === 'feishu' ? sources.entries
-        .filter(row => row.enabled && row.access === 'readwrite')
-        .map(({ id, name, domain, platform }) => ({ id, name, domain, platform })) : [];
-      const scope = { workspaceId, sessionId, owner, db: this.dbRef, authority, timeZone, destinations, meetingDurationMinutes: sources.meetingDurationMinutes,
-        defaults: draftDefaults(this.config.preferences, sources), notify:this.config.preferences?.notify ?? 'none' as const,
-        planSessionId: this.accessSessionId ?? undefined, active };
-      const proofsFor = (state: Awaited<ReturnType<typeof desktopRead>>) =>
-        goalProofs(this.repos!.health, scope, state.items, { sample: this.connectionVersion(),
-          voice: morningVoice(this.config!.tts, !!this.secretValue('volcTtsKey')).fingerprint });
-      const readWecom = (message?: { id: string; text: string }) => this.independentRead.run({
-        ...scope, ...this.wecomReadContext(), requirement:input => this.desktopConversation.readRequirement(scope, input),
-        ownerIdentity: () => this.wecomChannels.wecomOwnerUserid(true),
-        observe: identity => this.observeWecomIdentity(identity),
-        run: args => this.wecomChannels.wecomRun(args),
-      }, input, message);
-      if (agent) {
-        const message = captureDesktopMessage(agent.session, await this.captureOwnerInput(agent), sessionId);
-        if (String(input.action).startsWith('desktop_wecom_')) return readWecom(message);
-        const result = await this.desktopConversation.run(scope, input, message);
-        if (input.action !== 'desktop_list' && input.action !== 'desktop_goal' && !('goalPreview' in result)) return result;
-        // Match the panel's passive evidence. Never ask a connector to sign
-        // in or run a probe just to answer a question about current status.
-        const { readAt, proofs, connectors, connectorPackages, components, sources, changed, feishuChanged, minutes, docs, samples, messages, schedules, access } =
-          await this.applicationLinks(binding);
-        const goalEvidence = 'state' in result && result.state ? await proofsFor(result.state) : {};
-        active();
-        return { ...result, goalProofs: goalEvidence, environment: { workspace: 'ready', storage: scope.db.kind, mode: this.config.mode },
-          applications: { readAt, proofs, connectors, connectorPackages, components, sources, access,
-            changed, feishuChanged, minutes, docs, samples, messages, schedules } };
-      }
-      if (String(input.op).startsWith('wecom_')) return readWecom();
-      if (String(input.op).startsWith('morning_')) return morningPreview(this, scope, input, {
-        previous: async (day, zone, targets) => visibleMorningProgress(
-          await this.workPlanning.previousDay(day, zone), this.repos!, this.sourceRegistry, targets),
-        verifyDelivery: delivery => this.taskPlanAccess.verifyDelivery(delivery),
-        synth: () => resolveTtsEngine(this.config!.tts, this.secretEnv()),
-      });
-      if (input.op === 'read') {
-        const state = await this.desktopConversation.read(scope);
-        const wecomRead = await wecomReadStatus(this.wecomReadContext(), true);
-        const goalEvidence = await proofsFor(state);
-        active();
-        return { ...state, wecomRead, goalProofs: goalEvidence };
-      }
-      if (input.op === 'preview' || input.op === 'confirm' || input.op === 'inspect') {
-        const { op, id, requestId, expectedRevision, fingerprint, confirm } = input;
-        if (typeof id !== 'string' || typeof requestId !== 'string' || requestId.startsWith('chat-') ||
-            typeof expectedRevision !== 'number') throw new Error('请刷新后核对要办理的事项。');
-        return desktopHandoff(this, scope, { op, id, workspaceBinding: binding, requestId, expectedRevision,
-          locale: input.locale === 'en' ? 'en' : 'zh', fingerprint: typeof fingerprint === 'string' ? fingerprint : undefined, confirm: confirm === true });
-      }
-      return this.desktopConversation.run(scope, input);
-    }));
-  }
-
-  async meetingWorkspace(input: Record<string, unknown>, agent?: DshAgent) {
-    const sessionId = this.localSessionId;
-    const binding = agent ? this.workspaceBinding : typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null;
-    return this.executions.run(() => this.gate('project:' + sessionId, async () => {
-      this.assertWorkspaceBinding(binding);
-      const chat = !!agent;
-      if (!chat && input.action === 'list' && (!sessionId || this.dbRef.kind !== 'sqlite' || !this.config?.ownerOpenId))
-        return { workspaceBinding: binding, items: [] };
-      if (!sessionId || this.dbRef.kind !== 'sqlite' || !this.config?.ownerOpenId)
-        throw new Error('请先在电脑端连接本人的工作区和日历。');
-      const context = await this.ontologyWorkspace();
-      const authority = this.planConversationAuthority(), timeZone = this.config.timeZone;
-      const active = () => {
-        this.assertWorkspaceBinding(binding);
-        if (sessionId !== this.localSessionId || authority !== this.planConversationAuthority()
-          || this.config?.timeZone !== timeZone || (agent && (agent.id !== sessionId || this.roleFor(agent) !== 'local-robot')))
-          throw new Error('请回到原工作区本人会话重新查看安排。');
-      };
-      active();
-      const result = await projectMeeting({
-        ...context, authority, timeZone, db: this.dbRef, registry: this.sourceRegistry, sessionId, active,
-        enabled: this.config.enabledWorkers.includes('calendar'),
-        ownerInput: agent ? () => this.captureOwnerInput(agent) : undefined,
-        review: projectId => reviewProject({
-          ...context, registry: this.sourceRegistry, canRead: source => this.mayReadMaterial(source),
-          withMaterial: (id, work) => this.handwriting.withCurrentMaterial(id, work),
-          tasks: id => readProjectTasks({ repos: context.repos, registry: this.sourceRegistry, todos: this.sourceTodo }, id),
-        }, projectId),
-        admit: async (row, proof, commit) => {
-          const resolved = await this.ctx.sessionController.resolveAgent(sessionId);
-          if ('error' in resolved || this.roleFor(resolved.agent) !== 'local-robot' || resolved.agent.id !== sessionId
-            || resolved.agent.session.header.parentSession || resolved.agent.session.header.cwd !== this.workspace?.statePath)
-            throw new Error('请在原工作区的电脑端本人会话中重新核对。');
-          const id = projectMeetingWorkId(row.confirmationId);
-          const { title, instruction, ownerInput } = await this.prepareDelegation({
-            worker: 'calendar', title: '项目讨论日程',
-            instruction: '本人已确认这次项目讨论。仅调用一次 pa24_work，参数为 ' + JSON.stringify({ action: row.instruction.action })
-              + '。系统已固定日历和参数，不要另选来源、邀请他人或创建其他日程。按真实回执分别报告平台接收和回读结果。'
-          }, resolved.agent, 'local-robot', proof);
-          return this.workLifecycle.admit(() => this.dbRef.withTransaction(async tx => {
-            active();
-            await commit(tx);
-            return context.repos.workItems.insert({ id, title, role: 'calendar', instruction, owner_input: ownerInput,
-              origin: 'local', parent_session_id: sessionId, child_session_id: id, delivery: 'local:' + sessionId,
-              status: 'queued' }, tx);
-          }));
-        },
-      }, input);
-      active();
-      return chat ? result : { ...result, workspaceBinding: binding };
-    }));
-  }
-
-  /** The only writer of a desktop worker proof. Admission and locking the
-   * corresponding draft share the same durable SQLite transaction. */
-  async admitDesktopWork(scope: DesktopScope, approval: DesktopApproval) {
-    scope.active();
-    const resolved = await this.ctx.sessionController.resolveAgent(scope.sessionId);
-    if ('error' in resolved || resolved.agent.id !== this.localSessionId || this.roleFor(resolved.agent) !== 'local-robot'
-      || resolved.agent.session.header.parentSession || resolved.agent.session.header.cwd !== this.workspace?.statePath
-      || this.dbRef !== scope.db || !this.repos) throw new Error('请回到当前工作区的电脑端本人会话确认。');
-    const role = desktopRole(approval), id = desktopWorkId(approval), repos = this.repos;
-    const proof = desktopOwnerInput(approval, this.planConversationAuthority());
-    const { title, instruction } = await this.prepareDelegation({
-      worker: role, title: role === 'tasks' ? '同步待办' : '同步日程',
-      instruction: '仅调用一次 pa24_work，参数为 ' + JSON.stringify({ action: desktopAction(approval) })
-        + '。本人已确认唯一对象和来源，不得添加参数、另行委派或邀请他人。根据真实回执报告平台受理与回读结果。',
-    }, resolved.agent, 'local-robot', proof);
-    return this.workLifecycle.admit(async () => {
-      await desktopBind(scope, { expectedRevision: approval.revision, requestId: approval.requestId, id: approval.itemId, workId: id },
-        async tx => {
-          scope.active();
-          if (!this.sourceRegistry.isOriginalConnection(approval.target) || proof.authority !== this.planConversationAuthority()
-            || !this.config?.enabledWorkers.includes(role)) throw new Error('来源或工作区授权已变化，请重新确认。');
-          await repos.workItems.insert({ id, title, instruction, role, owner_input: proof, origin: 'local',
-            parent_session_id: scope.sessionId, child_session_id: id, delivery: 'local:' + scope.sessionId, status: 'queued' }, tx);
-        });
-      return (await repos.workItems.get(id))!;
-    });
-  }
-
-  private readonly setupConversation = new SetupConversation(this, {
-    context: () => {
-      if (!this.workspaceBinding || !this.config || !this.repos) throw new Error('尚未绑定工作区。');
-      return { binding: this.workspaceBinding, sourceHash: this.sourceHash, configVersion: this.connectionVersion(), authority: this.planConversationAuthority() };
-    },
-    owner: agent => this.captureOwnerInput(agent),
-    identity: channel => this.sourceAccess.identity(channel),
-  });
-
-  setupWorkspace(input: Record<string, unknown>, agent: DshAgent) {
-    return this.gate('setup:' + agent.id, () => this.setupConversation.run(input, agent));
-  }
+  readonly setupConversation: SetupConversation;
   readonly runHistory: RunHistory;
   readonly planEngine: TaskPlanEngine;
   readonly planResults: PlanResults;
@@ -985,10 +615,10 @@ export class PaRuntime {
    *  keeps role bindings, the follow-up tick and channel selection. */
   private readonly workPlanning = new WorkPlanning({
     repo: () => this.repos!.workPlanning, timeZone: () => this.config!.timeZone,
-    todos: () => this.sourceTodo.query({ status: 'all', deadline: 'all' }, true, false),
-    calendar: args => this.sourceCalendar.all(args),
+    todos: () => this.workspaceSources.todos.query({ status: 'all', deadline: 'all' }, true, false),
+    calendar: args => this.workspaceSources.calendar.all(args),
     work: () => this.repos!.workItems.forPlanning(1000),
-    hiddenItems: items => hiddenPlanningItems(this.repos!, this.sourceRegistry, items),
+    hiddenItems: items => hiddenPlanningItems(this.repos!, this.workspaceSources.registry, items),
     waiting: () => this.repos!.waiting.list('waiting'),
     bufferMinutes: () => this.digest.preferenceBufferMinutes(),
     isBackground: async id => (await this.repos!.digests.workSource(id))?.kind === 'schedule',
@@ -1009,7 +639,7 @@ export class PaRuntime {
     try {
       // Evidence in a saved revision requires the caller and source checks of ontologyRead.
       // This also covers previous-day snapshots and receipts returned by an idempotent replay.
-      const result = await visiblePlanning(await operation, this.repos!, this.sourceRegistry);
+      const result = await visiblePlanning(await operation, this.repos!, this.workspaceSources.registry);
       return JSON.parse(JSON.stringify(result, function (key, value) {
         if (key === 'observation' || key === 'outcomeEvidence' || key === 'outcomeGaps') return undefined;
         if (key === 'operationId' && this.kind === 'calendar' && this.purpose === 'schedules') return undefined;
@@ -1029,16 +659,19 @@ export class PaRuntime {
   private readonly digest: DigestService = new DigestService({
     ...this.channelContext,
     startedAt: () => this.startedAt,
-    reviewQueueCount: async () => Number(((await this.reviewQueue()) as { count?: number }).count ?? 0),
+    reviewQueueCount: () => this.executions.run(() => {
+      if (!this.repos) throw new Error('业务账本未就绪。');
+      return this.materialActions.reviewQueueCount();
+    }),
     memory: () => this.memory,
     nativeSchedule: () => detachedSchedule(this.ctx, this.executions),
     planChangesAvailable: () => !this.closed && !this.workspaceChanging,
     syncCalendarWindow: (calendarId, from, to) => this.syncCalendarWindow(calendarId, from, to),
-    queryCalendar: args => this.sourceCalendar.all(args),
+    queryCalendar: args => this.workspaceSources.calendar.all(args),
     recordTaskReadScope: tasks => this.dbRef.kind === 'sqlite'
-      ? readDigestTasks({ repos: this.repos!, registry: this.sourceRegistry, todos: this.sourceTodo }, tasks)
-      : this.sourceTodo.recordLocalReadScope(tasks),
-    bindCalendar: args => this.sourceCalendarWrites.target(args),
+      ? readDigestTasks({ repos: this.repos!, registry: this.workspaceSources.registry, todos: this.workspaceSources.todos }, tasks)
+      : this.workspaceSources.todos.recordLocalReadScope(tasks),
+    bindCalendar: args => this.workspaceSources.calendarWrites.target(args),
     calendarWrite: (item, kind, args, operationId) => this.calendarWrite(item, kind, args, operationId),
     inspectNoteTrust: (noteId, versionId) => this.handwriting.inspectTrust(noteId, versionId),
     ownerNotification: (key, report) => this.ownerNotification(key, report),
@@ -1059,6 +692,17 @@ export class PaRuntime {
   closed = false;
   startedAt: string | null = null;
   startupError: HostStartupError | null = null;
+  readonly weixinEntry = new WeixinEntry({
+    host: () => this.ctx, access: () => this.weixin, gate: this.gate, inbox: this.inboxLifecycle, executions: this.executions,
+    context: () => ({ repos: this.repos, storage: this.db?.kind, config: this.config, workspace: this.workspace,
+      workspaceId: this.backupWorkspaceId, binding: this.workspaceBinding, actorSessionId: this.localSessionId }),
+    shutdown: () => this.lifetime.signal, assertBinding: value => this.assertWorkspaceBinding(typeof value === 'string' ? value : null),
+    entryId: () => this.weixinEntryId, routing: () => this.routingFor(), pilot: () => this.routerPilot,
+    kick: () => this.kickDispatcher(), attach: (message, parent, identity, verified) => this.attachReply(message, parent, identity, verified),
+    submit: (sessionId, requestId, content, timeZone, inboxId) => this.submitToSession(sessionId, requestId, content, timeZone, inboxId),
+    interpret: (system, input) => this.interpretRequirement(system, input),
+  });
+
   private readonly lifetime = new AbortController();
 
   constructor(ctx: DshContext, options: RuntimeOptions) {
@@ -1091,18 +735,15 @@ export class PaRuntime {
       digest: this.digest, localSession: () => this.openLocalSession(), lease: work => this.executions.run(work),
     });
     this.skillRuns = new SkillRuns({
+      planView: planRunView, listView: skillRunListView,
+      dispatchBasis, openPlanContinuation,
+      skillResult: (repos, runId) => this.planResults.skillResult(repos, runId),
       budget: this.modelBudgets, host: ctx, packages: this.workspaceSkills.packages, management: this.workspaceSkills.management,
       maxWorkers: () => this.config?.maxWorkers ?? 2,
       context: () => this.workspace && this.workspaceBinding && this.repos
-        ? { cwd: this.workspace.statePath, binding: this.workspaceBinding, repos: this.repos, registry: this.sourceRegistry } : null,
+        ? { cwd: this.workspace.statePath, binding: this.workspaceBinding, repos: this.repos, registry: this.workspaceSources.registry } : null,
       closing: () => this.closed,
       sourceSession: () => this.openLocalSession(),
-      tools: async mode => {
-        if (mode === 'business') return ['pa24_work', 'pa24_memory', 'pa24_run'];
-        const resolved = await ctx.sessionController.resolveAgent(await this.openLocalSession());
-        if ('error' in resolved) throw resolved.error;
-        return agentToolNames(resolved.agent);
-      },
       permissionHash: authorization => this.skillPermissionHash(authorization),
       authorizePlan: (configuration, skill, previous) => this.taskPlanAccess.authorize(configuration, skill, previous),
       verifyPlan: run => verifyPlanExecution(this.repos!, this.taskPlanAccess, run, this.dbRef.kind === 'sqlite'
@@ -1116,17 +757,16 @@ export class PaRuntime {
         if (!item || item.child_session_id !== run.session_id) throw new Error('运行与助理交办的真实子会话关联不符。');
         const executing = await this.repos!.workItems.beginExecution(item, run.workspace_path, 'start');
         this.trackWorkItem(executing);
-        return this.startWorker(executing, content, run.snapshot.plan ? 'caller' : 'parent');
+        return this.workerLaunch.start(executing, content, run.snapshot.plan ? 'caller' : 'parent');
       },
       template: (def, parameters, run) => capturePlanReads(this.repos!, this.taskPlanAccess, run, () => this.digest.manualTemplate(def, parameters, run?.snapshot.plan)),
       checkTemplate: def => this.digest.checkTemplate(def),
       lease: work => this.executions.run(work), control: work => this.executions.control(work), detached: work => this.executions.detached(work),
       diagnostic: (id, phase, error) => this.runHistory.capture(id, phase, error),
       // Only work the isolated entry accepted has an owner waiting for a Skill run's result (#350).
-      resultDelivery: async (run, status, text, tx) => {
+      resultDelivery: async (run, status, text) => {
         const item = await this.repos!.workItems.get(run.work_item_id);
-        const message = item && dispatchedResult(item, { failed: status !== 'completed', output: text, key: `workitem:${item.id}:result:run:${run.id}` });
-        if (message) for (const row of Array.isArray(message) ? message : [message]) await enqueueOutbox(tx, row);
+        return item && dispatchedResult(item, { failed: status !== 'completed', output: text, key: `workitem:${item.id}:result:run:${run.id}` });
       },
     });
     const planContext = () => this.workspace && this.workspaceBinding && this.repos && this.config && this.accessSessionId
@@ -1143,16 +783,51 @@ export class PaRuntime {
       lifecycle: this.digest.plans, access: this.taskPlanAccess, gate: this.gate, engine: this.planEngine, lease: work => this.executions.run(work) });
     const model = requirementModel(ctx, () => this.repos && this.workspaceBinding && this.config
       ? { repos:this.repos, binding:this.workspaceBinding, config:this.config } : null);
-    this.interpretRequirement = (system, input) => model(system, input, this.lifetime.signal);
+    this.interpretRequirement = (system, input, signal) => model(system, input, signal ? AbortSignal.any([this.lifetime.signal, signal]) : this.lifetime.signal);
     const understand = understandWith(this.interpretRequirement);
-    this.desktopConversation = new DesktopConversation(understand);
     this.applications = new SkillApplications({
       understand,
       context: () => this.repos && this.workspaceBinding && this.config
         ? { repos: this.repos, binding: this.workspaceBinding, config: this.config, permission: this.skillPermissionHash() } : null,
       lease: work => this.executions.run(work), gate: this.gate,
       packages: this.workspaceSkills.packages, management: this.workspaceSkills.management, plans: this.taskPlans, runs: this.skillRuns,
-      registry: this.sourceRegistry, calendar: this.sourceCalendar, todo: this.sourceTodo, refresh: () => this.workspaceSkills.refreshDispatchable(),
+      registry: this.workspaceSources.registry, calendar: this.workspaceSources.calendar, todo: this.workspaceSources.todos, refresh: () => this.workspaceSkills.refreshDispatchable(),
+    });
+    this.ownerWorkspace = new OwnerWorkspace({
+      current: () => ({ binding: this.workspaceBinding, sessionId: this.localSessionId, accessSessionId: this.accessSessionId,
+        workspaceId: this.backupWorkspaceId, directory: this.workspace?.statePath, db: this.db, repos: this.repos, config: this.config }),
+      assertBinding: value => this.assertWorkspaceBinding(value),
+      authority: () => this.planConversationAuthority(), sourceVersion: () => this.sourceHash,
+      connectionVersion: () => this.connectionVersion(), executions: this.executions, gate: this.gate,
+      role: agent => this.toolAuthority.roleFor(agent), resolve: id => this.ctx.sessionController.resolveAgent(id),
+      ownerInput: agent => this.captureOwnerInput(agent),
+      prepare: (args, agent, proof) => this.prepareDelegation(args, agent, 'local-robot', proof),
+      admit: create => this.workLifecycle.admit(create), registry: this.workspaceSources.registry,
+      projectMaterial: { canRead: source => this.mayReadMaterial(source),
+        withMaterial: (id, work) => this.handwriting.withCurrentMaterial(id, work),
+      },
+      projectTodos: this.workspaceSources.todos,
+      applicationLinks: binding => this.applicationAccess.list(binding), sanitize: value => this.sanitizeDiagnostic(value),
+      plans: this.taskPlans,
+      morning: { applications: this.applications, planEngine: this.planEngine, sourceCalendar: this.workspaceSources.calendar, sourceTodo: this.workspaceSources.todos,
+        voiceCredential: () => !!this.secretValue('volcTtsKey'),
+        previous: async (day, zone, targets) => visibleMorningProgress(
+          await this.workPlanning.previousDay(day, zone), this.repos!, this.workspaceSources.registry, targets),
+        verifyDelivery: delivery => this.taskPlanAccess.verifyDelivery(delivery),
+        synth: () => resolveTtsEngine(this.config!.tts, this.secretEnv()),
+      },
+      wecomPath: () => this.cliPath('wecom'), wecom: this.wecomChannels,
+      observeWecomIdentity: value => this.observeWecomIdentity(value),
+    }, new DesktopConversation(understand));
+    this.setupConversation = new SetupConversation({
+      context: () => {
+        if (!this.workspaceBinding || !this.config || !this.repos) throw new Error('尚未绑定工作区。');
+        return { binding: this.workspaceBinding, sourceHash: this.sourceHash, configVersion: this.connectionVersion(),
+          authority: this.planConversationAuthority(), config: this.config, repos: this.repos };
+      },
+      owner: agent => this.captureOwnerInput(agent), isLocalOwner: agent => this.toolAuthority.roleFor(agent) === 'local-robot',
+      identity: channel => this.workspaceSources.access.identity(channel), gate: this.gate, workspace: this.executions, preferences: this.workspacePreferences,
+      applications: this.applicationAccess, sources: this.workspaceSources.registry, plans: this.taskPlans,
     });
     this.planConversation = new PlanConversation({ plans: this.taskPlans,
       guidedMorning: (id, sessionId) => this.setupConversation.guidedMorning(id, sessionId),
@@ -1160,8 +835,8 @@ export class PaRuntime {
       sourceAuthority: async source => {
         if (source.kind !== 'weixin') return this.planConversationAuthority();
         if (!source.remoteIdentity) throw new Error('微信计划操作缺少可信入口身份。');
-        const binding = await this.weixin.assertActive(source.remoteIdentity.sessionId);
-        if (!sameWeixinIdentity(weixinIdentity(binding), source.remoteIdentity)) throw new Error('微信计划操作的原身份已改变。');
+        const binding = await this.weixin.matchActiveRecipient(source.remoteIdentity.sessionId, source.remoteIdentity);
+        if (!binding) throw new Error('微信计划操作的原身份已改变。');
         return this.planConversationAuthority(binding.session_id);
       },
       businessResult: row => this.remotePlanResult(row),
@@ -1178,14 +853,19 @@ export class PaRuntime {
       // #315: a stand-in row goes to the configured Feishu owner, the recipient `ownerNotification` uses;
       // the row's own pre-send check resolves the live identity.
       fallbackTarget: async () => this.config?.ownerOpenId ?? null });
-    this.runHistory = new RunHistory({ context: planContext, skills: this.skillRuns, receipts: this.operationReceipts,
+    this.runHistory = new RunHistory({ context: planContext, skills: this.skillRuns, receipts: this.operationReceipts, isMorningTestDelivery, readBoundary: async () => {
+        const [visible, hiddenMaterials] = await Promise.all([this.workspaceSources.registry.visible(),
+          this.dbRef.kind === 'sqlite' ? this.repos?.notes.hiddenMaterials(source => this.mayReadMaterial(source)) : undefined]);
+        return { visible, hiddenMaterials };
+      },
       secretValues: () => [
         ...SECRET_KEYS.map(key => resolveSecret(secretRefs(this.config)[key], this.env, this.secretStore, key)),
         ...Object.entries(this.secretEnv()).filter(([key, value]) => /SECRET|TOKEN|PASSWORD|API_KEY|DSN/i.test(key) && typeof value === 'string').map(([, value]) => value!),
       ] });
     this.env = options.env ?? process.env;
+    this.workspaceStorage = new WorkspaceStorage(options.stateDirectory, () => this.ctx.fs, this.env);
     this.registerBuiltInRoles();
-    this.builtInRoles = this.roles.list();
+    this.roles.captureBuiltIns();
   }
 
   private skillPermissionHash(authorization?: TaskPlanAuthorization): string {
@@ -1197,7 +877,7 @@ export class PaRuntime {
   async planStep(agent: DshAgent, messages: RunInput[], next: () => Promise<{ kind: 'reject' } | { kind: 'enter'; messages: RunInput[] }>) {
     if (this.weixin.remote(agent.id)) {
       try {
-        await this.assertCall(agent);
+        await this.toolAuthority.assertCall(agent);
         for (const message of messages) {
           if (message.source?.kind === 'agent-instructions') continue;
           if (message.source?.kind === 'user' && typeof message.source.rpcId === 'string') {
@@ -1264,14 +944,14 @@ export class PaRuntime {
         return [key, handler];
       }));
       this.roles.register({ id, name, persona: SKILL_SOURCED_PERSONA_PLACEHOLDER,
-        brief: WORKER_PROMPTS[id].brief, available: true, actions: bound });
+        brief: WORKER_CONTRACTS[id].brief, available: true, actions: bound });
     };
     register('tasks', '待办管理', {
       task_create: async (args, item, guard) => this.taskLifecycle.create(item, args, guard),
-      task_update: async (args, item, guard) => this.sourceTodoWrites.write(item, 'update', args, guard),
-      task_complete: async (args, item, guard) => this.sourceTodoWrites.write(item, 'complete', args, guard),
-      task_get: async args => this.sourceTodo.get(args),
-      task_cancel: async (args, item) => this.sourceTodoWrites.write(item, 'cancel', args),
+      task_update: async (args, item, guard) => this.workspaceSources.todoWrites.write(item, 'update', args, guard),
+      task_complete: async (args, item, guard) => this.workspaceSources.todoWrites.write(item, 'complete', args, guard),
+      task_get: async args => this.workspaceSources.todos.get(args),
+      task_cancel: async (args, item) => this.workspaceSources.todoWrites.write(item, 'cancel', args),
       task_list: async (args, _item, guard) => this.taskList(args, guard),
       project_create: async (args, item) => this.projectCreate(item, args),
       project_adopt: async (args, item) => this.projectAdopt(item, args),
@@ -1288,9 +968,9 @@ export class PaRuntime {
       waiting_control: async args => this.waitingFollowups.control(args),
     });
     register('memo', '备忘整理', {
-      memo_save: async (args, item) => this.saveMemo(item, args),
-      minutes_build: async (args, item) => this.minutesBuild(item, args),
-      minutes_adopt_actions: async (args, item) => this.minutesAdoptActions(item, args),
+      memo_save: async (args, item) => this.materialActions.saveMemo(item, args),
+      minutes_build: async (args, item) => this.minutesActions.build(item, args),
+      minutes_adopt_actions: async (args, item) => this.minutesActions.adopt(item, args),
       memo_find: async args => {
         const memos = await this.repos!.memos.search({
           topic: args.topic ? text(args.topic, 200) : undefined,
@@ -1325,7 +1005,7 @@ export class PaRuntime {
         if (!this.config?.extraBusinessSkills.includes(name)) {
           throw new Error(`任务 skill ${name || '（未指定）'} 未在 extraBusinessSkills 放行面内；请在 AGENTS.md 配置后重试。`);
         }
-        const resolved = (await this.selectedWorkSkill(item))!;
+        const resolved = (await this.workerLaunch.selectedSkill(item))!;
         return { skill: resolved.name, track: 'agent' as const, content: resolved.content, message: '按上述任务指令执行，完成后汇报（含完成标准核对）；工具面以白名单为准，越权项如实报拒因。' };
       },
     });
@@ -1335,17 +1015,17 @@ export class PaRuntime {
       ...this.planningActions,
     });
     register('calendar', '日程编排', {
-      calendar_sources: async () => this.sourceRegistry.list(),
-      accepted_item_evidence: (_args, item) => this.workerPlanEvidence(item),
+      calendar_sources: async () => this.workspaceSources.registry.list(),
+      accepted_item_evidence: (_args, item) => this.workerActions.workerPlanEvidence(item),
       ...this.planningActions,
       focus_update: (args, item) => this.planningResult(this.workPlanning.updateFocus(args, item)),
       daily_plan_confirm: (args, item) => this.planningResult(this.confirmPlanningObject(args, item)),
-      calendar_query: async args => this.sourceCalendar.query(args),
+      calendar_query: this.workspaceSources.calendar.workQuery,
       calendar_busy: async args => this.calendarBusy(args),
       calendar_create: async (args, item, guard) => this.calendarWrite(item, 'create', args, guard?.operationId, guard),
       calendar_update: async (args, item, guard) => this.calendarWrite(item, 'update', args, guard?.operationId, guard),
       calendar_cancel: async (args, item, guard) => this.calendarWrite(item, 'cancel', args, guard?.operationId, guard),
-      calendar_reminders: async (args, item, guard) => this.sourceCalendarWrites.write(item, 'reminders', args, guard?.operationId, guard),
+      calendar_reminders: async (args, item, guard) => this.workspaceSources.calendarWrites.write(item, 'reminders', args, guard?.operationId, guard),
       meeting_schedule: async (args, item) => this.meetingSchedule(item, args),
       plan_today: () => this.digest.planToday(),
       meeting_prep_enable: async args => this.meetingPrepEnable(args),
@@ -1370,57 +1050,22 @@ export class PaRuntime {
     });
     register('handwriting', '手写笔记', {
       note_submit: async (args, item) => this.handwriting.noteSubmit(item, args),
-      note_adopt_actions: async (args, item) => this.noteAdoptActions(item, args),
-      notes_search: async args => this.notesSearch(args),
+      note_adopt_actions: async (args, item) => this.materialActions.adopt(item, args),
+      notes_search: async args => this.materialActions.search(args),
     });
   }
 
   /** Validate and persist the complete catalogue before making it effective. */
   async registerRole(definition: WorkerRoleDefinition, actionNames: readonly string[] = []): Promise<void> {
-    return this.executions.run(async () => {
-      return this.gate('roles', async () => {
-        if (!this.workspace) throw new Error('请先绑定工作区，再注册角色。');
-        if (this.roles.hasRegistered(definition.id)) throw new Error(`角色已注册：${definition.id}。`);
-        const candidate = new RoleRegistry();
-        for (const role of this.roles.list()) candidate.register(role);
-        candidate.register({ ...definition, actions: { ...definition.actions, ...this.roleActions(actionNames) } });
-        const declared = candidate.list().filter(role => !this.builtInRoles.some(builtin => builtin.id === role.id));
-        for (const role of declared) this.roleActions(Object.keys(role.actions));
-        await replaceRuntimeJson(join(this.workspace.statePath, '.24pa', 'roles.json'), declared.map(role => ({
-          id: role.id, name: role.name, persona: role.persona, brief: role.brief, available: role.available, actionNames: Object.keys(role.actions),
-        })));
-        this.roles.replace(candidate.list());
-      });
-    });
-  }
-
-  private roleActions(names: readonly string[]): Record<string, WorkerActionHandler> {
-    return Object.fromEntries(names.map(name => {
-      const handler = this.builtInActions[name];
-      if (!handler) throw new Error(`未提供该动作实现：${name}。`);
-      return [name, handler];
+    return this.executions.run(() => this.gate('roles', async () => {
+      const workspace = this.workspace;
+      if (!workspace) throw new Error('请先绑定工作区，再注册角色。');
+      await this.roles.registerDeclared(definition, actionNames, rows => this.workspaceStorage.saveRoles(workspace.statePath, rows));
     }));
   }
 
-  private async prepareRoles(path: string): Promise<WorkerRoleDefinition[]> {
-    const candidate = new RoleRegistry();
-    for (const role of this.builtInRoles) candidate.register(role);
-    let source: string;
-    try { source = await readFile(join(path, '.24pa', 'roles.json'), 'utf8'); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return candidate.list(); throw error; }
-    const declared = JSON.parse(source);
-    if (!Array.isArray(declared)) throw new Error('工作区角色目录必须为数组。');
-    for (const role of declared) {
-      if (candidate.hasRegistered(role.id)) throw new Error(`工作区角色重复或覆盖内置角色：${role.id}。`);
-      candidate.register({ ...role, actions: this.roleActions(Array.isArray(role.actionNames) ? role.actionNames : []) });
-    }
-    return candidate.list();
-  }
-
   registerRoleActions(roleId: string, actionNames: readonly string[]): void {
-    const role = this.roles.get(roleId);
-    if (!role) throw new Error(`角色未注册：${roleId}。`);
-    this.roles.register({ ...role, actions: { ...role.actions, ...this.roleActions(actionNames) } });
+    this.roles.registerActions(roleId, actionNames);
   }
 
   /** Panel queries hold the same workspace as asynchronous business entries. */
@@ -1455,7 +1100,7 @@ export class PaRuntime {
       return;
     }
     const explicit = this.options.workspacePath;
-    const saved = await this.readSavedWorkspace().catch(error => {
+    const saved = await this.workspaceStorage.readRecord().catch(error => {
       this.configError = `读取工作区记录失败，请核对原目录：${(error as Error).message}`;
       return undefined;
     });
@@ -1471,9 +1116,9 @@ export class PaRuntime {
       await this.bind(explicit, true);
     } else if (saved !== undefined) {
       try {
-        if (saved) await this.switchWorkspace(() => this.recoverWorkspace(saved.path, saved.preparing));
+        if (saved) await this.switchWorkspace(() => this.workspaceStorage.recover(saved.path, saved.preparing));
         else {
-          this.firstSetup = { directory: dirname(resolve(this.options.stateDirectory)), token: randomUUID() };
+          this.firstSetup = { directory: this.workspaceStorage.parent, token: randomUUID() };
           this.configError = '尚未选择24私助工作区目录；请在「24私助工作区」面板绑定。';
         }
       } catch (error) {
@@ -1526,51 +1171,6 @@ export class PaRuntime {
     return this.firstSetup ? 'new' : 'recovery';
   }
 
-  private async readSavedWorkspace(): Promise<{ path: string; preparing?: string } | null> {
-    const file = join(this.options.stateDirectory, 'workspace.json');
-    // A dangling link or an unreadable record is a recovery case, never a fresh start.
-    const entry = await lstat(file).catch(error => {
-      if (error.code === 'ENOENT') return null;
-      throw error;
-    });
-    if (!entry) return null;
-    const saved = JSON.parse(await readFile(file, 'utf8'));
-    if (typeof saved?.path !== 'string' || !isAbsolute(saved.path)) throw new Error('工作区发现记录无效。');
-    if (saved.preparing !== undefined && typeof saved.preparing !== 'string') throw new Error('工作区准备记录无效。');
-    return saved;
-  }
-
-  private async setupDirectoryId(path: string): Promise<string> {
-    const info = await lstat(path, { bigint: true });
-    if (!info.isDirectory() || dirname(path) !== dirname(resolve(this.options.stateDirectory)) || !/^24pa-workspace-[a-zA-Z0-9]{6}$/.test(basename(path))) {
-      throw new Error('无法确认首次创建的文件夹，请核对工作区。');
-    }
-    return `${info.dev}:${info.ino}:${info.birthtimeNs}`;
-  }
-
-  private async recoverWorkspace(path: string, preparing?: string): Promise<{ path: string; initialize: false }> {
-    if (preparing !== undefined) {
-      // Only the same, owner-confirmed directory can resume an interrupted setup.
-      // Never recreate a missing directory or put a template over existing data.
-      if (await this.setupDirectoryId(path) !== preparing) throw new Error('首次创建的文件夹已变更，请核对工作区。');
-      if (!(await readdir(path)).length) await this.createWorkspaceTemplate(path);
-    } else {
-      if (!isAbsolute(path) || !(await stat(join(path, 'AGENTS.md')).catch(() => null))?.isFile()) {
-        throw new Error('找不到原工作区的设置文件，请先恢复原文件夹或选择正确的文件夹。');
-      }
-      // Normal SQLite open and identity lookup may create missing files. Do not
-      // invoke them during recovery unless both pieces of the old ledger exist.
-      const { config } = await readWorkspaceConfiguration(path);
-      if (config.storage === 'sqlite') {
-        const db = await stat(join(path, 'data', 'pa24.db')).catch(() => null);
-        const identity = await readFile(join(path, '.24pa', 'ledger-identity.json'), 'utf8').catch(() => '');
-        if (!db?.isFile() || db.size === 0 || !identity) throw new Error('找不到原账本或身份记录，请从同一份备份恢复完整的工作区。');
-        parseWorkspaceIdentity(identity);
-      }
-    }
-    return { path, initialize: false };
-  }
-
   async stop(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
@@ -1580,30 +1180,16 @@ export class PaRuntime {
     this.lifetime.abort();
     try {
       await this.workLifecycle.idle();
-      await this.retireWorkers();
+      await this.workerLaunch.retire(this.workItemByChild.values());
     } finally {
       await this.cleanup();
     }
   }
 
-  /** Native execution can outlive a stopped business row. Keep its parent
-   * until the host confirms retirement, including uncertain start outcomes. */
-  private async retireWorkers(): Promise<void> {
-    const parents = new Set(this.workerParents);
-    for (const item of this.workItemByChild.values()) parents.add(item.parent_session_id);
-    const agents: DshAgent[] = [];
-    for (const id of parents) {
-      const resolved = await this.ctx.sessionController.resolveAgent(id).catch(() => null);
-      if (resolved && !('error' in resolved)) agents.push(resolved.agent);
-    }
-    if (agents.length) await this.executions.detached(() => this.ctx.subagents.drainDescendants(agents));
-    this.workerParents.clear();
-  }
-
   /** Release every acquired resource; safe to call again after a late start(). */
   private async cleanup(): Promise<void> {
     await this.executions.close();
-    this.skillRuns.dispose(); this.workerRuns.dispose(); this.woken.clear();
+    this.skillRuns.dispose(); this.workerRuns.dispose(); this.workerLaunch.clearWakes();
     await this.inboxLifecycle.stop();
     await this.workLifecycle.idle();
     await this.digest.pause();
@@ -1641,7 +1227,7 @@ export class PaRuntime {
     for (const workItemId of await this.repos!.workerRuns.unreadWork()) {
       const item = await this.repos!.workItems.get(workItemId);
       // How the work ended is on the record of its own active run: finished, or out of time where only the run says so.
-      if (item) await this.releaseUnread(item, await this.repos!.workerRuns.stoppedByTime(workItemId) ? 'timed_out' : 'ended')
+      if (item) await this.routingFor()?.releaseUnread(item, await this.repos!.workerRuns.stoppedByTime(workItemId) ? 'timed_out' : 'ended')
         .catch(error => console.warn(`[pa24] 未读补充退回重评未完成（${workItemId}）：${(error as Error).message}`));
     }
     // Work whose submit was never claimed (#351) was not asked of the host: the recoveries below have nothing
@@ -1651,7 +1237,7 @@ export class PaRuntime {
     await this.modelBudgets.recover();
     await this.skillRuns.recover(new Set(unsubmitted.map(item => item.id)));
     await admission?.startClaimed(unsubmitted);
-    await this.reconcileWeixinInputs();
+    await this.weixinEntry.reconcile();
   }
 
   /** After a restart, re-attach the in-memory role map from the durable ledger. */
@@ -1669,8 +1255,8 @@ export class PaRuntime {
       }
       // A stale registry entry must never manufacture a replacement for lost data.
       if (this.setupState === 'recovery') {
-        const saved = await this.readSavedWorkspace().catch(() => null);
-        return this.recoverWorkspace(path, saved?.path === path ? saved.preparing : undefined);
+        const saved = await this.workspaceStorage.readRecord().catch(() => null);
+        return this.workspaceStorage.recover(path, saved?.path === path ? saved.preparing : undefined);
       }
       return { path, initialize };
     });
@@ -1682,43 +1268,16 @@ export class PaRuntime {
       if (this.setupState !== 'new' || !setup || setup.token !== token) throw new Error('新建工作区的确认已失效，请刷新后查看当前工作区。');
       this.firstSetup = null;
       this.configError = '工作区记录已变化，请核对原目录后重新绑定。';
-      if (await this.readSavedWorkspace()) throw new Error(this.configError);
+      if (await this.workspaceStorage.readRecord()) throw new Error(this.configError);
 
-      const path = await this.prepareFirstWorkspace(setup);
+      const path = await this.workspaceStorage.createFirst(setup.directory, created => {
+        this.configError = `工作区初始化未完成，请核对已创建的目录：${created}`;
+      }, () => {
+        this.firstSetup = { ...setup, token: randomUUID() };
+        this.configError = '尚未创建工作区，请刷新后重试。';
+      });
       return { path, initialize: false };
     });
-  }
-
-  private async prepareFirstWorkspace(setup: NonNullable<PaRuntime['firstSetup']>): Promise<string> {
-    const record = join(this.options.stateDirectory, 'workspace.json');
-    let path: string | undefined;
-    let reserved = false;
-    try {
-      // The state directory is backed up in full. Reserve its new sibling
-      // before writing any data, so even an incomplete workspace is findable.
-      path = await mkdtemp(join(setup.directory, '24pa-workspace-'));
-      this.configError = `工作区初始化未完成，请核对已创建的目录：${path}`;
-      await createRuntimeJson(record, { path, preparing: await this.setupDirectoryId(path) });
-      reserved = true;
-      await this.createWorkspaceTemplate(path);
-      return path;
-    } catch (error) {
-      // rmdir can only remove our empty directory. Keep all partial data and
-      // any other discovery record. Only offer retry after checking the disk.
-      if (!path || await rmdir(path).then(() => true, () => false)) {
-        if (reserved && (await this.readSavedWorkspace())?.path === path) await rm(record);
-        if (!await this.readSavedWorkspace()) {
-          this.firstSetup = { ...setup, token: randomUUID() };
-          this.configError = '尚未创建工作区，请刷新后重试。';
-        }
-      }
-      throw error;
-    }
-  }
-
-  private async createWorkspaceTemplate(path: string): Promise<void> {
-    const target = await this.ctx.fs.resolve(join(path, 'AGENTS.md'));
-    await this.ctx.fs.writeText(target, template(), { kind: 'createIfAbsent' }, undefined, { mode: 'workspace-write', workspaceRoot: path });
   }
 
   private async switchWorkspace(select: () => Promise<{ path: string; initialize: boolean }>): Promise<void> {
@@ -1747,26 +1306,20 @@ export class PaRuntime {
   }
 
   private async activateWorkspace(path: string, initialize: boolean, resume: Array<() => Promise<void>>): Promise<void> {
-    if (!isAbsolute(path)) throw new Error('工作区必须是服务器上的绝对目录。');
-    const real = await realpath(await (initialize ? mkdir(path, { recursive: true }).then(() => path) : path));
-    if (!(await stat(real)).isDirectory()) throw new Error('请选择目录。');
+    const real = await this.workspaceStorage.directory(path, initialize);
     // Switching the bound workspace while work is in flight would orphan the
     // running ledger; require the operator to finish or stop first.
     if (this.workspace && (await this.hasActiveWork())) {
       throw new Error('有进行中的事项；请先完成或停止，再切换工作区。');
     }
 
-    await assertLiveWorkspace(real);
-    const agentsMd = join(real, 'AGENTS.md');
-    if (initialize && !(await stat(agentsMd).catch(() => null))) {
-      await this.createWorkspaceTemplate(real);
-    }
+    await this.workspaceStorage.prepareDirectory(real, initialize);
     // Prepare with target-owned configuration and credentials. Nothing active
     // is stopped or replaced until all fallible preparation has succeeded.
     const candidate = await readWorkspaceConfiguration(real);
-    const candidateRoles = await this.prepareRoles(real);
-    const { db, postgresDsn } = await this.openDatabaseFor(real, candidate);
-    const repos = createRepos(db, this.sourceRegistry);
+    const candidateRoles = this.roles.prepare(await this.workspaceStorage.readRoles(real));
+    const { db, postgresDsn } = await this.workspaceStorage.open(real, candidate);
+    const repos = createRepos(db, this.workspaceSources.registry);
     // Keep notices and interrupted inputs on the target ledger, even before the target is active.
     const recoverInterrupted = (retained?: ReadonlySet<string>) => InboxLifecycle.recover(repos.inbox, row => this.turnTookWork(row, db, repos), async (row, taken) => {
       await repos.outbox.enqueue({
@@ -1786,7 +1339,7 @@ export class PaRuntime {
       await repos.waiting.retireLegacyNotifications();
       await repos.sources.synchronize(effectiveSources(candidate.config));
       const saved = await repos.workspaceState.get(real);
-      backupWorkspaceId = parseWorkspaceIdentity(await readFile(join(real, '.24pa/ledger-identity.json'), 'utf8'));
+      backupWorkspaceId = await this.workspaceStorage.workspaceId(real);
       next = {
         routing: !!this.routingMode(backupWorkspaceId, db.kind),
         workspace: { ...await this.ctx.workspaceRegistry.create(real, '24私助'), statePath: real },
@@ -1811,9 +1364,9 @@ export class PaRuntime {
       await this.workLifecycle.idle();
       if (this.workspace && (await this.hasActiveWork())) throw new Error('有进行中的事项；请先完成或停止，再切换工作区。');
       if (this.closed) throw new Error('24私助已停止。');
-      await this.retireWorkers();
+      await this.workerLaunch.retire(this.workItemByChild.values());
       await this.weixin.stop();
-      await replaceRuntimeJson(join(this.options.stateDirectory, 'workspace.json'), { path: real });
+      await this.workspaceStorage.remember(real);
     } catch (error) {
       connection?.cancel();
       await connection?.transport?.close().catch(() => { });
@@ -1842,9 +1395,9 @@ export class PaRuntime {
     this.transportError = connection.error;
     connection.activate();
     this.memory = new MemoryStore(real, this.ctx);
-    this.diagnostics = null;
+    this.connectionDiagnostics.forgetFeishu();
     this.accessAccountChanged();
-    this.extraToolResolution = next.extraToolResolution ?? null;
+    this.toolAuthority.extra = next.extraToolResolution ?? null;
     this.roles.replace(candidateRoles);
     await this.workspaceSkills.refreshDispatchable();
     this.workLifecycle.reset();
@@ -1885,31 +1438,6 @@ export class PaRuntime {
     }
   }
 
-  private async openDatabaseFor(workspacePath: string, candidate: WorkspaceConfiguration): Promise<{ db: PaDb; postgresDsn: string | null }> {
-    await assertLiveWorkspace(workspacePath);
-    const probe = candidate.config;
-    // F25: default ledger is a SQLite file in the workspace; PostgreSQL runs
-    // only by explicit workspace choice. No silent fallback either way.
-    let db: PaDb;
-    let postgresDsn: string | null = null;
-    if (probe.storage === 'postgres') {
-      postgresDsn = resolveDsn(probe.pgDsnEnv, secretEnvironment(probe, this.env, candidate.secrets));
-      db = new PaDatabase(postgresDsn);
-    } else {
-      const dataDir = join(workspacePath, 'data');
-      await mkdir(dataDir, { recursive: true });
-      db = new SqliteDb(join(dataDir, 'pa24.db'));
-    }
-    try {
-      await db.check();
-      await db.migrate(await workspaceLedgerIdentity(workspacePath, probe.ownerOpenId));
-    } catch (error) {
-      await db.close().catch(() => { });
-      throw error;
-    }
-    return { db, postgresDsn };
-  }
-
   async loadConfig(): Promise<PaConfig> {
     return this.transition(() => this.loadWorkspaceConfig());
   }
@@ -1920,7 +1448,7 @@ export class PaRuntime {
     const reconnect = this.transportIdentity(this.config, this.secretStore) !== this.transportIdentity(parsed.config, parsed.secrets);
     const connection = reconnect ? await this.prepareTransport(parsed.config, parsed.secrets) : null;
     try {
-      await this.dbRef.migrate(await workspaceLedgerIdentity(this.workspace!.statePath, parsed.config.ownerOpenId));
+      await this.workspaceStorage.migrate(this.dbRef, this.workspace!.statePath, parsed.config.ownerOpenId);
       await this.repos!.sources.synchronize(effectiveSources(parsed.config));
     } catch (error) {
       connection?.cancel();
@@ -1970,66 +1498,6 @@ export class PaRuntime {
   private transportIdentity(config: PaConfig | null, store: SecretStore): string {
     const refs = secretRefs(config);
     return JSON.stringify([config?.mode, resolveSecret(refs.feishuAppId, this.env, store, 'feishuAppId'), resolveSecret(refs.feishuAppSecret, this.env, store, 'feishuAppSecret')]);
-  }
-
-  /**
-   * Workspace prose rules from the bound AGENTS.md, injected as the
-   * `24pa-workspace-rules` system section (order 910). Empty until a
-   * workspace is bound and refreshed by every reload; user rules may only
-   * tighten, never loosen, the built-in safety boundary (A3, ADR-0001).
-   */
-  workspaceRulesSection(): string {
-    return workspaceRulesSection(this.instructions);
-  }
-
-  async reloadWorkspace(): Promise<void> {
-    return this.transition(async () => {
-      const previousHash = this.sourceHash;
-      try {
-        await this.loadWorkspaceConfig();
-      } catch (error) {
-        this.configError = `重载失败（保留当前生效配置）：${(error as Error).message}`;
-        this.sourceHash = previousHash;
-        throw error;
-      }
-    });
-  }
-
-  /**
-   * F33/P60: 参数配置表单保存——以磁盘当前 raw 配置为底合并补丁（防快照过期
-   * 覆盖），先跑完整校验器再原子写回唯一 ```json 块（工作规则区逐字节不变），
-   * 随后走与 reload 相同的装载路径。storage/version 不在表单白名单。
-   */
-  async updateWorkspaceConfig(patch: Record<string, unknown>, expected: string | null | SetupWriteGuard = this.workspaceBinding,
-    sourcesHash?: string, sourceHash?: string, impactVersion?: string): Promise<void> {
-    if (!this.workspace) throw new Error('尚未绑定工作区。');
-    // Existing parameter edits keep their public call signature. Both guided
-    // paths require all three checks plus a fresh read under the transition.
-    const guard = typeof expected === 'object' && expected ? expected : { binding: expected, sourcesHash, sourceHash, impactVersion, verifyTarget: undefined, reserveOwner: undefined };
-    const { sourcesHash: expectedSourcesHash, sourceHash: expectedConfigHash } = guard;
-    return this.transition(async () => {
-      this.assertWorkspaceBinding(guard.binding);
-      await guard.verifyTarget?.();
-      if (!guard.verifyTarget && this.config?.storage === 'sqlite' && this.config.mode === 'demo' && patch.mode === 'feishu'
-          && (!(patch.folderToken ?? this.config.folderToken) || !(patch.tasklistId ?? this.config.tasklistId))) {
-        throw new ConfigError('只接入飞书消息时，请在飞书接入中核对本人账号并确认启用。');
-      }
-      await this.assertConfigurationImpact(patch, [], guard.impactVersion);
-      await writeWorkspaceConfiguration(this.workspace!.statePath, patch, (config, secrets) => this.checkWorkspaceConfiguration(config, secrets), {
-        fs: this.ctx.fs, expectedSourcesHash, expectedConfigHash, reserveOwner: guard.reserveOwner,
-      });
-      try {
-        await this.loadWorkspaceConfig();
-      } catch (error) {
-        this.configError = `表单保存后重载失败（文件已写入，保留旧生效配置）：${(error as Error).message}`;
-        let savedHash: string | null = null;
-        try { savedHash = (await readWorkspaceConfiguration(this.workspace!.statePath)).sourceHash; } catch { }
-        const evidence = { state: savedHash === this.sourceHash ? 'applied' : 'saved_not_applied', savedHash, activeHash: this.sourceHash };
-        const failure = error instanceof Error ? error : new Error(String(error));
-        Object.assign(failure, { code: 'workspace_config_not_applied', evidence });
-        throw failure;
-      }
-    });
   }
 
   // ---- F36: 工作区密钥库 ----------------------------------------------------
@@ -2093,77 +1561,13 @@ export class PaRuntime {
     return secretStatus(this.secretRefs(), this.env, this.secretStore);
   }
 
-  /**
-   * 表单密钥更新：非空字符串＝写入密钥库，空串＝清除该位，缺省＝不动。
-   * 与 AGENTS.md 完全解耦（密钥值永不进配置块）；feishu 凭据变化时重连通道。
-   */
-  async updateWorkspaceSecrets(values: Record<string, unknown>, expectedBinding = this.workspaceBinding, expectedImpactVersion?: string): Promise<void> {
-    if (!this.workspace) throw new Error('尚未绑定工作区。');
-    if (!values || typeof values !== 'object' || Array.isArray(values)) throw new ConfigError('密钥补丁必须是对象。');
-    const unknown = Object.keys(values).filter(k => !(SECRET_KEYS as readonly string[]).includes(k));
-    if (unknown.length) throw new ConfigError(`未知密钥字段：${unknown.join('、')}。`);
-    return this.transition(async () => {
-      this.assertWorkspaceBinding(expectedBinding);
-      await this.assertConfigurationImpact({}, Object.keys(values), expectedImpactVersion);
-      const next: SecretStore = { ...(await readWorkspaceConfiguration(this.workspace!.statePath)).secrets };
-      for (const key of SECRET_KEYS) {
-        if (!(key in values)) continue;
-        const value = values[key];
-        if (typeof value !== 'string') throw new ConfigError(`密钥 ${key} 必须是字符串。`);
-        const trimmed = value.trim();
-        if (trimmed) next[key] = trimmed;
-        else delete next[key];
-      }
-      await this.checkWorkspaceConfiguration(this.config!, next);
-      await writeSecretStore(this.workspace!.statePath, next);
-      try {
-        const reconnect = this.transportIdentity(this.config, this.secretStore) !== this.transportIdentity(this.config, next);
-        const connection = reconnect || (this.config?.mode === 'feishu' && !this.transport) ? await this.prepareTransport(this.config!, next) : null;
-        this.secretStore = next;
-        this.forgetAccessResults(); this.ttsProbeCache = null;
-        if (connection) await this.activateTransport(connection);
-      } catch (error) {
-        throw Object.assign(new Error(`密钥已保存但尚未生效，当前连接保持原状：${this.sanitizeDiagnostic(redactDiagnostic((error as Error).message, Object.values(next)))}`), {
-          code: 'workspace_config_not_applied', evidence: { state: 'saved_not_applied' },
-        });
-      }
-    });
-  }
 
-  /** Read-only and local: no platform checks, model calls or secret values in the response. */
-  async legacyNotificationPlans() {
-    return (await this.repos!.digests.listPlans() as TaskPlanRow[])
-      .filter(plan => !plan.task_config && !plan.recycled_at && !plan.delete_when_idle && plan.status !== 'stopped')
-      .map(plan => ({ id: plan.id, title: plan.title, status: plan.status, voice: plan.voice }));
-  }
-
-  async configurationImpact(patch: Record<string, unknown>, secretKeys: string[], binding: string) {
-    this.assertWorkspaceBinding(binding);
-    if (!this.workspace || !this.config || !this.repos) throw new Error('尚未绑定工作区。');
-    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new ConfigError('配置补丁必须是对象。');
-    if (!Array.isArray(secretKeys) || secretKeys.some(key => !(SECRET_KEYS as readonly string[]).includes(key))) throw new ConfigError('未知密钥字段。');
-    const current = await readWorkspaceConfiguration(this.workspace.statePath);
-    // Parameter/source saves reload the merged disk config; secret saves only apply
-    // the secret store against the active config. Include previously saved differences.
-    const next = secretKeys.length ? this.config : validateConfig(mergeWorkspaceConfiguration({ ...current.config }, patch));
-    const pendingSecrets = SECRET_KEYS.filter(key => !isDeepStrictEqual(current.secrets[key], this.secretStore[key]));
-    const pendingSavedChanges = pendingSecrets.length > 0 || !secretKeys.length && !isDeepStrictEqual(current.config, this.config);
-    const kinds = configurationImpactKinds(this.config, { ...next, sources: effectiveSources(next) }, [...new Set([...secretKeys, ...pendingSecrets])]);
-    const impacts = kinds.identity ? await this.repos.health.impacts() : null;
-    const activeWork = kinds.identity ? await this.hasActiveWork() : null;
-    const legacyDelivery = next.notifyChannel !== this.config.notifyChannel
-      ? await this.legacyNotificationPlans() : [];
-    // A per-runtime salt keeps the receipt opaque even when a credential has low entropy.
-    // It covers the actual editing inputs and both disk and active versions.
-    const version = hash(JSON.stringify([this.configurationEditKey, binding, current.sourceHash, this.sourceHash,
-      current.secrets, this.secretStore, SECRET_KEYS.map(key => this.secretValue(key)), patch, [...secretKeys].sort(), kinds, impacts, activeWork, legacyDelivery]));
-    return { workspaceBinding: binding, version, kinds, impacts, activeWork, legacyDelivery, pendingSavedChanges, storage: this.config.storage };
-  }
-
-  private async assertConfigurationImpact(patch: Record<string, unknown>, keys: string[], expected?: string): Promise<void> {
-    if (!expected) return; // Existing non-panel callers retain their authorization and checks.
-    const current = await this.configurationImpact(patch, keys, this.workspaceBinding!);
-    if (current.version !== expected) throw new ConfigError('配置或变更影响已变化，请核对更新后的说明再保存；当前输入保留，尚未写入。');
+  private async activateSecrets(next: SecretStore): Promise<void> {
+    const reconnect = this.transportIdentity(this.config, this.secretStore) !== this.transportIdentity(this.config, next);
+    const connection = reconnect || (this.config?.mode === 'feishu' && !this.transport) ? await this.prepareTransport(this.config!, next) : null;
+    this.secretStore = next;
+    this.forgetAccessResults(); this.ttsProbeCache = null;
+    if (connection) await this.activateTransport(connection);
   }
 
   private async hasActiveWork(): Promise<boolean> {
@@ -2273,12 +1677,6 @@ export class PaRuntime {
     return target[key];
   }
 
-  /** Agent creation during preparation must use that agent's workspace config. */
-  configFor(agent: DshAgent): PaConfig | null {
-    const pending = this.preparingWorkspace;
-    return pending && agent.session.header.cwd === pending.workspace.statePath && [pending.accessSessionId, pending.localSessionId].includes(agent.id) ? pending.config : this.config;
-  }
-
   /** Re-settles one own session of the active workspace; a replaced session is recorded and the owner is told. */
   private async createOwnedSession(kind: 'feishu' | 'local'): Promise<string> {
     const key = kind === 'feishu' ? 'accessSessionId' : 'localSessionId', previous = this[key]!;
@@ -2319,151 +1717,62 @@ export class PaRuntime {
     }));
   }
 
-  /** Tool construction may precede activation; this never authorizes business calls. */
-  roleForToolMount(agent: DshAgent | undefined): RuntimeRole {
-    if (agent && this.weixin.remote(agent.id)) return 'weixin-access';
-    const pending = this.preparingWorkspace;
-    if (agent && pending && agent.session.header.cwd === pending.workspace.statePath) {
-      if (agent.id === pending.accessSessionId) return 'feishu-access';
-      if (agent.id === pending.localSessionId && !agent.session.header.parentSession && agent.session.header.origin !== 'subagent') return 'local-robot';
-    }
-    return this.roleFor(agent);
-  }
-
-  /** Freeze the same tool set that the host can show the Worker. A missing mandate must never expose memory. */
-  private async workerTools(item: WorkItemRow) {
-    const current = [...ROLE_TOOLS.worker!, ...(this.roles.get(item.role)?.tools ?? [])];
-    if (!item.decision_id) return current;
-    const execution = (await this.repos?.workMandates.forWork(item.id))?.snapshot.execution;
-    const pinned = execution?.kind === 'role' ? execution.tools : evidenceTools;
-    return current.filter(tool => pinned.includes(tool));
-  }
-
-  /** A business Worker may later be continued from WeChat without changing
-   * its native Agent, parent or reply target. Enforce its role from creation. */
-  businessToolPolicy(agent: DshAgent | undefined): BusinessToolPolicy | null {
-    if (!agent) return null;
-    if (this.weixin.remote(agent.id)) return { allow: [...ROLE_TOOLS['weixin-access']!, ...this.routerEntryTools('weixin-access', agent)], active: this.roleFor(agent) === 'weixin-access' };
-    const item = this.workItemByChild.get(agent.id);
-    if (item && item.execution_mode !== 'skill') return {
-      allow: [...ROLE_TOOLS.worker!, ...(this.roles.get(item.role)?.tools ?? [])], active: this.roleFor(agent) === 'worker',
-      ...(item.decision_id ? { pinnedTools: () => this.workerTools(item) } : {}),
-    };
-    const parent = agent.session.header.parentSession;
-    const parentId = typeof parent === 'string' ? parent : parent?.id;
-    // An unregistered child has no business authority, even if a Host plugin
-    // tries to treat it as another Team Lead.
-    return parentId && this.weixin.remote(parentId) ? { allow: [], active: false } : null;
-  }
-
-  /** Business access belongs exclusively to the currently activated workspace. */
-  roleFor(agent: DshAgent | undefined): RuntimeRole {
-    if (!agent || !this.workspace || agent.session.header.cwd !== this.workspace.statePath) return null;
-    const remote = this.weixin.remote(agent.id);
-    if (remote) return remote.workspace_id === this.backupWorkspaceId && remote.state === 'active' && remote.enabled ? 'weixin-access' : null;
-    if (agent.id === this.accessSessionId) return 'feishu-access';
-    if (this.workItemByChild.has(agent.id)) return 'worker';
-    const header = agent.session.header;
-    const isTopLevel = !header.parentSession && header.origin !== 'subagent';
-    if (!isTopLevel) return null;
-    const preset = this.ctx.agentPresets?.composedPreset(agent.ctx as DshContext) ?? header.agentPreset;
-    if (preset === 'pa24') return 'local-robot';
-    return null;
-  }
-  /** A mounted tool is not a lasting grant. Remote binding is checked on every call. */
-  async assertCall(agent: DshAgent | undefined): Promise<void> {
-    if (!agent || !this.weixin.remote(agent.id)) return;
-    await this.weixin.assertActive(agent.id);
-    if (agent.session.header.cwd !== this.workspace?.statePath || agent.session.header.parentSession ||
-      (this.ctx.agentPresets?.composedPreset(agent.ctx as DshContext) ?? agent.session.header.agentPreset) !== 'pa24') throw new Error('微信会话身份或预设已改变。');
-  }
-
-  /** Whether a subagent provider currently resolves (F18): an absent provider bundle leaves its extras unmounted. */
-  providerAvailable(name: string): boolean {
-    try {
-      return this.ctx.subagents?.getProvider?.(name) != null;
-    } catch {
-      return false;
-    }
-  }
-
-  private extraToolResolution: { requested: string[]; active: string[]; filtered: string[] } | null = null;
-
-  /** Latest extraLocalTools resolution for the local role; surfaced by the health report (F18). */
-  noteExtraToolResolution(resolution: { requested: string[]; active: string[]; filtered: string[] }): void {
-    if (this.preparingWorkspace) { this.preparingWorkspace.extraToolResolution = resolution; return; }
-    this.extraToolResolution = resolution;
-  }
-
   readonly modelBudgets = new ModelBudgets({
+    executions: this.executions,
     host: () => this.ctx,
     context: () => this.repos && this.workspace && this.workspaceBinding && this.config ? { repos: this.repos, path: this.workspace.statePath, binding: this.workspaceBinding,
       config: this.config.budget, timeZone: this.config.timeZone, maxWorkers: this.config.maxWorkers } : null,
     activate: id => this.skillRuns.activateBudget(id), resumeInput: (id, sessionId) => this.skillRuns.resumeBudgetInput(id, sessionId), detached: work => this.executions.detached(work),
   });
-  async releaseBudget(input: Record<string, unknown>) { return this.executions.run(() => this.modelBudgets.grant(input)); }
   private calendarReadScope() {
-    return { registry: this.sourceRegistry, owner: this.config!.ownerOpenId, workspace: this.workspace!.statePath, timeZone: this.config!.timeZone };
+    return { registry: this.workspaceSources.registry, owner: this.config!.ownerOpenId, workspace: this.workspace!.statePath, timeZone: this.config!.timeZone };
   }
   readonly workerRuns = new WorkerRuns({
+    protection: (repos, work) => this.runHistory.protection(repos, work),
     calendarRead: async value => this.dbRef.kind === 'sqlite' ? calendarProof(value, this.calendarReadScope()) : undefined,
     budget: this.modelBudgets,
     lease: work => this.executions.run(work),
     context: () => this.repos && this.workspace && this.workspaceBinding ? { repos: this.repos, path: this.workspace.statePath, binding: this.workspaceBinding } : null,
     allowed: role => this.config?.enabledWorkers.includes(role) === true && !this.closed && !this.workspaceChanging,
+    authorizeTool: async (item, name) => {
+      // pa24_work already records its action-level grant/refusal. A worker
+      // may still report or hand back a supplement after business revocation.
+      if (this.dbRef.kind !== 'sqlite' || name === 'pa24_work' || name === 'pa24_run') return;
+      const current = this.roles.get(item.role);
+      if (!current?.available || !workerRoleTools(current).includes(name)) throw new Error('工具权限已变化。');
+      const workspaceId = (await this.ontologyWorkspace()).workspaceId;
+      const mandate = await this.workerActions.checkWorkOrigin(item, workspaceId);
+      if (mandate && (item.mandate_state !== 'active' || mandate.execution.kind !== 'role' || !mandate.execution.tools.includes(name))) {
+        throw new Error('交办授权已撤回或不包含该工具。');
+      }
+    },
     expire: async id => { await this.workLifecycle.stop(id, 'timed_out'); },
     cancel: async id => { await this.workLifecycle.stop(id); },
+  });
+  private readonly workerLaunch = new WorkerLaunch({
+    host: () => this.ctx, repos: () => this.repos, config: () => this.config, sqlite: () => this.dbRef.kind === 'sqlite',
+    dispatchBasis,
+    signal: () => this.lifetime.signal, detached: task => this.executions.detached(task),
+    roles: this.roles, persona: (role, simple) => this.workspaceSkills.catalog.workerPersona(role, simple),
+    tools: item => this.toolAuthority.workerTools(item), wentOn: id => this.workerRuns.goneOnWith(id),
+    authorize: item => this.workerActions.checkWorkOrigin(item, item.execution_scope!.workspaceId),
   });
   private readonly workItemByChild = new Map<string, WorkItemRow>();
   private readonly workLifecycle = new WorkItemLifecycle({
     repo: () => this.repos!.workItems,
     maxWorkers: () => this.config!.maxWorkers,
     available: () => !!this.repos && !!this.config && !this.closed && !this.workspaceChanging,
-    start: async item => { await this.startWorker(item); },
-    release: (item, end) => this.releaseUnread(item, end),
-    revive: (item, evidence) => this.reviveWorker(item, evidence),
-    resume: async (item, input) => {
-      if (!this.config?.enabledWorkers.includes(item.role)) throw new Error('原职责已撤销启用，不能继续执行。');
-      const selected = await this.selectedWorkSkill(item);
-      if (item.active_worker_run_id) {
-        const run = await this.repos!.workerRuns.current(item.id);
-        if (run && !run.snapshot.execution) {
-          const previous = run.snapshot.fromRunId ? await this.repos!.workerRuns.get(run.snapshot.fromRunId) : null;
-          await this.repos!.workerRuns.freeze(run.id, { resumedInSession: item.child_session_id, fromRunId: previous?.id ?? null,
-            original: previous?.snapshot.execution ?? null, selectedSkill: selected, instruction: input });
-          // A plan check must read the pinned selection again. A previous turn
-          // may contain a now-restricted item, even when another is still visible.
-          if (previous && !await isPlanReadWork(this.repos!, item) && !await hasCalendarReturn(this.repos!, item)) input += '\n\n原执行和核对依据（仅续办未完成项）：\n' + JSON.stringify(await this.repos!.workerRuns.continuation(item.id));
-        }
-      }
-      input += '\n\n沿原交办完成剩余工作；核对原会话和已保存动作，已成功步骤不重做，未知结果先核对。使用 pa24_run progress 报告真实阶段、已完成内容和下一步；缺信息或外部结果时使用 wait。';
-      if (selected) input += `\n\n任务 skill ${selected.name}：\n${selected.content}`;
-      const parent = await this.ctx.sessionController.resolveAgent(item.parent_session_id);
-      if ('error' in parent) throw parent.error;
-      this.workerParents.add(item.parent_session_id);
-      const messageId = await this.executions.detached(() => this.ctx.subagents.sendMessage(parent.agent, item.child_session_id!, [{ type: 'text', text: input },
-        ...(['calendar', 'reminders'].includes(item.role) ? [{ type: 'text', text: workOwnerInputPrompt(item.execution_scope?.ownerInput) }] : []), workExecutionContent(item)], { signal: this.lifetime.signal })).catch(error => { throw Object.assign(error, { outcome: error.outcome ?? 'unknown' }); });
-      return typeof messageId === 'string' ? messageId : undefined;
-    },
-    quiesce: async item => {
-      const child = (this.ctx.get('agents') as AgentRegistry | null)?.get?.(item.child_session_id ?? item.id);
-      if (child?.whenIdle) await child.whenIdle();
-      else if (child) throw new Error('宿主无法确认旧 Worker 已停止，请等待其结束后继续。');
-    },
-    interrupt: async item => {
-      const childId = item.child_session_id ?? item.id;
-      if (await directChild(this.ctx, item.parent_session_id, childId)) {
-        this.ctx.subagents.interrupt(childId, { kind: 'user' });
-        return;
-      }
-      const live = (this.ctx.get('agents') as AgentRegistry | null)?.get?.(childId);
-      if (live || item.active_worker_run_id) throw new Error('原生父子会话关系不符，未执行该子会话操作。');
-    },
+    start: async item => { await this.workerLaunch.start(item); },
+    release: async (item, end) => this.routingFor()?.releaseUnread(item, end),
+    revive: async (item, evidence) => await this.admissionFor()?.reviveWorker(item, evidence) ?? false,
+    resume: (item, input) => this.workerLaunch.resume(item, input),
+    quiesce: item => this.workerLaunch.quiesce(item),
+    interrupt: item => this.workerLaunch.interrupt(item),
     track: item => this.trackWorkItem(item),
     completion: { workspacePath: () => this.workspace!.statePath,
       resolve: async (item, failed) => await calendarReadCompletion(this.repos!, item, failed)
         ?? await todoCompletion(this.repos!, item, failed)
-        ?? await planReadCompletion(this.repos!, item, failed, current => this.readAcceptedEvidence(current)),
+        ?? await planReadCompletion(this.repos!, item, failed, current => this.workerActions.readAcceptedEvidence(current)),
       read: item => new WorkCompletionHistory(this.ctx, async work => (await this.repos!.modelBudget.releases(work.active_worker_run_id ?? ''))
         .filter(row => row.run_id === work.active_worker_run_id && row.work_item_id === work.id && row.session_id === (work.child_session_id ?? work.id) && row.status === 'used' && row.record.consumedAt && row.record.executionId === work.execution_id)
         .map(row => ({ messageId: row.native_message_id, consumedAt: row.record.consumedAt! }))).read(item),
@@ -2573,18 +1882,6 @@ export class PaRuntime {
     });
   }
 
-  wecomCheck(): Promise<WecomDiagnostics> {
-    return this.executions.run(async () => {
-      const result = await this.wecomChannels.wecomCheck();
-      await this.connectionHealth.check(['wecom'], { wecom: result });
-      this.accessAccountChanged();
-      return result;
-    });
-  }
-
-  wecomDiagnosticsSnapshot(): WecomDiagnostics | null {
-    return this.wecomChannels.wecomDiagnosticsSnapshot();
-  }
 
   // ---- access account on the host's Plugins page (#309) ---------------------
 
@@ -2595,8 +1892,8 @@ export class PaRuntime {
 
   /** The read-only check the Plugins page starts: each switched-on channel, one after the other, and nothing else. */
   async checkSwitchedOnAccess(): Promise<void> {
-    if (feishuSwitchedOn(this.config)) await this.checkAccess();
-    if (this.wecomSwitchedOn()) await this.wecomCheck();
+    if (feishuSwitchedOn(this.config)) await this.connectionDiagnostics.verifyFeishu();
+    if (this.wecomSwitchedOn()) await this.connectionDiagnostics.verifyWecom();
   }
 
   private readonly accessAccountListeners = new Set<() => void>();
@@ -2612,7 +1909,7 @@ export class PaRuntime {
 
   /** Neither channel's access result is current any more, the configuration or its secrets having changed. */
   private forgetAccessResults(): void {
-    this.diagnostics = null;
+    this.connectionDiagnostics.forgetFeishu();
     this.forgetWecomAccess();
   }
 
@@ -2628,7 +1925,7 @@ export class PaRuntime {
     if (!this.workspace || !config) return { state: 'unbound' };
     return {
       state: 'reported', mode: config.mode, timeZone: config.timeZone,
-      feishu: feishuSwitchedOn(config) ? feishuAccessReport(this.diagnostics) : null,
+      feishu: feishuSwitchedOn(config) ? feishuAccessReport(this.connectionDiagnostics.diagnostics) : null,
       wecom: this.wecomSwitchedOn() ? wecomAccessReport(this.wecomChannels.wecomDiagnosticsSnapshot()) : null,
     };
   }
@@ -2755,171 +2052,9 @@ export class PaRuntime {
         if (routing) await routing.sweep();
         // Work the entry accepted starts when capacity frees, not only when it was accepted.
         await this.admissionFor()?.pump();
-        await this.reconcileWeixinInputs();
+        await this.weixinEntry.reconcile();
       }
     }).catch(() => { /* Shutdown/transition refuses new leases; native evidence remains recoverable. */ }).finally(() => { this.pollingRuns = false; });
-  }
-
-  private async rejectWeixinReference(row: InboxRow, target: WeixinIdentity) {
-    const error = '无法核对引用、原交办或当前权限。请引用同一微信已收到的结果，或单独写明一个交办编号。';
-    await this.weixin.enqueue(`route-unknown:${row.event_id}`, target, { inboxEventId: row.event_id }, error);
-    await this.repos!.inbox.mark(row.event_id, { status: 'rejected', error });
-  }
-
-  private async processWeixinInbox(row: InboxRow): Promise<void> {
-    const payload = row.payload as WeixinEnvelope;
-    let binding;
-    try { binding = await this.weixin.assertActive(payload.sessionId); }
-    catch {
-      await this.repos!.inbox.mark(row.event_id, { status: 'received', error: '微信绑定已停止，保留消息待原身份恢复。' }); return;
-    }
-    if (!row.binding_generation || row.binding_generation !== binding.generation || !sameWeixinIdentity(payload, weixinIdentity(binding)) ||
-        !payload.nativeId || payload.rejection || !payload.text.trim()) {
-      await this.repos!.inbox.mark(row.event_id, { status: 'rejected', error: '微信清洁收件与当前绑定不符。' }); return;
-    }
-    if (this.db?.kind === 'sqlite' && isWeixinConnectionQuestion(payload)) {
-      const target = weixinIdentity(binding);
-      const prior = await this.repos!.inbox.latestWeixinMessage(binding.generation, row.event_id);
-      const evidence = messageProof(prior, prior ? await this.repos!.outbox.messageReplies(prior.event_id) : [], target);
-      await this.weixin.enqueue(`weixin-connection:${row.event_id}`, target, { inboxEventId: row.event_id }, weixinConnectionAnswer(evidence));
-      await this.repos!.inbox.mark(row.event_id, { status: 'delivered' });
-      return;
-    }
-    if (['/24pa', '/帮助'].includes(payload.text.trim())) {
-      await this.weixin.enqueue(`weixin-help:${row.event_id}`, weixinIdentity(binding), { inboxEventId: row.event_id },
-        '24私助已收到你的消息。你可以用文字交办日程、待办、备忘，查看进度，按事项编号补充、停止或继续，也可以管理晨报、复盘等常用计划。配置、资料审核和投递核对请到电脑端。计划结果可以发到微信：在电脑端为选定计划选择「微信本人（文本）」，只发文本。'
-        + (this.routerPilot ? '你还可以引用原消息追问，或引用待办列表说“把第1条截止改到明天”。找不到原消息时，请写明交办编号。' : ''));
-      await this.repos!.inbox.mark(row.event_id, { status: 'delivered' }); return;
-    }
-    await this.weixin.sessions.ensure(binding, { id: this.workspace!.id, path: this.workspace!.statePath }, false);
-    await this.gate(binding.session_id, async () => {
-      const identity = weixinIdentity(await this.weixin.assertActive(binding.session_id));
-      const routing = this.routerPilot && this.routingFor();
-      if (routing) {
-        const message: OwnerMessage = {
-          row, text: payload.text.trim(), originMessageId: payload.nativeId!,
-          source: { kind: 'weixin', account: identity.accountId, owner: identity.ownerId, generation: identity.generation, originEventId: row.event_id },
-          replyTarget: identity,
-        };
-        const ids = weixinWorkIds(payload.text);
-        if (ids.length) {
-          const item = ids.length === 1 && await this.repos!.workItems.get(ids[0]!);
-          if (!item || !await this.remoteBusinessWork(item, identity.sessionId)) return this.rejectWeixinReference(row, identity);
-        }
-        // An unquoted control request is handled with pa24_jobs. It may
-        // concern an earlier, non-routed work item. No implicit "latest".
-        const control = /(?:查询|查看|进度|状态|停止|暂停|撤回|撤销授权|取消授权)/u.test(payload.text);
-        if (payload.replyTo || (ids.length && !control)) {
-          if (await this.attachReply(message, payload.replyTo, identity)) return;
-        }
-        await routing.receive(message);
-        return;
-      }
-      await this.submitToSession(binding.session_id, `weixin:${row.event_id}`, [{ type: 'text', text: payload.text }], this.config!.timeZone, row.event_id);
-    });
-  }
-
-  async weixinDesktop(input: Record<string, unknown>, action?: string): Promise<unknown> {
-    return this.executions.run(async () => {
-      this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
-      if (!this.localSessionId || !this.repos) throw new Error('电脑端管理会话未就绪。');
-      const read = async () => {
-        const state = await this.weixin.loginState(), generation = typeof input.generation === 'string' ? input.generation : state.binding?.generation;
-        const offset = Number(input.offset ?? 0);
-        if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('页码无效。');
-        const bindings = (await this.repos!.weixin.list()).filter(row => row.workspace_id === this.backupWorkspaceId)
-          .map(({ cursor: _cursor, ...row }) => row);
-        if (generation && !bindings.some(row => row.generation === generation)) throw new Error('微信历史不属于此工作区。');
-        const original = state.binding && this.db?.kind === 'sqlite' ? await this.repos!.inbox.latestWeixinMessage(state.binding.generation) : null;
-        const reply = original && state.binding ? messageProof(original, await this.repos!.outbox.messageReplies(original.event_id), weixinIdentity(state.binding)) : null;
-        return { ...state, bindings, generation, offset, workspaceBinding: this.workspaceBinding, reply,
-          inbox: generation ? await this.repos!.inbox.weixinRows(generation, offset) : [],
-          deliveries: generation ? await this.repos!.outbox.weixinRows(generation, offset) : [] };
-      };
-      if (!action) return read();
-      return this.gate('weixin-desktop', async () => {
-        if (action === 'login') await this.weixin.startLogin();
-        else if (action === 'cancel') this.weixin.cancelLogin();
-        else if (action === 'code') this.weixin.submitCode(String(input.code ?? ''));
-        else if (action === 'preview') {
-          if (typeof input.op !== 'string' || !WEIXIN_BINDING_OPS.includes(input.op as typeof WEIXIN_BINDING_OPS[number])) throw new Error('微信绑定操作无效。');
-          return { ...await this.weixin.preview(input.op as typeof WEIXIN_BINDING_OPS[number]), workspaceBinding: this.workspaceBinding };
-        } else if (action === 'apply') {
-          if (input.confirm !== true) throw new Error('请确认预览中的微信身份与影响。');
-          await this.weixin.apply(String(input.previewId ?? ''));
-          const sessionId = this.weixinEntryId;
-          if (sessionId) await this.gate(sessionId, async () => {
-            await this.routingFor()?.arrangeNext(await this.repos!.triggerEvents.routeKeys(sessionId));
-          });
-          this.inboxLifecycle.dispatch(); void this.kickDispatcher();
-        } else if (action === 'delivery' || action === 'input-close') {
-          const generation = String(input.generation ?? ''), binding = await this.repos!.weixin.get(generation);
-          const evidence = String(input.evidence ?? '').trim(), requestId = String(input.requestId ?? '');
-          if (binding.workspace_id !== this.backupWorkspaceId || input.confirm !== true || !evidence || evidence.length > 2000 || !/^[a-zA-Z0-9-]{16,100}$/.test(requestId)) throw new Error('请核对原微信身份，并填写本人核对依据。');
-          if (action === 'delivery') {
-            if (typeof input.op !== 'string' || !['received', 'retry', 'abandon'].includes(input.op) || !Number.isSafeInteger(input.id) || !Number.isSafeInteger(input.revision)) throw new Error('投递操作或版本无效。');
-            await this.repos!.outbox.review({ id: Number(input.id), revision: Number(input.revision), requestId, actorSessionId: this.localSessionId!,
-              generation, action: input.op as 'received' | 'retry' | 'abandon', evidence });
-          } else {
-            await this.gate(binding.session_id, async () => {
-              if (binding.enabled) throw new Error('先停止微信入口，再核对未结输入。');
-              const row = await this.repos!.inbox.get(String(input.eventId ?? ''));
-              if (!row || row.source !== 'weixin' || row.binding_generation !== generation) throw new Error('原输入身份不符。');
-              const review = () => this.repos!.weixin.reviewInput({ eventId: row.event_id, generation, requestId, actorSessionId: this.localSessionId!, evidence });
-              if (row.status !== 'admitted') return review();
-              const target = row.target_session, request = row.request_id;
-              if (!target || !request) throw new Error('原输入缺少会话或请求编号。');
-              const close = async () => {
-                const current = await this.repos!.inbox.get(row.event_id);
-                if (current?.status !== 'admitted' || current.target_session !== target || current.request_id !== request
-                  || current.binding_generation !== generation) throw new Error('原输入状态或身份已改变。');
-                await this.checkWeixinInputIdle(target, request, binding.session_id);
-                // Commit the owner's decision even when the in-memory reply was lost on restart.
-                await review();
-                await this.inboxLifecycle.complete(target, new Set([request]), async () => {});
-              };
-              if (target === binding.session_id) return close();
-              await this.verifyWeixinChild(row, target, weixinIdentity(binding));
-              await this.gate(target, close);
-            });
-          }
-        } else throw new Error('未知微信管理操作。');
-        return read();
-      });
-    });
-  }
-
-  private async verifyWeixinChild(row: InboxRow, target: string, identity: WeixinIdentity): Promise<void> {
-    const repos = this.repos!, trigger = await repos.triggerEvents.byOrigin('weixin', row.event_id);
-    const work = await repos.workItems.byWorkerSession(target);
-    if (trigger && matchesWeixinInput(this.backupWorkspaceId, identity, trigger, row)
-      && work?.origin === 'weixin' && work.parent_session_id === identity.sessionId && work.child_session_id === target
-      && work.delivery === 'weixin' && isDeepStrictEqual(work.delivery_target, identity)) {
-      for (const link of await repos.triggerDispositions.ofTrigger(trigger.id)) {
-        if (link.kind !== 'decision' || !link.decision_id || link.work_item_id !== work.id) continue;
-        const decision = await repos.routingDecisions.get(link.decision_id);
-        if (decision?.kind === 'attach' && decision.work_item_id === work.id && decision.decision_item_id === link.decision_item_id) return;
-      }
-    }
-    throw new Error('无法核对微信补充与原交办会话的归属。');
-  }
-
-  private async checkWeixinInputIdle(target: string, request: string, entry: string): Promise<void> {
-    let history: DshSession;
-    try { history = await readWeixinSession(this.ctx, target); }
-    catch (error) {
-      // #338: a genuinely absent session cannot run or queue the input.
-      if ((error as Error).name === 'SessionPersistenceNotFoundError' && !this.ctx.sessions.get?.(target)) return;
-      throw error;
-    }
-    const parent = history.header.parentSession, child = target !== entry;
-    if (history.id !== target || history.header.cwd !== this.workspace?.statePath
-      || (typeof parent === 'string' ? parent : parent?.id) !== (child ? entry : undefined)) throw new Error('原会话工作区或父子归属不符。');
-    const host = await this.ctx.sessionController.state?.({ sessionId: target }, this.lifetime.signal);
-    if (!host || host.running || (child ? host.queue?.length || hasQueuedWorkerInput(history)
-      : host.queue?.some(item => item.rpcId === request) || inspectWeixinInput(history, request).state === 'queued')) {
-      throw new Error('原会话仍在运行或排队，请先在原会话取消或完成；不会重复提交。');
-    }
   }
 
   /** Whether the turn that took `row` had taken work from it before the process was lost (#346). Through the
@@ -2941,81 +2076,6 @@ export class PaRuntime {
     return found.rowCount > 0;
   }
 
-  private async reconcileWeixinInputs(sessionId?: string): Promise<void> {
-    const repos = this.repos, workspace = this.workspace;
-    if (!repos || !workspace) return;
-    for (const candidate of await repos.inbox.listAdmitted()) {
-      if (candidate.source !== 'weixin' || !candidate.request_id || !candidate.target_session || sessionId && candidate.target_session !== sessionId) continue;
-      // Share the admission/manual-close gate, then read the current row. A
-      // snapshot taken before the owner closed an input must not revive it.
-      await this.gate(candidate.target_session, async () => {
-        const row = await repos.inbox.get(candidate.event_id);
-        if (!row || row.status !== 'admitted' || !row.request_id || !row.target_session ||
-            row.request_id !== candidate.request_id || row.target_session !== candidate.target_session) return;
-        const trigger = await repos.triggerEvents.byOrigin('weixin', row.event_id);
-        if (trigger && trigger.session_id !== row.target_session) {
-          if (!await weixinSupplementFinished(repos, this.backupWorkspaceId, trigger, row).catch(() => false)) return;
-          this.inboxLifecycle.restore(row);
-          await this.inboxLifecycle.complete(row.target_session, new Set([row.request_id]), async () => {});
-          return;
-        }
-        if (trigger) {
-          try {
-            await recoverWeixinReply({ repos, host: this.ctx, routing: this.routingFor(), workspaceId: this.backupWorkspaceId,
-              cwd: workspace.statePath, inbox: this.inboxLifecycle, weixin: this.weixin }, row, trigger);
-          } catch {
-            await repos.inbox.mark(row.event_id, { status: 'admitted', error: '原微信输入或回执待核对；未重新提交。' },
-              { sessionId: row.target_session, requestId: row.request_id }).catch(() => {});
-          }
-          return;
-        }
-        this.inboxLifecycle.restore(row);
-        try {
-          const envelope = row.payload as WeixinEnvelope, binding = await repos.weixin.get(row.binding_generation!);
-          if (binding.workspace_id !== this.backupWorkspaceId || !sameWeixinIdentity(envelope, weixinIdentity(binding)) || row.target_session !== binding.session_id) throw new Error('原微信输入归属无法核对。');
-          const history = await readWeixinSession(this.ctx, row.target_session);
-          if (history.id !== binding.session_id || history.header.cwd !== workspace.statePath || history.header.parentSession) throw new Error('原微信会话历史归属不符。');
-          const evidence = inspectWeixinInput(history, row.request_id);
-          if (evidence.state === 'complete' || evidence.state === 'canceled') {
-            await this.inboxLifecycle.complete(row.target_session, new Set([row.request_id]), async inboxId => {
-              await this.weixin.enqueue(`weixin-reply:${inboxId}`, weixinIdentity(binding), { inboxEventId: inboxId }, evidence.text);
-            }, evidence.state === 'canceled' ? '原输入已取消，不重复执行。' : undefined);
-          } else {
-            // Follow the adopted input through its durable WorkerRun even when a
-            // continuation reports to the work's original (different) entrance.
-            const results = await repos.workerRuns.ownerInputResults(row.event_id);
-            const complete = results.length > 0 && results.every(result => {
-              const source = result.scope.ownerInput;
-              return result.scope.workspaceId === this.backupWorkspaceId && source?.kind === 'weixin' && source.remoteIdentity &&
-                sameWeixinIdentity(source.remoteIdentity, weixinIdentity(binding)) && result.adopted === 'adopted' &&
-                ['completed', 'failed'].includes(result.status) && !!result.outbox_key;
-            });
-            if (complete) await this.inboxLifecycle.complete(row.target_session, new Set([row.request_id]), async () => {});
-            else if ('reason' in evidence && row.error !== evidence.reason) await repos.inbox.mark(row.event_id, { status: 'admitted', error: evidence.reason });
-          }
-        } catch {
-          const reason = '原微信输入持久记录待核对；未自动重发，请在电脑端核对原交办。';
-          if (row.error !== reason) await repos.inbox.mark(row.event_id, { status: 'admitted', error: reason }).catch(() => {});
-        }
-      });
-    }
-  }
-
-  private async remoteBusinessWork(item: WorkItemRow, sessionId: string): Promise<boolean> {
-    if (await isPlanReadWork(this.repos!, item) || await hasCalendarReturn(this.repos!, item)) return false;
-    if (item.origin === 'weixin' || item.delivery === 'weixin') {
-      const binding = this.weixin.remote(sessionId);
-      if (!binding?.enabled || binding.state !== 'active' || binding.workspace_id !== this.backupWorkspaceId
-        || item.parent_session_id !== sessionId || !item.delivery_target || !sameWeixinIdentity(item.delivery_target, weixinIdentity(binding))) return false;
-    }
-    return item.execution_mode !== 'skill' && !item.id.startsWith('pa24-material-') &&
-      !!this.config?.enabledWorkers.includes(item.role) && !['handwriting', 'minutes', 'digest'].includes(item.role) &&
-      (item.role !== 'skill' || !!item.skill && this.config.extraBusinessSkills.includes(item.skill));
-  }
-  private remoteWorkView(item: WorkItemRow) {
-    return { id: item.id, title: item.title, role: item.role, status: item.status, progress: item.progress,
-      result: item.result, revision: item.revision, createdAt: item.created_at, updatedAt: item.updated_at };
-  }
   private async remotePlanResult(row: TaskPlanRow): Promise<unknown> {
     if (!weixinPlanAllowed(row)) throw new Error('此计划不在微信业务范围内。');
     const recent = await this.repos!.taskPlans.recentRun(row.id);
@@ -3100,8 +2160,8 @@ export class PaRuntime {
     }
     let sessionId = this.accessSessionId!;
     if (remote) {
-      const binding = await this.weixin.assertActive(row.payload.sessionId);
-      if (!this.routerPilot || !sameWeixinIdentity(row.payload, weixinIdentity(binding))) throw new Error('原微信主人或绑定已变化。');
+      const binding = await this.weixin.matchActiveRecipient(row.payload.sessionId, row.payload);
+      if (!this.routerPilot || !binding) throw new Error('原微信主人或绑定已变化。');
       await this.weixin.sessions.ensure(binding, { id: this.workspace!.id, path: this.workspace!.statePath }, false);
       sessionId = binding.session_id;
     }
@@ -3159,17 +2219,31 @@ export class PaRuntime {
       this.admissionInstance = { repos, admission: new RunAdmission({
         db, repos, maxWorkers: () => this.config?.maxWorkers ?? 2, workspacePath: () => this.workspace!.statePath,
         launch: intent => this.launchAccepted(intent),
-        read: intent => this.readLaunch(intent),
+        read: intent => readLaunchEvidence(this.ctx, intent, async runId => {
+          const run = await repos.skillRuns.get(runId);
+          return run ? message => this.skillRuns.ownsRunInput(run, message) : undefined;
+        }),
         canResumeDirect: async item => {
           if (!this.config?.enabledWorkers.includes(item.role) || !this.roles.get(item.role)?.available
             || item.execution_scope?.workspacePath !== this.workspace?.statePath || !await repos.workItems.ownsExecution(item)) return false;
-          await this.checkWorkOrigin(item, item.execution_scope!.workspaceId);
-          await this.selectedWorkSkill(item);
+          await this.workerActions.checkWorkOrigin(item, item.execution_scope!.workspaceId);
+          await this.workerLaunch.selectedSkill(item);
           return directChild(this.ctx, item.parent_session_id, item.child_session_id!);
         },
-        backfilled: (intent, _nativeMessageId, message) => this.launchBackfilled(intent, message),
-        checked: intent => this.launchChecked(intent),
-        unverified: (intent, gaps, reason) => this.launchUnverified(intent, gaps, reason),
+        skillProven: (id, message) => this.skillRuns.launchProven(id, message),
+        reverify: (id, child) => this.workLifecycle.reverify(id, !!this.ctx.sessions.get?.(child)),
+        enabledWorker: role => this.config?.enabledWorkers.includes(role) === true,
+        wake: (item, runId, receipt) => this.workerLaunch.wake(item, runId, receipt),
+        untouched: async item => {
+          const session = await readHostSession(this.ctx, item.child_session_id!);
+          return untouchedWorkerSession(item, session);
+        },
+        restarted: async (previous, next) => {
+          this.workItemByChild.delete(previous.child_session_id ?? previous.id);
+          this.trackWorkItem(next);
+          if (next.status === 'queued') await this.workLifecycle.pump();
+        },
+        track: item => this.trackWorkItem(item),
         startAgainDelayMs: () => this.options.startAgainDelayMs ?? DEFAULT_START_AGAIN_DELAY_MS,
         step: event => this.tell('pa24/start', event),
       }) };
@@ -3190,183 +2264,12 @@ export class PaRuntime {
         if (!run || run.work_item_id !== item.id) return { outcome: 'rejected', reason: '交办没有待启动的 Skill 运行。' };
         return this.skillRuns.startAdmitted(run);
       }
-      const nativeMessageId = await this.startWorker(item);
+      const nativeMessageId = await this.workerLaunch.start(item);
       if (typeof nativeMessageId !== 'string') return { outcome: 'unknown', reason: '宿主没有返回首条输入的消息标识。' };
       return { outcome: 'accepted', nativeMessageId };
     } catch (error) {
       return { outcome: (error as { outcome?: string }).outcome === 'unknown' ? 'unknown' : 'rejected', reason: (error as Error).message };
     }
-  }
-
-  /** What the host's own store kept of the session a start was to make (#351): the session by its id, with the
-   * parent and workspace the run was created for, and the inputs in it that carry the run's own marker. */
-  private async readLaunch(intent: LaunchIntent): Promise<LaunchRead> {
-    const session = await readHostSession(this.ctx, intent.childSessionId);
-    if (!session) return { session: { found: false, matchesRun: false, executionInputs: [] }, messages: {} };
-    const run = intent.executor === 'skill' ? await this.repos!.skillRuns.get(intent.runId) : null;
-    const workerScope = { input: 'start' as const, parentSessionId: intent.parentSessionId };
-    const owns = (message: RunInput): boolean => intent.executor === 'worker'
-      ? isWorkExecutionInput(message, intent.id, workerScope)
-      : !!run && this.skillRuns.ownsRunInput(run, message);
-    const messages: Record<string, unknown> = {};
-    for (const event of session.ownEvents()) {
-      const inputs: RunInput[] = event.type === 'user/message' ? [event.data] : event.type === 'agent/inbox/spliced' ? event.data.inserted ?? [] : [];
-      for (const message of inputs) if (typeof message?.id === 'string' && owns(message)) messages[message.id] = message;
-    }
-    const parent = session.header.parentSession, parentId = typeof parent === 'string' ? parent : parent?.id;
-    return { session: { found: true, executionInputs: Object.keys(messages),
-      matchesRun: session.id === intent.childSessionId && parentId === intent.parentSessionId && session.header.cwd === intent.workspacePath }, messages };
-  }
-
-  /** Starts the work of a Worker's run again because the host will not carry a message to the session of its first
-   *  start (#346; the owner's ruling of 2026-12-10): the record its creator kept of that session is gone. Only
-   *  where that session shows nothing of the run begun in it, and only what the admission says may be repeated. A
-   *  session that began something may have done it, and is left to be checked. */
-  private async startAgainUntouched(item: WorkItemRow): Promise<'again' | 'later' | false> {
-    if (!item.execution_id || !item.parent_session_id) return false;
-    const kept = await readHostSession(this.ctx, item.child_session_id!);
-    const executionId = item.execution_id, parentId = item.parent_session_id;
-    const own = (message: { source?: { kind?: string; senderSessionId?: string }; content?: ContentBlock[] }) =>
-      isWorkExecutionInput(message, executionId, { input: 'start', parentSessionId: parentId });
-    if (!kept || !sessionUntouched(kept.ownEvents(), own)) return false;
-    const again = await this.startAgain(item, executionId, '宿主没有留下发起会话对运行会话的记录，原会话无法接续。');
-    return again === 'waiting' ? 'later' : again;
-  }
-
-  /** Asks the host to go on with a Worker's run a restart found cut short (#346): the session that asked for the
-   * run sends its child one control message, naming the input of the item's execution — which the host already
-   * holds — and carrying no instruction, the way a run waiting for budget is woken. That input is not sent again,
-   * and the wake itself starts no run. Only a run nothing is unknown about and nothing holds back is asked: any
-   * other is left as the lifecycle finds it — save where the host will not carry the wake, and the session of the
-   * first start shows nothing of the run begun in it: that work is started again. True when the run was gone on
-   * with; 'again' when the work was started again as another run; 'later' when that is not decided yet. */
-  private async reviveWorker(item: WorkItemRow, evidence: WorkCompletion): Promise<boolean | 'again' | 'later'> {
-    const repos = this.repos, config = this.config;
-    if (!repos || !config || item.execution_mode !== 'worker' || !item.child_session_id || !item.parent_session_id || !item.execution_id) return false;
-    const childId = item.child_session_id, parentId = item.parent_session_id, executionId = item.execution_id;
-    try {
-      const run = await repos.workerRuns.current(item.id);
-      if (!run || run.status !== 'running' || !config.enabledWorkers.includes(item.role)) return false;
-      // The budget dispatcher owns an outstanding permit, including the lost-receipt window.
-      if (this.dbRef.kind === 'sqlite' && (await repos.modelBudget.releases(run.id)).some(row => row.status === 'ready')) return 'later';
-      const control = await repos.runControls.get(run.id);
-      // A run held back — stopped, out of time, or waiting for budget — goes on by its own way, not this one.
-      if (control && (!canFinishDispatchedStep(control.state) || control.state.blocks.some(block => block.kind === 'budget'))) return false;
-      // A call or a write whose result is not on record is checked first: going on could repeat it.
-      await repos.workItems.assertKnownEffects(item.id, true);
-      // The host kept no session of the run: nothing of it can have run, and there is nothing to go on with. The
-      // work is started again, where nothing else of it is on record.
-      if (neverRan(evidence)) {
-        const again = await this.startAgain(item, executionId, '宿主里没有留下这次运行的原会话。');
-        return again === 'waiting' ? 'later' : again;
-      }
-      // The input the run's completion is verified by: the one of the item's execution, on record as taken. Where
-      // the ledger has no receipt of it and the host's session holds exactly the one, that is the receipt, put on
-      // record on the original run as a claim's own check puts it (#351): the direct path keeps none of a start
-      // it made, and nothing is read from two inputs or from none.
-      const takenInput = async () => (await repos.workerRuns.inputs(run.id)).find(input => input.execution_id === executionId && input.native_message_id);
-      let taken = await takenInput();
-      if (!taken && evidence.kind === 'pending' && evidence.input) {
-        await repos.workerRuns.inputReceipt(executionId, 'received', evidence.input);
-        taken = await takenInput();
-      }
-      if (!taken?.native_message_id) return false;
-      const nativeId = taken.native_message_id;
-      if (!this.woken.has(run.id)) {
-        const parent = await this.ctx.sessionController.resolveAgent(parentId);
-        if ('error' in parent) return false;
-        // The host carries a message to a child only along the record its creator kept of it. Without that record —
-        // lost with the process before it was written — the original session cannot be gone on with: the work is
-        // started again, where nothing of the run began in it.
-        if (!await directChild(this.ctx, parentId, childId)) return this.startAgainUntouched(item);
-        this.woken.add(run.id); this.workerRuns.goneOnWith(run.id);
-        try {
-          await this.executions.detached(() => this.ctx.subagents.sendMessage(parent.agent, childId,
-            [{ type: 'text', text: recoverInputMarker(nativeId) }], { signal: this.lifetime.signal }));
-        } catch (error) { this.woken.delete(run.id); throw error; }
-      }
-      return true;
-    } catch (error) {
-      console.warn(`[pa24] 原运行未能接续，按未接续处理（${item.id}）：${(error as Error).message}`);
-      return false;
-    }
-  }
-
-  /** The ledger now holds the host's acceptance of a first input it had not recorded (#351). What follows the
-   * receipt in the ledger is written with it: the Skill run's own input journal, and the item that waited for
-   * this answer, which goes back to the run it still belongs to. */
-  private async launchBackfilled(intent: LaunchIntent, message: unknown): Promise<void> {
-    const repos = this.repos!;
-    if (intent.executor === 'skill') await this.skillRuns.launchProven(intent.runId, message as RunInput);
-    const item = await repos.workItems.get(intent.workItemId);
-    if (!item || !isCurrentLaunch(item, intent) || !isWaitingForLaunch(item)) return;
-    if (intent.executor === 'skill' && (await repos.skillRuns.get(intent.runId))?.status !== 'running') return;
-    const updated = await repos.workItems.update(item.id, { status: 'running', progress: '启动回执已补记；沿原运行核对采用与结果。' });
-    if (updated) this.trackWorkItem(updated);
-  }
-
-  /** A Worker's first input is on record as taken (#351): its completion is looked at again — as a restart
-   * looks at a run whose session is gone, or as a turn's end does at one still live. */
-  private async launchChecked(intent: LaunchIntent): Promise<void> {
-    const item = await this.repos!.workItems.get(intent.workItemId);
-    if (!item || item.status !== 'running' || intent.executor !== 'worker' || !isCurrentLaunch(item, intent)) return;
-    await this.workLifecycle.reverify(item.id, !!this.ctx.sessions.get?.(intent.childSessionId));
-  }
-
-  /** Starts a Worker's work again where the session of its first start can never go on with (#346; the owner's
-   *  ruling of 2026-12-10): the host kept none, or none it will carry a message to. Only what nothing of can be
-   *  repeated is started again — the admission says which; what is not is decided as it was. 'again' when it
-   *  was: the work then waits for its start as work accepted and not yet started does. 'waiting' when the start
-   *  was claimed too recently to be one the host is not still making: it is looked at again later. */
-  private async startAgain(item: WorkItemRow, launchId: string, reason: string): Promise<'again' | 'waiting' | false> {
-    const again = await this.admissionFor()?.startAgain(item.id, launchId, reason);
-    if (again !== 'waiting' && again) {
-      this.workItemByChild.delete(item.child_session_id ?? item.id);
-      this.trackWorkItem(again);
-      // Where the dispatcher starts work itself, the work is back among the queued: it is started as any queued
-      // work is, now.
-      if (again.status === 'queued') await this.workLifecycle.pump();
-      return 'again';
-    }
-    return again === 'waiting' ? 'waiting' : false;
-  }
-
-  /** Whether the host took a first input cannot be told from what is on record (#351). The item says what is
-   * missing; it is not resent, and nothing is sent on its behalf. It is started again in one case: the host kept
-   * no session for the start, so nothing of it can have run (#346). An item that waits for some other reason
-   * keeps what it says, and has what is missing said after it. */
-  private async launchUnverified(intent: LaunchIntent, gaps: string[], reason: string | null): Promise<void> {
-    const item = await this.repos!.workItems.get(intent.workItemId);
-    if (!item || !['running', 'needs_reconciliation'].includes(item.status) || !isCurrentLaunch(item, intent)) return;
-    const waiting = launchWaitingWords[item.execution_mode === 'skill' ? 'skill' : 'worker'];
-    const missing = gaps.map(gap => LAUNCH_GAPS[gap] ?? gap).join('；'), lack = reason ? `${reason}（${missing}）` : missing;
-    if (item.status === 'needs_reconciliation' && !isWaitingForLaunch(item)) {
-      // Told once, whatever had the item wait first, or though it has said nothing yet: the evidence is shown for
-      // this reason too.
-      const note = `启动核对所缺：${lack}。`;
-      if (item.progress?.includes(note)) return;
-      const noted = await this.repos!.workItems.update(item.id, { progress: `${item.progress ?? ''}${note}` });
-      if (noted) this.trackWorkItem(noted);
-      return;
-    }
-    // The host kept no session for this start: nothing of it can have run. The work is started again, as another
-    // run in another session — unless the start was claimed a moment ago, when the host may still be making it
-    // and the item only says so until the next look.
-    if (intent.executor === 'worker' && gaps.length === 1 && gaps[0] === 'host.session') {
-      const again = await this.startAgain(item, intent.id, '宿主里没有留下这次运行的原会话。');
-      if (again === 'again') return;
-      if (again === 'waiting') {
-        const confirming = `${waiting}：${lack}。正在确认原会话确已不在；稍后仍找不到，就重新启动一次，不重发。`;
-        if (item.status === 'needs_reconciliation' && item.progress === confirming) return;
-        const updated = await this.repos!.workItems.update(item.id, { status: 'needs_reconciliation', waiting_launch_id: intent.id, progress: confirming });
-        if (updated) this.trackWorkItem(updated);
-        return;
-      }
-    }
-    const progress = `${waiting}：${lack}。没有重新启动，也没有重发；请核对原会话后决定。`;
-    if (item.status === 'needs_reconciliation' && item.progress === progress) return;
-    const updated = await this.repos!.workItems.update(item.id, { status: 'needs_reconciliation', waiting_launch_id: intent.id, progress });
-    if (updated) this.trackWorkItem(updated);
   }
 
   /** What follows an acceptance through the entry's tools: the work starts now if capacity allows. A start
@@ -3378,39 +2281,17 @@ export class PaRuntime {
 
   /** The managed business Skill a routing decision names (#350): only what the workspace's policy allows the
    * Lead to hand work to, then checked and pinned as the Skill run module does for any run. */
-  private async prepareSkillDispatch(name: string, parameters: unknown, sessionId: string): Promise<SkillDispatch> {
-    // Said in the order the Lead can act on: whether there is such a Skill, then whether the owner allows it.
-    await businessSkillByName(this.repos!, name);
-    if (!this.config?.enabledWorkers.includes('skill')) throw new Error('业务 Skill（skill）未在配置中启用（enabledWorkers）。');
-    if (!this.config.extraBusinessSkills.includes(name)) throw new Error(`业务 Skill「${name}」未在 extraBusinessSkills 放行：请主人在工作区配置放行后再分派。`);
-    return this.skillRuns.prepareDispatch({ name, parameters }, sessionId);
+  private prepareSkillDispatch(name: string, parameters: unknown, sessionId: string): Promise<SkillDispatch> {
+    return prepareSkillDispatch(this.repos!, name, parameters, sessionId, () => {
+      if (!this.config?.enabledWorkers.includes('skill')) throw new Error('业务 Skill（skill）未在配置中启用（enabledWorkers）。');
+      if (!this.config.extraBusinessSkills.includes(name)) throw new Error(`业务 Skill「${name}」未在 extraBusinessSkills 放行：请主人在工作区配置放行后再分派。`);
+    }, (entryId, input, source) => this.skillRuns.prepareBusiness(entryId, input, source));
   }
-
-  /** The tools the isolated message entry adds to a role's list: none while the entry is off. */
-  routerEntryTools(role: string | null, agent?: DshAgent): string[] {
-    if (role === 'weixin-access') return this.routerPilot ? ['pa24_route'] : [];
-    if (role !== 'feishu-access') return [];
-    const pending = this.preparingWorkspace;
-    const enabled = pending && agent?.id === pending.accessSessionId && agent.session.header.cwd === pending.workspace.statePath
-      ? pending.routing : this.routerEntry;
-    return enabled ? ['pa24_route'] : [];
-  }
-
-  /** The Lead's instructions for the isolated entry, closed by what may be dispatched to as the configuration
-   * stands at this request; empty where the entry is off, and an empty section is dropped at render. */
-  routerEntrySection(): string {
-    if (!this.routerEntry || !this.config) return '';
-    const listed = dispatchableExecutors({ enabledWorkers: this.config.enabledWorkers, allowedSkills: this.config.extraBusinessSkills,
-      roles: this.roles.list(), skills: this.workspaceSkills.dispatchable });
-    return (this.routerPilot ? PILOT_ROUTER_ENTRY_TEXT : ROUTER_ENTRY_SECTION.text) + listed;
-  }
-
-
 
   private async processInbox(row: InboxRow): Promise<void> {
     return this.executions.run(async () => {
       if (!this.config || !this.repos) return;
-      if (row.source === 'weixin') { await this.processWeixinInbox(row); return; }
+      if (row.source === 'weixin') { await this.weixinEntry.receive(row); return; }
       const event = row.payload as InboundEvent;
       // A crash may leave an older receipt queued across an identity or pilot
       // change. Recheck it before processing, including non-routed cards and photos.
@@ -3535,20 +2416,22 @@ export class PaRuntime {
   }
 
   /** A native quote with insufficient evidence can never become a fresh delegation. */
-  private async attachReply(message: OwnerMessage, parent: string | null, remote?: WeixinIdentity): Promise<boolean> {
+  private async attachReply(message: OwnerMessage, parent: string | null, remote?: WeixinIdentity, verified?: Located): Promise<boolean> {
     const routing = this.routingFor();
     if (!routing) return false;
     const { row, text: input } = message;
-    const located = remote ? await routing.attach.locateWeixin(parent, input, remote) : await routing.attach.locate(parent!);
+    const located = verified ?? (remote ? await routing.attach.locateWeixin(parent, input, remote) : await routing.attach.locate(parent!));
     const reject = async () => {
-      if (remote) await this.rejectWeixinReference(row, remote);
+      if (remote) await this.weixinEntry.rejectReference(row, remote);
       else await this.repos!.inbox.mark(row.event_id, { status: 'rejected', error: '原引用、身份或授权无法核验，没有接续。' });
       return true;
     };
     if (located.kind === 'invalid') return reject();
     if (located.kind === 'none' || !located.candidates.length) return remote && parent ? reject() : false;
     const candidates = located.candidates;
-    const chosen = located.kind === 'answer' ? pickItem(candidates, input) : candidates.length === 1 ? candidates[0] : null;
+    const structuredChoice = this.dbRef.kind === 'sqlite';
+    const chosen = located.kind !== 'answer' ? candidates.length === 1 ? candidates[0] : null
+      : !structuredChoice ? pickItem(candidates, input) : located.snapshotCurrent ? pickWorkNumber(candidates, input) : null;
     const { trigger, duplicate } = await routing.registerMessage(message);
     if (duplicate) return true;
     if (this.routerPilot) {
@@ -3594,8 +2477,21 @@ export class PaRuntime {
       await this.supplement(candidates[0]!, { supplement: trigger, answers: [], reason: located.reason, inboxEventId: row.event_id });
       return true;
     }
-    // Not settled: the owner is asked. The same message again is the same question.
-    const question = await routing.attach.offer(trigger, candidates, { again: located.kind === 'answer' });
+    let suggestion: number | undefined;
+    if (structuredChoice && located.kind === 'answer') {
+      if (candidates.some(({ item }) => item.mandate_state !== 'active')) {
+        await this.notifyEntry(`choice-stale:${row.event_id}`, '原问题中的交办授权已变化。请引用当前交办的结果或最新回执，再写明完整编号。', trigger);
+        return reject();
+      }
+      if (located.snapshotCurrent) {
+        suggestion = await routing.attach.suggest(trigger, candidates, () =>
+          suggestWorkChoice(this.interpretRequirement, input, candidates.map(({ item, quote }) => ({ title: item.title, quote }))));
+        const current = await Promise.all(candidates.map(async candidate => ({ ...candidate, item: await routing.repos.workItems.get(candidate.item.id) })));
+        if (current.some(row => !row.item) || !isDeepStrictEqual(choiceSnapshot(candidates), choiceSnapshot(current as AttachCandidate[]))
+          || !(await this.routingVerdict(trigger)).admitted) return reject();
+      }
+    }
+    const question = await routing.attach.offer(trigger, candidates, { again: located.kind === 'answer', suggestion });
     await this.notifyEntry(question.key, question.text, trigger);
     await this.repos!.inbox.mark(row.event_id, { status: 'delivered', requestId: question.key });
     return true;
@@ -3692,7 +2588,7 @@ export class PaRuntime {
     }
     if (mandate.capabilities.some(capability => !current.has(name(capability)))) return '这个职责获准的业务动作已变化';
     if (planRead) {
-      try { await this.readAcceptedEvidence(item); }
+      try { await this.workerActions.readAcceptedEvidence(item); }
       catch { return '原授权、入口、来源或采纳项依据已变化，不能读取'; }
     }
     return null;
@@ -3712,36 +2608,12 @@ export class PaRuntime {
       },
       deliveryBound: async work => {
         if (work.delivery === 'weixin') {
-          const binding = this.weixin.remote(work.parent_session_id), target = work.delivery_target as WeixinIdentity | null;
-          const active = this.backupWorkspaceId && await this.repos!.weixin.active(this.backupWorkspaceId);
-          return !!binding && !!active && !!active.enabled && !!target && sameWeixinIdentity(target, weixinIdentity(active))
-            && sameWeixinIdentity(target, weixinIdentity(binding));
+          return this.weixin.keepsRecipient(this.backupWorkspaceId, work.parent_session_id, work.delivery_target);
         }
         return !!this.config?.ownerOpenId && /^(feishu|owner)/.test(work.delivery);
       },
       skillUsable: async work => (this.config?.extraBusinessSkills ?? []).includes(String(work.skill)),
     });
-  }
-
-  /** A run of work the entry accepted ended on its own with supplements it never read (#352). The owner's words
-   * reached nobody and were answered by nobody, and nothing handed them back: they go back to the entry, as a
-   * handback the run itself did not make, saying so — and saying whether the work finished or ran out of time.
-   * What the owner stopped stays where it is: stopped work is released only when it was stopped by time, and
-   * `timed_out` is taken as such only for work that is stopped. */
-  private async releaseUnread(item: WorkItemRow, end: WorkEnd): Promise<void> {
-    const routing = this.routingFor();
-    if (!routing || !item.decision_id || !((end === 'timed_out' && item.status === 'stopped') || ['completed', 'failed'].includes(item.status))) return;
-    for (const input of await this.repos!.workerRuns.unreadSupplements(item.id)) {
-      const eventId = input.scope.ownerInput?.messages[0]?.id ?? '';
-      const trigger = eventId ? await this.repos!.triggerEvents.byOrigin(item.origin === 'weixin' ? 'weixin' : 'feishu', eventId) : null;
-      if (!trigger) continue;
-      const { repeated } = await routing.handback.record({ trigger, workItem: item, code: 'ended_unread', policyVersion: this.routingPolicy(),
-        reason: `「${item.title}」已${end === 'timed_out' ? '超时结束' : item.status === 'completed' ? '办完' : '结束（未完成）'}，这条补充没有被读到，也没有答复过。` });
-      if (repeated) continue;
-      // The run is over: the message is not its session's to consume any more. The entry takes it up now, or from the waiting list when it can.
-      await this.repos!.inbox.mark(trigger.origin_event_id, { status: 'delivered', requestId: `handback:${trigger.origin_event_id}` });
-      await routing.returned(trigger);
-    }
   }
 
   /** Pin a follow-up to its original work item: resume the same native child. */
@@ -3828,7 +2700,7 @@ export class PaRuntime {
           await this.repos.notes.recordReadEvidence({ sessionId: session.id, callId: String(callId), toolName: String(call.data.name), configuration: this.qwenAccess().configuration, readAt: new Date().toISOString(), state: readable ? 'succeeded' : 'failed' });
           return;
         }
-        if (!this.extraToolResolution?.active.some(name => name.startsWith('mcp__qwennote__'))) return;
+        if (!this.toolAuthority.extra?.active.some(name => name.startsWith('mcp__qwennote__'))) return;
         const receipt = qwenReadObservation(session, event.data.callId ?? event.data.message?.toolCallId, this.qwenAccess());
         if (receipt) await this.repos.notes.recordReadEvidence(receipt);
       }).catch(error => { if (!this.closed) console.warn(`[pa24] 听记读取证据保存失败：${(error as Error).message}`); });
@@ -3857,7 +2729,7 @@ export class PaRuntime {
     await this.modelBudgets.observe(session).catch(error => console.warn(`[pa24] 模型用量等待持久事件补录：${(error as Error).message}`));
     if (await this.skillRuns.onSession(session)) return;
     const remote = this.weixin.remote(session.id);
-    if (remote && !this.routerPilot) { await this.reconcileWeixinInputs(session.id); return; }
+    if (remote && !this.routerPilot) { await this.weixinEntry.reconcile(session.id); return; }
     if (session.id === this.accessSessionId || remote) {
       const durable = await this.ctx.sessions.flush(session).catch(() => false);
       if (remote && !durable) return;
@@ -3883,7 +2755,7 @@ export class PaRuntime {
         const row = await this.repos.inbox.leadInput(id, session.id);
         if (row && (!remote || await this.repos.triggerEvents.byOrigin('weixin', row.event_id))) requests.set(row.event_id, id);
       }
-      if (remote && !requests.size) { await this.reconcileWeixinInputs(session.id); return; }
+      if (remote && !requests.size) { await this.weixinEntry.reconcile(session.id); return; }
       const failed = remote ? !output : !!failure || ['error', 'blocked', 'interrupted'].includes(event.data.reason?.kind);
       const answers = turnAnswers(session, turn, failed ? undefined : reply);
       const request = (id: string) => requests.get(id) ?? `feishu:${id}`;
@@ -3928,16 +2800,8 @@ export class PaRuntime {
     const input = captureWorkOwnerInput(agent.session);
     if (!input) return null;
     if (this.weixin.remote(agent.id)) {
-      const binding = await this.weixin.assertActive(agent.id), inboxInputs: Record<string, string> = {}; let sourceId = '';
-      for (const message of input.messages) {
-        const event = agent.session.ownEvents().find(row => row.type === 'user/message' && row.data.id === message.id);
-        const row = typeof event?.data.source?.rpcId === 'string' ? await this.repos!.inbox.forRequest(event.data.source.rpcId, agent.id) : null;
-        if (!row || row.source !== 'weixin' || row.status !== 'admitted' || row.binding_generation !== binding.generation ||
-            !sameWeixinIdentity(row.payload, weixinIdentity(binding)) || !row.payload.nativeId || !row.payload.text) return null;
-        message.text = row.payload.text; sourceId = row.event_id; inboxInputs[row.event_id] = message.id;
-      }
-      if (!await this.ctx.sessions.flush(agent.session)) throw new Error('微信主人输入尚未确认持久化。');
-      return { ...input, kind: 'weixin', sourceId, inboxInputs, remoteIdentity: weixinIdentity(binding), authority: this.planConversationAuthority(agent.id) };
+      const proof = await this.weixinEntry.captureOwnerInput(agent, input);
+      return proof && { ...proof, authority: this.planConversationAuthority(agent.id) };
     }
     if (agent.id === this.accessSessionId) {
       for (const message of input.messages) {
@@ -3977,7 +2841,7 @@ export class PaRuntime {
     }
     if (args.parentWorkId) {
       const parent = await this.repos!.workItems.get(args.parentWorkId);
-      if (!parent || (role === 'weixin-access' && !await this.remoteBusinessWork(parent, agent.id))) throw new Error('关联的原交办不存在。');
+      if (!parent || (role === 'weixin-access' && !await this.weixinEntry.allowsWork(parent, agent.id))) throw new Error('关联的原交办不存在。');
     }
     const title = text(args.title, 200);
     const instruction = text(args.instruction);
@@ -4019,8 +2883,8 @@ export class PaRuntime {
 
   async delegate(args: DelegationArgs, agent: DshAgent, panelInput?: WorkOwnerInput): Promise<unknown> {
     return this.executions.run(async () => {
-      await this.assertCall(agent);
-      const role = this.roleFor(agent);
+      await this.toolAuthority.assertCall(agent);
+      const role = this.toolAuthority.roleFor(agent);
       if (!['feishu-access', 'weixin-access', 'local-robot'].includes(role ?? '')) throw new Error('只有24私助会话可以委派 Worker。');
       if (role === 'weixin-access' && ['handwriting', 'digest', 'minutes'].includes(args.worker)) throw new Error('微信首版仅支持文字业务交办，媒体和资料审核请到原入口办理。');
       // The isolated message entry (#349): in a turn that consumed a routed owner message the delegation is
@@ -4062,7 +2926,7 @@ export class PaRuntime {
           // Raw delegation text only; context is composed when the child starts.
           instruction,
           owner_input: ownerInput,
-          completion_criteria: args.completionCriteria ? text(args.completionCriteria, 4000) : WORKER_PROMPTS[args.worker as keyof typeof WORKER_PROMPTS]?.doneCriteria ?? roleDef.brief,
+          completion_criteria: args.completionCriteria ? text(args.completionCriteria, 4000) : WORKER_CONTRACTS[args.worker]?.doneCriteria ?? roleDef.brief,
           acceptance_required: args.acceptanceRequired === true, parent_work_item_id: args.parentWorkId ?? null,
           skill: args.worker === 'skill' ? args.skill! : null,
           skill_definition: skillDefinition,
@@ -4089,9 +2953,9 @@ export class PaRuntime {
    * puts the owner's withdrawal of an authorization on record (#352). */
   async route(args: { items?: RouteItemInput[]; decisions?: RouteDecisionInput[]; revokes?: RouteRevokeInput[] }, agent: DshAgent): Promise<unknown> {
     return this.executions.run(async () => {
-      await this.assertCall(agent);
+      await this.toolAuthority.assertCall(agent);
       if (!this.routingFor()) throw new Error('本宿主未启用隔离消息入口，pa24_route 不可用；交办请用 pa24_delegate。');
-      const role = this.roleFor(agent);
+      const role = this.toolAuthority.roleFor(agent);
       if (role !== 'feishu-access' && !(role === 'weixin-access' && this.routerPilot)) throw new Error('pa24_route 只在隔离消息入口的会话里可用。');
       if (role === 'weixin-access' && !await this.ctx.sessions.flush(agent.session)) throw new Error('微信主人输入尚未确认持久化。');
       const turn = await this.routingTools.routedTurn(agent);
@@ -4109,129 +2973,6 @@ export class PaRuntime {
     });
   }
 
-  private async selectedWorkSkill(item: WorkItemRow): Promise<{ name: string; content: string } | null> {
-    if (item.role !== 'skill') return null;
-    if (!item.skill || !this.config?.extraBusinessSkills.includes(item.skill)) throw new Error('事项选定的任务 skill 缺失或已撤销放行；请核对后重新委派。');
-    if (!this.config.enabledWorkers.includes('skill')) throw new Error('任务 skill Worker 已撤销启用。');
-    const definition = item.skill_definition;
-    if (!definition || definition.name !== item.skill || definition.track !== 'agent' || !definition.content?.trim()) throw new Error('事项缺少已校验的任务 skill 定义，请重新委派。');
-    assertToolDeclaration(definition.metadata, ['pa24_work', 'pa24_memory', ...(item.execution_mode === 'skill' ? ['pa24_run'] : [])], item.skill);
-    return definition;
-  }
-
-  /** Starts a Worker's native child session and answers with the message id of its first input, when the host gave one. */
-  private async startWorker(item: WorkItemRow, runPrompt?: ContentBlock[], delivery: 'parent' | 'caller' = 'parent'): Promise<string | void> {
-    if (!this.repos || !this.config) throw new Error('工作区尚未就绪。');
-    const selected = await this.selectedWorkSkill(item);
-    const parent = await this.ctx.sessionController.resolveAgent(item.parent_session_id);
-    if ('error' in parent) throw parent.error;
-    const roleDef = this.roles.get(item.role);
-    if (!roleDef) throw new Error(`Worker 类型未注册：${item.role}`);
-    const modelRoute = this.config.workerModels[item.role];
-    // B7: a route flagged simplePersona swaps in the reviewed simplified
-    // copy when one exists; registered (dynamic) roles always use their
-    // own persona as the fallback.
-    // F42：persona 单一来源迁任务 skill 目录（worker-persona-<role>，simple
-    // 变体随 simplePersona 路由）；registry 缺席时目录自带内置回落，
-    // 动态注册角色仍用自己的 persona 兜底。
-    const persona = (await this.workspaceSkills.catalog.workerPersona(item.role, modelRoute?.simplePersona === true))
-      ?? workerPersonaFor(item.role, modelRoute, roleDef.persona);
-    // Handwriting children receive the saved originals inline; the dsh
-    // attachment service persists them and the vision route carries them
-    // to the model (P29: the request really contains the image).
-    // startActivation itself does NOT admit image parts (only the
-    // subagent prompt remote does), so admission happens here: inline
-    // base64 blocks would otherwise persist unadmitted and break the
-    // model request.
-    // Legacy in-flight items (delegated before the structured template)
-    // carry the old composite instruction with its own time/brief lines;
-    // they render one redundant pair of those lines until drained.
-    const instruction = selected ? `${item.instruction}\n\n任务 skill ${selected.name}：\n${selected.content}` : item.instruction;
-    const doneCriteria = item.completion_criteria ?? WORKER_PROMPTS[item.role]?.doneCriteria;
-    // Work the isolated entry accepted starts from the owner's own words (#350); the direct path starts from
-    // the delegation text.
-    const basis = item.decision_id && !runPrompt ? await dispatchBasis(this.repos!, item) : null;
-    let prompt: ContentBlock[] = [{
-      type: 'text',
-      text: basis
-        ? dispatchedWorkerStartPrompt({ title: item.title, ownerMessages: basis.ownerMessages, quote: basis.quote, instruction, nowIso: nowIso(),
-          timeZone: this.config.timeZone, brief: roleDef.brief, doneCriteria, routeNote: basis.routeNote })
-        : workerStartPrompt({ title: item.title, instruction, nowIso: nowIso(), timeZone: this.config.timeZone, brief: roleDef.brief, doneCriteria }),
-    }];
-    const note = await this.repos.notes.noteByWorkItem(item.id);
-    if (item.role === 'handwriting' && note) {
-      const savedPages = (await this.repos.notes.pagesOf(note.id)).filter(p => p.status === 'saved');
-      const { readFile } = await import('node:fs/promises');
-      const imageBlocks: ContentBlock[] = [];
-      for (const page of savedPages) {
-        const bytes = await readFile(page.storage_path);
-        imageBlocks.push({ type: 'image', mediaType: page.media_type, data: bytes.toString('base64') });
-      }
-      if (imageBlocks.length > 0) {
-        const attachments = this.ctx.get('attachments');
-        if (!attachments || typeof attachments.admitPromptContent !== 'function') {
-          throw new Error('手写识别需要宿主附件服务（attachments）；当前 Host 未提供。');
-        }
-        const head = prompt[0] as { text: string };
-        prompt = [
-          ...imageBlocks,
-          { type: 'text', text: `${head.text}\n以上是笔记 ${note.id} 的原稿图片（按页序）。完成后调用 pa24_work action=note_submit 提交结构化结果。` },
-        ];
-        prompt = (await attachments.admitPromptContent(prompt)) as ContentBlock[];
-      }
-    }
-    if (runPrompt) prompt = runPrompt;
-    if (!runPrompt) prompt.push({ type: 'text', text: WORKER_RUN_GUIDANCE });
-    // A dispatched item's words are already at the head of its prompt.
-    if (!basis && ['calendar', 'reminders'].includes(item.role)) prompt.push({ type: 'text', text: workOwnerInputPrompt(item.execution_scope?.ownerInput) });
-    prompt.push(workExecutionContent(item));
-    if (item.active_worker_run_id) await this.repos.workerRuns.freeze(item.active_worker_run_id, { persona, prompt, modelRoute: modelRoute ?? null,
-      tools: await this.workerTools(item), completionCriteria: item.completion_criteria ?? null });
-    const startSpec: ContinuableStartSpec = {
-      provider: 'spawn',
-      label: `${roleDef.name} · ${item.title}`,
-      childId: item.child_session_id ?? item.id,
-      signal: this.lifetime.signal,
-      delivery,
-      parent: parent.agent,
-      prompt,
-      maxDepth: 1,
-      ...(modelRoute ? { agentOptions: { provider: modelRoute.provider, model: modelRoute.model } } : {}),
-    };
-    this.workerParents.add(item.parent_session_id);
-    const activation: any = await this.executions.detached(() => this.ctx.subagents.startActivation(startSpec))
-      .catch(error => { throw Object.assign(error, { outcome: error.outcome ?? 'unknown' }); });
-    void activation?.result?.catch(() => { });
-    // dsh 0.2.3 derives no fallback title for a child whose first task is an
-    // agent message, so the worker session is named as its catalog label. The
-    // session controller refuses subagent-owned sessions; the title service
-    // takes the live session itself.
-    const child = (this.ctx.get('agents') as AgentRegistry | null)?.get?.(startSpec.childId);
-    const titles = this.ctx.get('sessionTitle') as SessionTitleService | undefined;
-    if (child && titles) { try { titles.rename(child.session, startSpec.label); } catch { } }
-    return activation?.messageId;
-  }
-
-  /** Explicit desktop action. The browser selects a work item, never a platform target or a receipt.
-   * Use the original acceptance even after a stop or withdrawal. No business action is authorized here. */
-  async recheckWork(input: Record<string, unknown>) {
-    return this.executions.run(async () => {
-      this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
-      if (typeof input.workId !== 'string' || !input.workId || !Number.isSafeInteger(input.expectedRevision)) throw new Error('缺少交办编号或修订。');
-      const id = input.workId;
-      return this.gate(`work-control:${id}`, async () => {
-        const repos = this.repos!, item = await repos.workItems.get(id);
-        if (!item || item.revision !== input.expectedRevision) throw new Error('原交办已变化或不存在，请刷新后核对。');
-        const decision = item.decision_id && await repos.routingDecisions.get(item.decision_id);
-        const mandate = item.mandate_id && await repos.workMandates.get(item.mandate_id);
-        if (item.decision_id && (!decision || decision.kind !== 'accept' || decision.work_item_id !== id || !mandate || decision.mandate_id !== mandate.id
-          || mandate.work_item_id !== id || mandate.decision_id !== decision.id || mandate.snapshot?.workItemId !== id
-          || mandate.snapshot.decisionId !== decision.id)) throw new Error('原交办缺少可信的接纳决定或授权记录，请核对账本。');
-        return { checks: await this.operationReceipts.recheck(id, true), workspaceBinding: this.workspaceBinding };
-      });
-    });
-  }
-
   /** A job number is not an entry credential. A desktop history view can
    * show status, but only the verified original conversation can act by chat. */
   private async originalPlanEntry(item: WorkItemRow, agent: DshAgent) {
@@ -4242,161 +2983,46 @@ export class PaRuntime {
     } catch { return false; }
   }
 
-  async changeWork(input: Record<string, unknown>, requester?: DshAgent): Promise<unknown> {
-    return this.executions.run(async () => {
-      if (requester) await this.assertCall(requester);
-      this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
-      const requestId = String(input.requestId ?? ''), id = String(input.workId ?? '');
-      if (!/^[a-zA-Z0-9-]{16,100}$/.test(requestId) || !Number.isSafeInteger(input.expectedRevision)) throw new Error('缺少有效操作标识或交办修订。');
-      if (!['supplement','continue','stop','accept','return','new-goal','review'].includes(String(input.op))) throw new Error('未知交办操作。');
-      if (input.confirm !== true) throw new Error('请确认针对原交办执行此项操作。');
-      return this.gate(`work-control:${id}`, async () => {
-        const controls = this.repos!.workControls, item = await this.repos!.workItems.get(id);
-        if (!item) throw new Error('原交办不存在。');
-        if (requester && this.weixin.remote(requester.id) && (!await this.remoteBusinessWork(item, requester.id) || input.op === 'review')) throw new Error('此交办或核对操作仅可在电脑端办理。');
-        if (item.id.startsWith('pa24-material-') && !['review', 'new-goal'].includes(String(input.op))) throw new Error('资料直接操作请在原资料详情核对回执并明确重试；不能启动或接续模型 Worker。');
-        const planRead = await isPlanReadWork(this.repos!, item), calendarRead = await hasCalendarReturn(this.repos!, item);
-        if (planRead && requester && !await this.originalPlanEntry(item, requester)) throw new Error('原交办不存在。');
-        // Replayed controls also contain the entire pre-revocation work/run.
-        const response = (result: unknown, repeated = false) => {
-          const saved = result as { work?: WorkItemRow; workId?: string };
-          const value = !planRead && !calendarRead ? result as object : input.op === 'new-goal'
-            ? { workId: saved.workId } : { work: calendarRead ? calendarReadMetadata(saved.work ?? item) : planReadMetadata(saved.work ?? item) };
-          return { ...value, ...(repeated ? { repeated: true } : {}), workspaceBinding: this.workspaceBinding };
-        };
-        const { workspaceBinding: _binding, ...stable } = input;
-        const hash = createHash('sha256').update(JSON.stringify(stable)).digest('hex');
-        const claimed = await controls.prepare(requestId, hash, id, Number(input.expectedRevision), stable);
-        if (!claimed.fresh) {
-          if (claimed.row.record.phase === 'completed') return response(claimed.row.record.result, true);
-          throw new Error(claimed.row.record.error ?? '原操作已经接纳或结果待核对，请查看原交办，不重复发送。');
-        }
-        try {
-          let result: unknown;
-          if (input.op === 'review') {
-            result = await this.repos!.workerRuns.review(claimed.row, input);
-            return response(result);
-          }
-          if (input.op === 'accept' || input.op === 'return') {
-            result = await controls.acceptance(claimed.row, Number(input.expectedRevision), input.op, text(input.instruction, 4000));
-            return response(result);
-          } else if (input.op === 'new-goal') {
-            const parent = requester ? { agent: requester } : await this.ctx.sessionController.resolveAgent(await this.openLocalSession());
-            if ('error' in parent) throw parent.error;
-            result = await this.delegate({ worker: String(input.worker ?? item.role), title: text(input.title, 200), instruction: text(input.instruction, 20000),
-              parentWorkId: item.id, completionCriteria: input.completionCriteria ? String(input.completionCriteria) : undefined, acceptanceRequired: input.acceptanceRequired === true }, parent.agent,
-              requester ? undefined : { kind: 'panel', sourceId: requestId, messages: [{ id: requestId, text: text(input.instruction, 20000) }] });
-          } else {
-            if (item.execution_mode === 'skill') throw new Error('Skill 交办请通过原运行详情核对后接续或停止。');
-            if (input.op === 'stop') {
-              if (item.status !== 'stopped') await this.workLifecycle.stop(id);
-              await this.inboxLifecycle.cancelTarget(item.child_session_id ?? item.id, '本人要求停止交办。');
-            } else {
-              if (planRead) await this.readAcceptedEvidence(item);
-              const instruction = text(input.instruction, 20000);
-              const ownerInput = requester ? await this.captureOwnerInput(requester)
-                : { kind: 'panel' as const, sourceId: requestId, authority: this.planConversationAuthority(), messages: [{ id: requestId, text: instruction }] };
-              await this.workLifecycle.resume(id, instruction, input.op === 'supplement', ownerInput);
-            }
-            result = { work: await this.repos!.workItems.get(id), run: await this.repos!.workerRuns.current(id) };
-          }
-          await controls.settle(claimed.row, 'completed', result);
-          return response(result);
-        } catch (error) {
-          await controls.settle(claimed.row, (error as { outcome?: string }).outcome === 'rejected' ? 'failed' : 'unknown', undefined, (error as Error).message).catch(() => {});
-          throw error;
-        }
-      });
-    });
-  }
-
-  private async visibleMaterialWork(item: WorkItemRow, local: boolean) {
-    if (this.dbRef.kind !== 'sqlite' || !item.id.startsWith('pa24-material-')) return true;
-    try {
-      const { noteId } = JSON.parse(item.instruction);
-      if (typeof noteId !== 'string' || !noteId || !await this.repos!.notes.getNote(noteId)) return false;
-      if (!local && await this.repos!.notes.isLocalMaterial(noteId)) return false;
-      await this.checkMaterialAccess(noteId);
-      return true;
-    } catch { return false; }
-  }
-
-  async control(args: { action: string; workId?: string; instruction?: string; requestId?: string; expectedRevision?: number; [key: string]: unknown }, agent: DshAgent): Promise<unknown> {
-    return this.executions.run(async () => {
-      await this.assertCall(agent);
-      const role = this.roleFor(agent);
-      if (!['feishu-access', 'weixin-access', 'local-robot'].includes(role ?? '')) throw new Error('事项调度由24私助会话负责。');
-      const remote = role === 'weixin-access';
-      const repos = this.repos!;
-      if (args.action === 'list') {
-        const items = await repos.workItems.list(undefined, 50);
-        const visible = [];
-        for (const item of items) {
-          if (remote) {
-            if (await this.remoteBusinessWork(item, agent.id)) visible.push(this.remoteWorkView(item));
-          } else if (await hasCalendarReturn(repos, item)) {
-            if (role === 'local-robot') visible.push(calendarReadMetadata(item));
-          } else if (await isPlanReadWork(repos, item)) {
-            if (role === 'local-robot' || await this.originalPlanEntry(item, agent)) visible.push(planReadMetadata(item));
-          } else if (await this.visibleMaterialWork(item, role === 'local-robot')) {
-            const { instruction, result_ref, ...view } = item;
-            visible.push(view);
-          }
-        }
-        return { items: visible };
+  readonly workControls = new WorkControls({
+    context: () => ({ repos: this.repos!, binding: this.workspaceBinding, routerPilot: this.routerPilot, sqlite: this.dbRef.kind === 'sqlite' }),
+    lease: callback => this.executions.run(callback),
+    gate: (id, callback) => this.gate(`work-control:${id}`, callback),
+    assertBinding: expected => this.assertWorkspaceBinding(expected),
+    assertCall: async agent => {
+      await this.toolAuthority.assertCall(agent);
+      if (agent.id === this.accessSessionId && (agent.session.header.parentSession
+        || (this.ctx.agentPresets?.composedPreset(agent.ctx as DshContext) ?? agent.session.header.agentPreset) !== 'pa24')) {
+        throw new Error('原交办会话身份或预设已改变。');
       }
-      const id = String(args.workId ?? '');
-      const item = await repos.workItems.get(id);
-      if (!item) throw new Error('事项不存在。');
-      if (remote && !await this.remoteBusinessWork(item, agent.id)) throw new Error('事项不存在。');
-      if (!await this.visibleMaterialWork(item, role === 'local-robot')) throw new Error('事项不存在。');
-      const planRead = await isPlanReadWork(repos, item);
-      if (planRead && !(role === 'local-robot' && args.action === 'inspect') && !await this.originalPlanEntry(item, agent))
-        throw new Error('事项不存在。');
-      if (remote) {
-        const owner = await this.captureOwnerInput(agent);
-        const ids = owner?.messages.length === 1 ? weixinWorkIds(owner.messages[0]!.text) : [];
-        if (ids.length !== 1 || ids[0] !== id) throw new Error('请在本次微信消息里明确写出一个交办编号。');
-        if (args.action === 'stop' && !/^(?:请)?(?:停止|停下|终止)(?:交办|事项)?\s*[:：]?\s*pa24-work-[a-zA-Z0-9_-]+[。!！]?$/u.test(owner!.messages[0]!.text.trim()))
-          throw new Error('如需停止，请明确说“停止 交办编号”。');
-        if (this.routerPilot && item.decision_id && !['inspect', 'stop'].includes(args.action))
-          throw new Error('请引用原交办的微信结果，按本次原话继续办理。');
+    },
+    role: agent => this.toolAuthority.roleFor(agent),
+    actor: agent => jsonFingerprint([agent?.id ?? 'panel', this.toolAuthority.roleFor(agent), this.config?.ownerOpenId ?? null,
+      agent && this.weixin.remote(agent.id)?.generation]),
+    lifecycle: this.workLifecycle,
+    cancelInputs: (session, reason) => this.inboxLifecycle.cancelTarget(session, reason),
+    openLocalAgent: async () => {
+      const parent = await this.ctx.sessionController.resolveAgent(await this.openLocalSession());
+      if ('error' in parent) throw parent.error;
+      return parent.agent;
+    },
+    delegate: (args, agent, input) => this.delegate(args, agent, input),
+    capture: agent => this.captureOwnerInput(agent),
+    panelInput: (requestId, instruction) => ({ kind: 'panel', sourceId: requestId, authority: this.planConversationAuthority(), messages: [{ id: requestId, text: instruction }] }),
+    admitContinuation: async item => {
+      if (this.dbRef.kind === 'sqlite' && (item.decision_id || item.origin === 'weixin')) {
+        await this.workerActions.checkWorkOrigin(item, (await this.ontologyWorkspace()).workspaceId);
       }
-      if (args.action === 'inspect') {
-        if (remote) return this.remoteWorkView(item);
-        return this.runHistory.work({ workId: id, workspaceBinding: this.workspaceBinding });
-      }
-      if (['supplement', 'accept', 'return', 'new-goal'].includes(args.action)) {
-        const result = await this.changeWork({ ...args, op: args.action, confirm: true, requestId: args.requestId ?? randomUUID(), expectedRevision: args.expectedRevision ?? item.revision, workspaceBinding: this.workspaceBinding }, agent);
-        if (!remote) return result;
-        const workId = args.action === 'new-goal' ? (result as { workId: string }).workId : id;
-        return { work: this.remoteWorkView((await repos.workItems.get(workId))!) };
-      }
-      if (item.id.startsWith('pa24-material-')) throw new Error('资料直接操作请回原资料核对回执后明确重试，不能作为模型 Worker 接续或停止。');
-      if (item.execution_mode === 'skill') {
-        const run = await repos.skillRuns.latestForWork(id);
-        if (!run) throw new Error('此 Skill 交办缺少运行记录，请先核对。');
-        if (args.action === 'stop') return this.skillRuns.stop({ runId: run.id, workspaceBinding: this.workspaceBinding });
-        if (args.action === 'continue') throw new Error('请在 Skill 运行详情核对原结果，再选择原快照或当前配置预览接续；不能以普通 Worker 重开此交办。');
-      }
-      if (args.action === 'stop') {
-        if (item.status !== 'stopped') await this.workLifecycle.stop(id);
-        await this.inboxLifecycle.cancelTarget(item.child_session_id ?? item.id, '本人要求停止事项，补充输入不再续办。');
-        return { workId: id, status: 'stopped' };
-      }
-      if (args.action === 'continue') {
-        if (planRead) await this.readAcceptedEvidence(item);
-        await this.workLifecycle.resume(id, text(args.instruction ?? '请继续处理本事项。', 2000), false, await this.captureOwnerInput(agent));
-        return { workId: id, status: 'running' };
-      }
-      throw new Error('未知事项操作。');
-    });
-  }
-
-  private async finishingBudgetStep(runId?: string | null): Promise<boolean> {
-    const control = runId ? await this.repos?.runControls.get(runId) : null;
-    return !!control && control.state.blocks.some(block => block.kind === 'budget') && canFinishDispatchedStep(control.state);
-  }
+    },
+    readAcceptedEvidence: item => this.workerActions.readAcceptedEvidence(item),
+    originalPlanEntry: (item, agent) => this.originalPlanEntry(item, agent),
+    remoteWork: (item, sessionId) => this.weixinEntry.allowsWork(item, sessionId),
+    remoteView: item => this.weixinEntry.workView(item),
+    checkMaterial: noteId => this.materialActions.checkAccess(noteId),
+    projector: repos => this.runHistory.workProjector(repos),
+    inspect: (workId, workspaceBinding) => this.runHistory.work({ workId, workspaceBinding }),
+    recheckReceipts: workId => this.operationReceipts.recheck(workId, true),
+    stopSkill: (runId, workspaceBinding) => this.skillRuns.stop({ runId, workspaceBinding }),
+  });
 
   async runControl(args: Record<string, unknown>, agent: DshAgent): Promise<unknown> {
     return this.executions.run(async () => {
@@ -4404,309 +3030,33 @@ export class PaRuntime {
       if (!run && args.action === 'progress') return this.workerRuns.progress(agent, args);
       if (!run && args.action === 'wait') return this.workerRuns.wait(agent, args.reason, args.kind);
       // A run handing a message back is not a business action of the item: it is the run's own, whoever may do what.
-      if (!run && args.action === 'handback') return this.handbackInput(agent, args);
-      if (!run || run.session_id !== agent.id || (run.status !== 'running' && !(run.status === 'waiting' && await this.finishingBudgetStep(run.id))) || args.action !== 'wait') throw new Error('此操作只用于当前受管 Skill 运行等待主人补充。');
+      if (!run && args.action === 'handback') return RoutingEntry.handbackHeld(this.routingFor(), await this.workerRuns.holding(agent), args);
+      if (!run || run.session_id !== agent.id || (run.status !== 'running' && !(run.status === 'waiting' && await this.workerRuns.finishingBudgetStep(run.id))) || args.action !== 'wait') throw new Error('此操作只用于当前受管 Skill 运行等待主人补充。');
       return this.skillRuns.waitForInput(run, args.reason);
     });
   }
 
-  /** A Worker run hands a supplement it holds back to the entry (#350). The run says why and names no other
-   * piece of work; the entry evaluates the message again where it arrived. Nothing here is a business action, so
-   * nothing here turns on what the item's authorization allows: a run whose every business action is refused can
-   * still hand back what it cannot do. What is refused is answered, never thrown: a run tool that fails leaves the
-   * run to be reconciled, and a run that holds nothing to hand back has done nothing wrong. */
-  private async handbackInput(agent: DshAgent, args: Record<string, unknown>): Promise<unknown> {
-    const refused = (reason: string): Record<string, unknown> => ({ status: 'refused', action: 'handback', reason });
-    const held = await this.workerRuns.holding(agent);
-    if (!held) return refused('此会话不是运行中的 Worker，没有可交回的补充。');
-    const reason = String(args.reason ?? '').trim();
-    if (!reason || reason.length > 2000) return refused('交回须写明理由（reason，1–2000 字）：这条补充为什么不在本项授权之内、办不了。');
-    const routing = this.routingFor();
-    if (!routing) return refused('本宿主未启用隔离消息入口，交回的补充没有重新评估的入口。');
-    // Only what the entry handed this work, at the entry in use, can go back to it.
-    const heldMessages = (await routing.handback.held(held.run.id)).filter(({ trigger }) =>
-      trigger.session_id === held.item.parent_session_id && trigger.session_id === (trigger.source === 'weixin' ? this.weixinEntryId : this.accessSessionId));
-    if (!heldMessages.length) return refused('这个运行没有持有可交回的补充。');
-    const named = args.text === undefined ? heldMessages : heldMessages.filter(entry => (entry.trigger.text ?? '').includes(String(args.text)));
-    if (!named.length) return refused('交回的 text 须是所持补充原话里的一段。');
-    if (named.length > 1) return refused(`这个运行持有 ${named.length} 条补充，请用 text 写明交回的是哪一条（原话里的一段）。`);
-    const handedBack = [];
-    for (const { trigger } of named) {
-      const { decision, repeated } = await routing.handback.record({ trigger, workItem: held.item, reason, policyVersion: this.routingPolicy() });
-      if (!repeated) {
-        // The work is done with the message: it is not its session's to consume any more. The entry takes it up
-        // now, where nothing else is being evaluated, or from the waiting list when it can.
-        await this.repos!.inbox.mark(trigger.origin_event_id, { status: 'delivered', requestId: `handback:${trigger.origin_event_id}` });
-        await routing.returned(trigger);
-      }
-      handedBack.push({ eventId: trigger.origin_event_id, text: trigger.text ?? '', decisionId: decision.id, repeated });
-    }
-    return { runId: held.run.id, status: 'handed_back', handedBack,
-      message: '已交回入口重新评估。不要再为这条补充执行动作；照常结束本次运行并答复主人。' };
-  }
+  readonly workerActions = new WorkerActions({
+    workspace: () => ({ id: this.backupWorkspaceId, db: this.db, config: this.config, cwd: this.workspace?.statePath,
+      localSessionId: this.localSessionId, accessSessionId: this.accessSessionId, repos: this.repos }),
+    roles: this.roles, lease: work => this.executions.run(work), planning: name => Object.hasOwn(this.planningActions, name),
+    planningArgs: (item, args) => this.digest.planningArgs(item, args), registry: this.workspaceSources.registry,
+    planAccess: this.taskPlanAccess, skills: () => this.skillRuns, workerRuns: () => this.workerRuns,
+    ontology: () => this.ontologyWorkspace(), entry: id => this.entryContext(id), remote: () => this.weixin,
+    resolve: id => this.ctx.sessionController.resolveAgent(id), role: agent => this.toolAuthority.roleFor(agent),
+    skillHandler: name => this.skillBusinessAction(name), canFinish: id => this.workerRuns.finishingBudgetStep(id),
+    hasRoutingEntry: () => !!this.routerEntry, readObject: ref => this.ontologyRead(ref),
+    onPending: async (key, text, trigger) => { await this.notifyEntry(key, text, trigger); void this.kickOutbox(); },
+    // Previously registered workspace role extensions still receive their original third argument.
+    dispatch: (handler, args, item, guard) => handler(args, item, this, guard),
+  });
 
-  private quotedContext(trigger: TriggerEventRow) {
-    if (!this.repos || !this.db || trigger.workspace_id !== this.backupWorkspaceId) throw new ChangedWork();
-    // A previously accepted change still has to prove the original quote after opt-out.
-    // Read its evidence directly without reopening the path that admits new requests.
-    const deps = { db: this.db, repos: this.repos };
-    return { ...this.entryContext(trigger.workspace_id),
-      routing: { attach: new WorkAttach(deps), handback: new WorkHandback(deps) } };
-  }
-
-  private async quotedCalendar(trigger: TriggerEventRow) {
-    return calendarReference(this.quotedContext(trigger), trigger);
-  }
-
-  /** Roles and Skill contracts select an existing handler. Neither a panel argument nor
-   * a business object can choose the execution identity or its authorization. */
-  private async invokeWork(handler: WorkerActionHandler, item: WorkItemRow, sessionId: string,
-    request: Record<string, unknown>, params: Record<string, unknown>, finishing: boolean, meeting?: ProjectMeetingGrant) {
-    const action = String(request.action);
-    if ((isProjectMeetingWork(item.id) || isDesktopWork(item.id)) && !meeting) throw new ChangedWork();
-    if (this.dbRef.kind !== 'sqlite' || !Object.hasOwn(workActions, action)) return handler(params, item, this);
-    if (Object.keys(request).some(key => key.startsWith('_'))) throw new ChangedWork();
-    const { workspaceId, repos } = await this.ontologyWorkspace();
-    const role = workActions[action as keyof typeof workActions].role;
-    const mandate = item.mandate_id ? (await repos.workMandates.forWork(item.id))?.snapshot : null;
-    const grant = mandate?.capabilities.find(row => row.kind === 'pa24' && row.name === action);
-    // A pilot grant authorizes one effect. A retry with different parameters
-    // must meet the existing operation, including after a missing reply.
-    const exact = mandate && isPilotPolicy(mandate.policyVersion) && grant?.effect === 'write';
-    const trigger = exact ? await repos.triggerEvents.get(mandate.ownerEvidence.triggerIds[0]!) : null;
-    if (exact && !trigger) throw new ChangedWork();
-    const calendar = exact && trigger && role === 'calendar' ? calendarGrant(mandate, action, trigger) : undefined;
-    const todo = exact && trigger && role === 'tasks' ? todoGrant(mandate, action, trigger, effectiveSources(this.config!)) : undefined;
-    const fixed = calendar ?? todo;
-    const reference = fixed?.reference;
-    const bound = calendar ? bindCalendarInstruction(calendar.instruction, params, calendar.reference?.eventId)
-      : todo ? bindTodoInstruction(todo.instruction, todo.sourceId, params, todo.reference) : params;
-    if (reference) bound._sourceTarget = reference.sourceTarget;
-    const check = async () => {
-      const live = await this.ontologyWorkspace(), config = this.config!;
-      if (live.workspaceId !== workspaceId || live.repos !== repos || !config.enabledWorkers.includes(role)
-        || this.roles.get(role)?.actions[action] !== handler) throw new ChangedWork();
-      const current = await currentWork(repos, workspaceId, item, sessionId, action, finishing);
-      if (current.execution_mode === 'skill') {
-        if (!config.enabledWorkers.includes('skill') || this.skillBusinessAction(action) !== handler) throw new ChangedWork();
-      } else if (current.role !== role) throw new ChangedWork();
-      const now = await this.checkWorkOrigin(current, workspaceId);
-      if (mandate && !isDeepStrictEqual(now, mandate)) throw new ChangedWork();
-      if (fixed && trigger) {
-        if (fixed.instruction.timeZone !== config.timeZone || !isDeepStrictEqual(trigger, await repos.triggerEvents.get(trigger.id))
-          || (calendar?.reference && !isDeepStrictEqual(calendar.reference, await this.quotedCalendar(trigger)))
-          || (todo?.reference && !isDeepStrictEqual(todo.reference,
-            await todoReference(this.quotedContext(trigger), trigger, todo.instruction.selector)))) throw new ChangedWork();
-      }
-      const verdict = await this.authorizedWorkAction(current, action, request);
-      if (!verdict.allowed || !isDeepStrictEqual(verdict.meeting, meeting)
-        || (meeting && !isDeepStrictEqual(verdict.args, params))
-        || !isDeepStrictEqual(verdict.args._authorization, params._authorization)
-        || (current.mandate_id && verdict.args.sourceId !== params.sourceId)) throw new ChangedWork();
-    };
-    const report = item.role === 'tasks' && isPilotPolicy(mandate?.policyVersion);
-    return actOnObject({ workspaceId, role, check, run: async (_, args) => {
-      if (todo && !todo.reference) {
-        args._sourceTarget = await this.sourceRegistry.bind('todo', { sourceId: todo.sourceId }, 'create');
-      }
-      const captureTodos = report && action === 'task_list'
-        ? async (page: TodoPage) => {
-          await check();
-          if (mandate?.capabilities.some(g => g.effect === 'write')) return;
-          if (!await repos.workItems.stageTodoResult(item, todoResult(item, { page }))) throw new ChangedWork();
-        } : undefined;
-      const result = await handler(args, item, this, {
-        check, operationId: meeting?.operationId ?? fixed?.operationId,
-        expectedVersion: meeting?.expectedVersion ?? reference?.version, previousOperationId: meeting?.previousOperationId ?? reference?.operationId,
-        defaultDuration: calendar?.instruction.defaultDuration, captureTodos,
-      }).catch(async error => {
-        // An unknown tool outcome blocks the run before there is a final turn to deliver.
-        // Give the original sender a durable notice without marking the work complete.
-        if (todo && trigger) {
-          const op = await repos.operations.get(todo.operationId);
-          const pending = op?.work_item_id === item.id && op.status === 'unknown';
-          if (pending || error instanceof SourcePreparationError) {
-            const message = pending ? todoPending(op) : '未提交待办变更。原件、权限或变更条件无法核实，请重新查询后引用最新结果。';
-            await this.notifyEntry(`todo-check:${todo.operationId}`, message, trigger);
-            void this.kickOutbox();
-          }
-        }
-        throw error;
-      });
-      if (report && todo) {
-        const operation = await repos.operations.get(todo.operationId);
-        const verification = result && typeof result === 'object' && 'verification' in result ? result.verification : null;
-        if (!operation || operation.work_item_id !== item.id
-          || !await repos.workItems.stageTodoResult(item, todoResult(item, { operation, verification }))) throw new ChangedWork();
-      }
-      return result;
-    } }, action, { kind: 'work', id: item.id, version: item.revision, workspaceId }, bound);
-  }
 
   private entryContext(workspaceId: string) {
     const config = this.config!;
     // The pilot switch controls admission. Existing grants still require the live binding of this ledger.
     return { repos: this.repos!, config, workspaceId, weixinSessionId: this.weixin.activeSession(workspaceId),
       requireTenant: this.routerPilot, entryId: this.accessSessionId ?? '', appId: this.secretEnv()[config.appIdEnv] ?? '' };
-  }
-
-  private async checkWorkOrigin(item: WorkItemRow, workspaceId: string) {
-    if (item.decision_id || item.mandate_id) {
-      try { return (await assertRoutedEntry(this.entryContext(workspaceId), item)).mandate; }
-      catch { throw new ChangedWork(); }
-    } else if (item.origin === 'weixin') {
-      const binding = await this.weixin.assertActive(item.parent_session_id);
-      if (!item.delivery_target || binding.workspace_id !== workspaceId || !sameWeixinIdentity(weixinIdentity(binding), item.delivery_target)) throw new ChangedWork();
-    } else if (item.origin === 'feishu') {
-      if (item.parent_session_id !== this.accessSessionId || item.delivery !== `feishu:${this.config?.ownerOpenId}`) throw new ChangedWork();
-    } else if (item.delivery !== `local:${item.parent_session_id}`) throw new ChangedWork();
-  }
-
-  async work(args: Record<string, unknown>, agent: DshAgent): Promise<unknown> {
-    return this.executions.run(async () => {
-      // A Worker's session is looked up in the durable ledger, for the live
-      // status instead of a cached snapshot: it is the work item's own id, or
-      // — for work started again on another session (#346) — the session the
-      // item names.
-      if (!this.repos) throw new Error('业务账本未就绪。');
-      const ownedRun = await this.repos.skillRuns.bySession(agent.id);
-      const run = ownedRun?.session_id === agent.id ? ownedRun : null;
-      if (run && args.action === 'skill_wait' && (run.status === 'running' || (run.status === 'waiting' && await this.finishingBudgetStep(run.id)))) return this.skillRuns.waitForInput(run, args.reason);
-      const item = run ? await this.repos.workItems.get(run.work_item_id) : await this.repos.workItems.byWorkerSession(agent.id);
-      const budgetWaiting = item?.status === 'waiting_input' && await this.finishingBudgetStep(run?.id ?? item.active_worker_run_id);
-      if (!item || (item.status !== 'running' && !budgetWaiting) || (run && (run.mode !== 'business' || (run.status !== 'running' && !(run.status === 'waiting' && budgetWaiting)) || item.child_session_id !== agent.id))) {
-        throw new Error('此会话不是运行中的 Worker，或事项已停止。');
-      }
-      try {
-        if (this.dbRef.kind === 'sqlite' && ['minutes_adopt_actions', 'note_adopt_actions'].includes(String(args.action))) {
-          return { status: 'rejected', businessExecuted: false, reason: '请在电脑端资料中单独确认当前版本的一项行动和办理位置。' };
-        }
-        if (run) {
-          const action = String(args.action ?? '');
-          if (action === 'skill_resource') {
-            const path = String(args.resourcePath ?? '');
-            const bytes = readSkillFile(run.snapshot.package, path);
-            if (bytes.length > 65536 || bytes.includes(0)) throw new Error('后台静态资源读取只支持不超过 64 KiB 的文本文件。');
-            return { path, versionId: run.version_id, content: new TextDecoder('utf-8', { fatal: true }).decode(bytes) };
-          }
-          if (action === 'skill_run') return { skill: run.snapshot.definition.name, content: run.snapshot.definition.content, parameters: run.snapshot.parameters };
-          if (!run.snapshot.contract?.actions?.includes(action)) throw new Error('此业务动作不在本次 Skill 的明确操作范围内。');
-          // The contract is the run's; the authorization underneath it is the owner's, read again as it stands now
-          // (#352), and fixed to the item (#350): withdrawn allows nothing, one gone missing is damaged data, and
-          // what may run goes on as the item is allowed to ask for it. The run's own plan authorization follows.
-          const standing = await this.authorizedWorkAction(item, action, args);
-          if (!standing.allowed) return await this.refusedWorkAction(item, action, standing);
-          return await capturePlanReads(this.repos!, this.taskPlanAccess, run, async () => {
-            let authorized = run.snapshot.plan ? await this.taskPlanAccess.action(run.snapshot.plan.authorization, action, standing.args) : standing.args;
-            if (run.snapshot.plan && Object.hasOwn(this.planningActions, action)) {
-              const timeZone = run.snapshot.plan.configuration.timeZone;
-              const date = localDay(run.snapshot.plan.triggeredAt, timeZone).date;
-              authorized = fixedPlanningWindow(authorized, date, timeZone);
-            }
-            return this.invokeWork(this.skillBusinessAction(action), item, agent.id, args, authorized, !!budgetWaiting);
-          });
-        }
-        const role = this.roles.get(item.role);
-        const action = String(args.action ?? '');
-        const handler = role && Object.hasOwn(role.actions, action) ? role.actions[action] : undefined;
-        // No handler has run: report a correctable business rejection without
-        // turning it into an ambiguous host/tool failure after dispatch.
-        if (!handler) return { status: 'rejected', businessExecuted: false, action,
-          reason: `此 Worker 不支持这项操作（${item.role}/${action}），未执行业务动作；请使用当前职责允许的动作。`,
-          allowedActions: Object.keys(role?.actions ?? {}) };
-        // #350: an item the entry accepted may run a business action only as its own authorization allows, and only
-        // on the source it fixed. Decided here, before any handler: what is refused reaches no platform, and is on
-        // record. What may run goes to the handler as the item is allowed to ask for it.
-        const verdict = await this.authorizedWorkAction(item, action, args);
-        if (!verdict.allowed) return await this.refusedWorkAction(item, action, verdict);
-        const allowed = verdict.args;
-        if (['focus_update', 'daily_plan_confirm', 'daily_plan_save', 'daily_review_save', 'digest_enable', 'digest_control'].includes(action)) await this.workerRuns.observe(agent.session, true);
-        const bounded = Object.hasOwn(this.planningActions, action) ? await this.digest.planningArgs(item, allowed) : allowed;
-        return await this.invokeWork(handler, item, agent.id, args, bounded, !!budgetWaiting, verdict.meeting);
-      } catch (error) {
-        const refusal = error instanceof SourcePreparationError ? error.cause : error;
-        if (refusal instanceof ChangedWork) return this.refusedWorkAction(item, String(args.action), {
-          allowed: false, code: 'not_granted', reason: refusal.message, target: null, grant: null, allowedActions: [],
-        });
-        if (!(error instanceof SourcePreparationError)) throw error;
-        const reason = `本次尚未提交平台写入，需补充或修复后继续：${error.message}`.slice(0, 2000);
-        const waiting = run ? await this.skillRuns.waitForInput(run, reason) : await this.workerRuns.wait(agent, reason);
-        return { ...(waiting as Record<string, unknown>), businessExecuted: false, reason, requested: args };
-      }
-    });
-  }
-
-  private async readAcceptedEvidence(item: WorkItemRow) {
-    const { workspaceId } = await this.ontologyWorkspace();
-    if (!this.routerEntry || !this.accessSessionId) throw new Error('工作区尚未就绪。');
-    return acceptedEvidence({ ...this.entryContext(workspaceId), read: ref => this.ontologyRead(ref) }, item);
-  }
-
-  /** No platform calls. Keep revalidation and the historical read on a single SQLite snapshot. */
-  private async workerPlanEvidence(item: WorkItemRow) {
-    return this.dbRef.withTransaction(async () => {
-      const current = await this.repos!.workItems.get(item.id);
-      if (current?.status === 'running' && current.active_worker_run_id === item.active_worker_run_id) {
-        try { return await this.readAcceptedEvidence(current); }
-        catch { /* Missing or stale evidence cannot grant access to a different revision. */ }
-      }
-      return this.refusedWorkAction(item, 'accepted_item_evidence', { allowed: false, code: 'not_granted',
-        reason: '原授权、入口、来源或采纳项依据已变化，不能读取，请重新核对。', target: null, grant: null, allowedActions: [] });
-    });
-  }
-
-  /** A business action the item's authorization did not allow (#350, #352): put on record and answered as
-   * something the run can act on. No handler ran and nothing reached a platform. Authorization gone missing is
-   * also said in the log, once for an item: that is damaged data, not a decision anyone made. */
-  private async refusedWorkAction(item: WorkItemRow, action: string, verdict: Extract<ActionVerdict, { allowed: false }>): Promise<Record<string, unknown>> {
-    await this.repos!.actionRefusals.record({ work_item_id: item.id, mandate_id: item.mandate_id ?? null, action,
-      requested_domain: verdict.target?.domain ?? null, requested_source_id: verdict.target?.sourceId ?? null,
-      granted: verdict.grant, code: verdict.code, reason: verdict.reason });
-    if (verdict.code === 'no_mandate' && !this.mandateMissing.has(item.id)) {
-      this.mandateMissing.add(item.id);
-      console.warn(`[pa24] 数据异常：交办「${item.title}」（${item.id}）经分派接纳，却找不到授权快照；它的业务动作一律拒绝。`);
-    }
-    return { status: 'rejected', businessExecuted: false, action, reason: verdict.reason, allowedActions: verdict.allowedActions };
-  }
-
-  /** Whether a work item's business action may run, as the item's own authorization allows (#350), as that
-   * authorization stands now (#350 fixed it, #352 reads its state): withdrawn allows nothing, and missing is
-   * damaged data. Only an authorization fixed to the item is read otherwise; an item without one — delegated
-   * directly, or by the compatible tool — is left to the action's own checks, as before. */
-  private async authorizedWorkAction(item: WorkItemRow, action: string, args: Record<string, unknown>):
-    Promise<ActionVerdict & { meeting?: ProjectMeetingGrant }> {
-    if (isProjectMeetingWork(item.id) || isDesktopWork(item.id)) {
-      if (this.dbRef.kind !== 'sqlite' || !this.localSessionId || item.parent_session_id !== this.localSessionId) throw new ChangedWork();
-      const parent = await this.ctx.sessionController.resolveAgent(this.localSessionId);
-      if ('error' in parent || parent.agent.id !== this.localSessionId || this.roleFor(parent.agent) !== 'local-robot') throw new ChangedWork();
-      const context = { ...await this.ontologyWorkspace(), sessionId: parent.agent.id,
-        timeZone: this.config!.timeZone, registry: this.sourceRegistry };
-      if (isDesktopWork(item.id)) {
-        if (parent.agent.session.header.parentSession || parent.agent.session.header.cwd !== this.workspace?.statePath
-          || !this.config?.enabledWorkers.includes(item.role)) throw new ChangedWork();
-        return desktopGrant({ ...context, db: this.dbRef }, item, args);
-      }
-      return projectMeetingGrant(context, item, args);
-    }
-    if (item.origin === 'weixin' && item.role === 'reminders' && !ordinaryWeixinReminder.test(item.id)) {
-      const source = item.owner_input;
-      if (source?.kind !== 'weixin' || !source.sourceId || item.id !== weixinPlanWorkId(item.parent_session_id, source.sourceId))
-        return { allowed: false, code: 'not_granted', reason: '微信计划交办的原消息与编号不符，请核对原交办。', target: null, grant: null, allowedActions: [] };
-      const allowedActions = ['digest_list', 'digest_control', 'digest_enable'];
-      if (!allowedActions.includes(action)) return { allowed: false, code: 'not_granted',
-        reason: '微信常用计划只开放查询、预览和本人确认。', target: null, grant: null, allowedActions };
-    }
-    const mandate = item.mandate_id ? await this.repos!.workMandates.forWork(item.id) : null;
-    if (mandate && isPilotPolicy(mandate.policy_version) && !Object.hasOwn(workActions, action) && item.mandate_state !== 'revoked') {
-      const { workspaceId } = await this.ontologyWorkspace();
-      await this.checkWorkOrigin(item, workspaceId);
-    }
-    const registrations = mandate?.snapshot.access === 'item' && mandate.snapshot.capabilities.some(grant => grant.targets?.length)
-      ? await this.repos!.sources.list() : [];
-    return authorizeWorkAction({ action, args, registrations, owner: item.owner_input ?? null, sources: effectiveSources(this.config!), recipient: this.config?.ownerOpenId ?? null,
-      decisionId: item.decision_id, mandateState: item.mandate_state,
-      mandate: mandate ? { id: mandate.id, decisionId: mandate.decision_id, capabilities: mandate.snapshot.capabilities, ownerEvidence: mandate.snapshot.ownerEvidence,
-        ...(mandate.snapshot.access ? { access: mandate.snapshot.access } : {}) } : null });
   }
 
   async memorySnapshot(input: Record<string, unknown> = {}, history = false) {
@@ -4729,8 +3079,8 @@ export class PaRuntime {
    */
   async memoryTool(args: Record<string, unknown>, agent: DshAgent): Promise<unknown> {
     return this.executions.run(async () => {
-      await this.assertCall(agent);
-      const role = this.roleFor(agent);
+      await this.toolAuthority.assertCall(agent);
+      const role = this.toolAuthority.roleFor(agent);
       if (!role || !this.memory || !this.workspace) throw new Error('记忆仅对绑定的 24私助 工作区会话开放。');
       const action = String(args.action ?? 'search');
       const actions = ['search', 'put', 'delete', 'activate', 'deactivate', 'restore', 'purge', 'inspect', 'preview', 'apply', 'undo', 'changesets', 'history'];
@@ -4819,7 +3169,7 @@ export class PaRuntime {
   // ---- calendar (F04) -------------------------------------------------------
 
   private async calendarBusy(args: Record<string, unknown>): Promise<unknown> {
-    const result = await this.sourceCalendar.all(args);
+    const result = await this.workspaceSources.calendar.all(args);
     return { ...result, busy: result.events.filter(row => row.freeBusy !== 'free') };
   }
 
@@ -4841,16 +3191,17 @@ export class PaRuntime {
         existing = row; operationIdOverride = row.id; args = { ...args, channel, calendarId };
       }
     }
-    if (!existing || existing.params.sourceContract === 1) return this.sourceCalendarWrites.write(item, kind, args, operationIdOverride, guard);
+    if (!existing || existing.params.sourceContract === 1) return this.workspaceSources.calendarWrites.write(item, kind, args, operationIdOverride, guard);
     // Pre-Manticore acknowledged operations retain their stored receipt
     // format. They are never reconstructed from the new global defaults.
     if (kind === 'create' && operationIdOverride && isCandidateOperation(operationIdOverride)) {
       return this.gate(`candidate:${operationIdOverride}`, async () => {
-        const original = await this.externalOperations.candidateCreation(operationIdOverride, 'calendar', args);
-        const channel = original?.channel ?? this.config!.calendarChannel;
+        const original = candidateCreation(await this.repos!.operations.get(operationIdOverride), 'calendar', args);
+        if (!original) throw new Error('原候选操作不存在，请核对。');
+        const channel = original.channel;
         return channel === 'wecom'
-          ? this.wecomChannels.wecomCalendarWrite(item, kind, original?.args ?? args, operationIdOverride)
-          : this.feishu.calendarWrite(item, kind, original?.args ?? args, operationIdOverride);
+          ? this.wecomChannels.wecomCalendarWrite(item, kind, original.args, operationIdOverride)
+          : this.feishu.calendarWrite(item, kind, original.args, operationIdOverride);
       });
     }
     const prior = kind === 'create' ? null : await this.repos!.calendar.findEvent(String(args.eventId ?? ''));
@@ -4866,7 +3217,7 @@ export class PaRuntime {
    * clarified before anything is sent.
    */
   private async meetingSchedule(item: WorkItemRow, args: Record<string, unknown>): Promise<unknown> {
-    const target = await this.sourceCalendarWrites.target(args);
+    const target = await this.workspaceSources.calendarWrites.target(args);
     if (target.platform === 'wecom') {
       throw new Error('会议邀请（meeting_schedule）依赖飞书联系人解析，企微日程渠道不可用；可先用 calendar_create 建企微日程（不含邀请），邀请由本人在企微发起。');
     }
@@ -4874,7 +3225,7 @@ export class PaRuntime {
   }
 
   private async syncCalendarWindow(calendarId: string, from: Date, to: Date, channel?: 'feishu' | 'wecom'): Promise<{ ok: boolean; error?: string }> {
-    try { await this.sourceCalendarWrites.target({ calendarId, ...(channel ? { channel } : {}) }, 'read'); }
+    try { await this.workspaceSources.calendarWrites.target({ calendarId, ...(channel ? { channel } : {}) }, 'read'); }
     catch (error) { return { ok: false, error: (error as Error).message }; }
     if ((channel ?? (calendarId === 'wecom' ? this.config!.calendarChannel : 'feishu')) === 'wecom') return this.wecomChannels.syncWecomCalendarWindow(from, to);
     return this.feishu.syncCalendarWindow(calendarId, from, to);
@@ -4883,7 +3234,7 @@ export class PaRuntime {
   // ---- tasks & projects (F03) ----------------------------------------------
 
   private async taskList(args: Record<string, unknown>, guard?: WorkerActionGuard): Promise<unknown> {
-    try { return await this.sourceTodo.query(args, true, true, guard?.captureTodos); }
+    try { return await this.workspaceSources.todos.query(args, true, true, guard?.captureTodos); }
     catch (error) {
       if (!(error instanceof TodoQueryValidationError)) throw error;
       return { status: 'rejected', businessExecuted: false, action: 'task_list', reason: error.message };
@@ -4941,7 +3292,7 @@ export class PaRuntime {
     const project = await (scope?.repos ?? this.repos!).projects.get(projectId);
     if (!project) throw new Error('项目不存在。');
     if (scope) {
-      const { tasks, missing } = await readProjectTasks({ repos: scope.repos, registry: this.sourceRegistry, todos: this.sourceTodo }, projectId);
+      const { tasks, missing } = await readProjectTasks({ repos: scope.repos, registry: this.workspaceSources.registry, todos: this.workspaceSources.todos }, projectId);
       this.assertWorkspaceBinding(binding);
       const remaining = tasks.filter(task => task.status === 'open');
       const summary = remaining.length ? `剩余 ${remaining.length} 项，下一步可核对「${remaining[0]!.summary}」。` : '暂未查到可核实的未完成待办。';
@@ -4965,84 +3316,6 @@ export class PaRuntime {
       next: open[0] ? { guid: open[0]!.task_guid, summary: open[0]!.summary, dueAt: isoDate(open[0]!.due_at) } : null,
       message: open.length === 0 ? `项目暂无待办：已完成 ${completed.length} 项，已取消 ${tasks.filter(t => t.status === 'canceled').length} 项。` : `剩余 ${open.length} 项；下一步：${open[0]!.summary}`,
     };
-  }
-
-  /**
-   * memo_save as a staged operation: create (CLI) is recorded the moment the
-   * platform returns a document id, so a retry resumes from the read-back
-   * instead of creating a second document. Outcome-unknown attempts are never
-   * auto-retried; they require reconciliation first.
-   */
-  private async saveMemo(item: WorkItemRow, args: Record<string, unknown>): Promise<unknown> {
-    const topic = text(args.topic, 200);
-    const content = text(args.content);
-    const source = text(args.source ?? `事项 ${item.id}`, 500);
-    const operationId = `memo:${item.id}:${hash(`${topic}\n${content}`)}`;
-    return this.gate(operationId, async () => {
-      let { created, row: operation } = await this.externalOperations.stageWithId(operationId, item, 'memo.save_doc', { topic, contentHash: hash(content) });
-      if (!created && this.config!.mode === 'feishu' && operation.receipt?.demo === true && !operation.receipt.docId) {
-        await this.repos!.operations.update(operationId, { status: 'failed', receipt: null });
-        ({ created, row: operation } = await this.externalOperations.stageWithId(operationId, item, 'memo.save_doc', { topic, contentHash: hash(content) }));
-      }
-      if (!created) {
-        if (operation.status === 'succeeded') {
-          const memo = await this.repos!.memos.get(operationId);
-          return {
-            operationId,
-            reused: true,
-            message: '此备忘此前已保存，未重复创建文档。',
-            docUrl: memo?.doc_url ?? operation.receipt?.docUrl ?? null,
-          };
-        }
-        if (operation.status === 'unknown') {
-          throw new Error('上次保存的结果未知（超时或响应丢失）；请先核对配置的目录或知识库是否已生成文档，确认后再继续，不会自动重试。');
-        }
-      }
-      const live = this.config!.mode === 'feishu';
-      try {
-        let external: { docId: string | null; url: string | null; revision: string | null; warnings: string[] } = {
-          docId: (operation.receipt?.docId as string | undefined) ?? null,
-          url: (operation.receipt?.docUrl as string | undefined) ?? null,
-          revision: null,
-          warnings: [],
-        };
-        if (live && !external.docId) {
-          requiredNoteParent(this.config!);
-          external = await this.externalOperations.perform(operationId, () => this.feishu.createMemoDocument(item, topic, content));
-        }
-        if (external.docId && live) {
-          const readback = await this.feishu.readMemoDocument(external.docId);
-          external = { ...external, revision: readback.revision };
-        }
-        const memo = await this.repos!.memos.insert({
-          id: operationId,
-          work_item_id: item.id,
-          topic,
-          content,
-          doc_url: external.url,
-          doc_id: external.docId,
-          doc_revision: external.revision,
-          source,
-          occurred_on: new Date().toISOString().slice(0, 10),
-        });
-        await this.repos!.operations.update(operationId, {
-          status: 'succeeded',
-          receipt: { docId: external.docId, url: external.url, revision: external.revision, warnings: external.warnings, memoId: memo.id, demo: !live },
-        });
-        await this.repos!.workItems.update(item.id, {
-          result_ref: { operationId, docUrl: external.url, demo: !live },
-        });
-        return {
-          operationId,
-          docUrl: external.url,
-          demo: !live,
-          message: live && external.docId ? '备忘已保存为飞书文档并回读确认。' : '演示模式：备忘已入业务账本，未创建飞书文档。',
-        };
-      } catch (error) {
-        await this.externalOperations.fail(operationId, error);
-        throw error;
-      }
-    });
   }
 
   // ---- outreach, recurring tasks, waiting items (F08) ------------------------
@@ -5116,12 +3389,12 @@ export class PaRuntime {
 
   /** Assign an existing task to a collaborator under an explicit instruction (P13). */
   private async taskAssign(item: WorkItemRow, args: Record<string, unknown>): Promise<unknown> {
-    if (Array.isArray(args.assigneeIds)) return this.sourceTodoWrites.write(item, 'assign', args);
-    const original = await this.sourceTodo.resolve(args);
+    if (Array.isArray(args.assigneeIds)) return this.workspaceSources.todoWrites.write(item, 'assign', args);
+    const original = await this.workspaceSources.todos.resolve(args);
     if (original.target.platform !== 'feishu') throw new SourcePreparationError('企微分派请提供已确认的 userid（assigneeIds），不会把飞书 open_id 当作企微身份。');
     const resolved = await this.resolveCollaborator(args);
     if ('clarify' in resolved) throw new SourcePreparationError(`被分派人无法唯一确定（${resolved.clarify}）；请先澄清。`);
-    return this.sourceTodoWrites.write(item, 'assign', { ...args, sourceId: original.target.sourceId, assigneeIds: [resolved.openId] });
+    return this.workspaceSources.todoWrites.write(item, 'assign', { ...args, sourceId: original.target.sourceId, assigneeIds: [resolved.openId] });
   }
 
   /** Current fingerprint of a followed source, or null when it cannot be read. */
@@ -5251,11 +3524,11 @@ export class PaRuntime {
     if (args.eventId && !args.sourceId && !args.objectId && !(await this.repos!.sourceProjection.calendarLocations(String(args.eventId))).length) {
       const legacy = await this.repos!.calendar.findEvent(String(args.eventId));
       if (legacy) {
-        const original = await this.sourceCalendarWrites.target({ calendarId: legacy.calendar_id, channel: legacy.channel }, 'read');
+        const original = await this.workspaceSources.calendarWrites.target({ calendarId: legacy.calendar_id, channel: legacy.channel }, 'read');
         args = { ...args, sourceId: original.sourceId };
       }
     }
-    const resolved = await this.sourceCalendar.resolve(args);
+    const resolved = await this.workspaceSources.calendar.resolve(args);
     const eventId = resolved.eventId;
     const event = this.sourceEvent(resolved.target, resolved.item);
     if (!event || event.status === 'canceled') throw new Error('日程不存在或已取消；请先 calendar_query 同步并确认 event_id。');
@@ -5299,7 +3572,7 @@ export class PaRuntime {
     const target = plan.schedule_spec?.sourceTarget as SourceTarget | undefined;
     let event = target ? null : await this.repos!.calendar.findEvent(eventId);
     if (target) {
-      try { event = this.sourceEvent(target, await this.sourceCalendar.inspect(target, eventId)); }
+      try { event = this.sourceEvent(target, await this.workspaceSources.calendar.inspect(target, eventId)); }
       catch (error) { return { planId: plan.id, skipped: 'source_unknown', message: `暂不发送准备包：原日程核验失败（${(error as Error).message}）；请核对原来源。` }; }
     }
     // A just-created meeting may have no prior list observation. Re-read the
@@ -5312,7 +3585,7 @@ export class PaRuntime {
     const expected = plan.schedule_spec?.eventFingerprint ?? (event ? eventFingerprint(event) : null);
     const checkSource = async () => {
       if (target) {
-        try { event = this.sourceEvent(target, await this.sourceCalendar.inspect(target, eventId)); }
+        try { event = this.sourceEvent(target, await this.workspaceSources.calendar.inspect(target, eventId)); }
         catch (error) { return { planId: plan.id, skipped: 'source_unknown', message: `暂不发送准备包：${(error as Error).message}。` }; }
       }
       const verdict = target ? { valid: !!event && event.status !== 'canceled' && eventFingerprint(event) === expected, unknown: false, reason: undefined }
@@ -5408,316 +3681,10 @@ export class PaRuntime {
     return { planId: plan.id, eventId, sources, message: '会前准备包已生成并入发送队列（发送前复查过会议状态）；资料缺口见 sources 与正文。' };
   }
 
-  /**
-   * Post-meeting minutes (P27): the owner's material becomes a Feishu document
-   * plus separately stored candidate actions; generating minutes never
-   * executes anything.
-   */
-  private async minutesBuild(item: WorkItemRow, args: Record<string, unknown>): Promise<unknown> {
-    const topic = text(args.topic, 200);
-    const content = text(args.content, 60000);
-    const eventId = args.eventId ? String(args.eventId) : null;
-    const candidates = (Array.isArray(args.candidates) ? args.candidates : []).slice(0, 30).map((entry: Record<string, unknown>, index: number) => ({
-      index,
-      summary: text(entry.summary, 300),
-      sourceQuote: entry.sourceQuote ? text(entry.sourceQuote, 300) : '（出处未标注）',
-      owner: entry.owner ? text(entry.owner, 100) : null,
-      due: entry.due ? String(entry.due) : null,
-      start: entry.start ? String(entry.start) : null,
-      end: entry.end ? String(entry.end) : null,
-      unknown: entry.unknown ? text(entry.unknown, 200) : null,
-    }));
-    const revisionKey = args.revisionKey ? text(args.revisionKey, 200) : '';
-    // Save the minutes document through the memo pipeline (create + readback).
-    const saved = (await this.saveMemo(item, { topic: `会议纪要：${topic}`, content, source: `会后纪要（事项 ${item.id}${eventId ? `，会议 ${eventId}` : ''}）` })) as { operationId: string; docUrl?: string | null };
-    const memoRow = (await this.repos!.memos.get(saved.operationId)) ?? null;
-    const generation = { workItemId: item.id, memoId: memoRow?.id ?? saved.operationId, eventId, topic, candidates, revisionKey };
-    const id = `min-${hash(JSON.stringify(generation))}`;
-    const minutes = await this.gate(`minutes:${id}`, async () => {
-      // Legacy versions used random IDs. Preserve their action identities.
-      const prior = await this.repos!.minutes.get(id) ?? (!revisionKey ? await this.repos!.minutes.findGeneration(generation) : null);
-      const operationId = `minutes.generate:${id}`;
-      await this.repos!.operations.begin({ id: operationId, workItemId: item.id, action: 'minutes.generate', params: generation });
-      const row = prior ?? await this.repos!.minutes.insert({ id, work_item_id: item.id, event_id: eventId, topic,
-        memo_id: memoRow?.id ?? null, doc_url: memoRow?.doc_url ?? saved.docUrl ?? null, candidates, status: 'draft' });
-      await this.repos!.operations.update(operationId, { status: 'succeeded', receipt: { minutesId: row.id } });
-      return row;
-    });
-    // The existing memo instruction already covered storing these minutes.
-    // Collect only that document as an unpublished local draft. This does
-    // not grant the originating Worker access to any local material.
-    const draft = this.dbRef.kind === 'sqlite' && memoRow?.doc_id && item.role === 'memo' && !item.skill
-      && item.execution_mode !== 'skill' && (item.origin === 'local' || item.origin === 'feishu')
-      ? await this.handwriting.collectMeetingMinutes(minutes.id) : null;
-    return {
-      minutesId: minutes.id,
-      ...(draft && { draft }),
-      docUrl: minutes.doc_url,
-      candidates: minutes.candidates,
-      message: `纪要已保存为飞书文档并回读确认；候选行动 ${candidates.length} 项仅列出（带出处），未执行任何行动。需要办理时请在电脑端资料中核对版本并单独确认一项。`,
-    };
-  }
 
-  /**
-   * Execute only the selected, sufficiently-specified candidates (P27; the
-   * selection/execution contract the handwriting chain reuses). Idempotent per
-   * candidate: repeats return the existing object, unknown outcomes refuse a
-   * blind retry.
-   */
-  private async minutesAdoptActions(item: WorkItemRow, args: Record<string, unknown>): Promise<unknown> {
-    const minutes = await this.repos!.minutes.get(String(args.minutesId ?? ''));
-    if (!minutes) throw new Error('纪要不存在；请先用 minutes_build 生成。');
-    const instruction = text(args.instruction ?? '', 500);
-    if (!instruction) throw new Error('执行候选行动需要本人明确的指令依据（instruction）。');
-    const wanted = Array.isArray(args.indexes) ? (args.indexes as number[]).map(Number) : [];
-    if (wanted.length === 0) throw new Error('需要提供选择的候选编号（indexes[]）。');
-    const results = [];
-    for (const index of wanted) {
-      const candidate = (minutes.candidates ?? []).find((c: { index: number }) => c.index === index);
-      if (!candidate) {
-        results.push({ index, ok: false, error: `候选 ${index} 不存在。` });
-        continue;
-      }
-      if (candidate.unknown) {
-        results.push({ index, ok: false, error: `候选 ${index} 含未知项（${candidate.unknown}），信息不足不执行；请先补齐。` });
-        continue;
-      }
-      try {
-        if (candidate.start && candidate.end) {
-          // Minutes-scoped idempotency for calendar candidates too: repeated
-          // selections from any session return the existing event (P27).
-          const operationId = `minutes.action:${minutes.id}:${index}`;
-          const created = (await this.calendarWrite(item, 'create', { summary: candidate.summary, start: candidate.start, end: candidate.end, _authorization: { minutesId: minutes.id, index, instruction, sourceQuote: candidate.sourceQuote } }, operationId)) as { eventId?: string; url?: string | null; operationId?: string };
-          results.push({ index, ok: true, kind: 'calendar', ...(created as object), minutesId: minutes.id });
-        } else {
-          // Minutes-scoped idempotency: the stable key is (minutes, index), not
-          // the delegating work item, so a repeated selection from any session
-          // returns the same task instead of creating a second one (P27).
-          const created = await this.taskLifecycle.create(item, {
-            summary: candidate.summary,
-            due: candidate.due ?? undefined,
-            _operationId: `minutes.action:${minutes.id}:${index}`,
-            _instruction: instruction,
-            _authorization: { minutesId: minutes.id, index, sourceQuote: candidate.sourceQuote },
-          });
-          results.push({ index, ok: true, kind: 'task', ...(created as object) });
-        }
-      } catch (error) {
-        results.push({ index, ok: false, error: (error as Error).message });
-      }
-    }
-    const failed = results.filter(r => !r.ok).length;
-    if (failed === 0) await this.repos!.minutes.update(minutes.id, { status: 'actions_taken' });
-    return {
-      minutesId: minutes.id,
-      executed: results.length - failed,
-      failed,
-      results,
-      message: failed === 0
-        ? `已按你的选择执行 ${results.length} 项（幂等：重复选择同一编号返回已有对象）。`
-        : `执行 ${results.length - failed} 项，${failed} 项未执行（见明细：信息不足/失败逐项列出）；纪要生成不等于行动已执行。`,
-    };
-  }
-
-  // ---- reviewed-note actions & trusted retrieval (F11) ------------------------
-
-  /**
-   * Execute selected candidate actions from an approved note version (P34).
-   * Content approval and action authorization stay separate records; the
-   * version must be approved AND still match the live document.
-   */
-  private noteAdoptActions(item: WorkItemRow, args: Record<string, unknown>): Promise<unknown> {
-    return this.handwriting.withCurrentMaterial(String(args.noteId ?? ''), () => this.gate(`note-actions:${String(args.noteId ?? '')}`, () => this.adoptNoteActions(item, args)));
-  }
-
-  private async adoptNoteActions(item: WorkItemRow, args: Record<string, unknown>, target?: SourceTarget): Promise<unknown> {
-    const noteId = String(args.noteId ?? '');
-    const note = await this.repos!.notes.getNote(noteId);
-    if (!note) throw new Error('笔记不存在。');
-    const trust = await this.handwriting.inspectTrust(noteId, String(args.versionId ?? ''));
-    const version = trust.version;
-    const versionId = version.id;
-    const instruction = String(args.instruction ?? '').trim();
-    if (!instruction) throw new SourcePreparationError('执行笔记行动需要本人明确的指令依据（instruction）；审核通过不等于行动授权。');
-    if (version.status !== 'approved') {
-      throw new SourcePreparationError(`只有本人已审核通过的版本才能执行行动（当前 ${version.status}）；请先在飞书审核卡批准具体版本。`);
-    }
-    const approval = (await this.repos!.notes.decisionsOf(noteId)).find(decision => decision.version_id === versionId && decision.decision === 'approve' && decision.fingerprint === version.fingerprint);
-    if (!approval || approval.reviewer_open_id !== this.config!.ownerOpenId) throw new SourcePreparationError('此版本没有当前主人对确切内容的审核凭证；请重新发布并由当前主人审核。');
-    // Re-verify the live document still matches the approved fingerprint:
-    // edited or unverifiable content never silently becomes execution params.
-    if (trust.currentValidity === 'unknown') throw new SourcePreparationError(`无法核验文档当前内容（${trust.reason}）；暂不执行，请稍后再试。`);
-    if (trust.currentValidity !== 'matches') {
-      throw new SourcePreparationError('文档内容与已审核版本不一致（已修改）；旧批准不覆盖新内容，请先重新发布候选并审核。');
-    }
-    const derived = noteDerivedContent(version);
-    if (derived.derivedStatus === 'needs_rebuild') throw new SourcePreparationError('当前版本的结构化候选尚未重建或缺少同源证明；请重新整理当前文档并审核新候选，不能执行旧版本行动。');
-    const candidates = (Array.isArray(derived.candidates) ? derived.candidates : []) as NoteCandidate[];
-    const requestedIds = Array.isArray(args.candidateIds) ? args.candidateIds.map(String) : [];
-    const wanted = [...new Set(requestedIds.length ? requestedIds.map(id => candidates.findIndex((candidate, index) => (candidate.id ?? `legacy-${version.version}-${index}`) === id)) : Array.isArray(args.indexes) ? (args.indexes as number[]).map(Number) : [])];
-    if (wanted.length === 0) throw new SourcePreparationError('需要提供所选 candidateIds 或 indexes。');
-    const links = await this.repos!.notes.actionLinks(noteId);
-    const results = [];
-    for (const index of wanted) {
-      let candidate = candidates[index];
-      if (!candidate?.summary) {
-        results.push({ index, ok: false, error: `候选 ${index} 不存在或无摘要。` });
-        continue;
-      }
-      const candidateId = candidate.id ?? `legacy-${version.version}-${index}`;
-      let linked = links.find(link => link.candidate_id === candidateId);
-      const operationId = linked?.operation_id ?? noteOperationKey(noteId, version.version, candidateId, index);
-      const previous = await this.repos!.operations.get(operationId);
-      const unknowns = candidateUnknowns(candidate, index, Array.isArray(derived.unknowns) ? derived.unknowns : []);
-      const requestedClarification = Array.isArray(args.clarifications) ? args.clarifications.find((entry: any) => entry?.index === index) as Record<string, any> | undefined : undefined;
-      // Once an operation is recorded, its intent is immutable even when the
-      // remote acknowledgement arrived before a local projection failed. The
-      // action gate also prevents two concurrent clarifications from racing.
-      if (previous && requestedClarification && !isDeepStrictEqual(requestedClarification, previous.params.clarification)) {
-        results.push({ index, ok: false, error: '该候选已按原澄清记录执行意图，不能在重试中改写；请先按原参数恢复并核对已有对象，再明确修改对象或整理新版本。' });
-        continue;
-      }
-      const clarification = previous ? previous.params.clarification as Record<string, any> | undefined : requestedClarification;
-      if (unknowns.length) {
-        const resolutions = Array.isArray(clarification?.resolutions) ? clarification.resolutions : [];
-        if (!clarification?.resolved?.summary || unknowns.some(unknown => !resolutions.some((r: any) => r?.unknown === unknown && typeof r.answer === 'string' && r.answer.trim()))) {
-          results.push({ index, ok: false, error: `候选 ${index} 含未澄清疑点：${unknowns.join('、')}；请提供逐项答案及 resolved 行动字段。` });
-          continue;
-        }
-        const resolved = clarification.resolved;
-        candidate = { ...candidate, summary: text(resolved.summary, 500),
-          due: resolved.due == null ? undefined : text(resolved.due, 100),
-          start: resolved.start == null ? undefined : text(resolved.start, 100),
-          end: resolved.end == null ? undefined : text(resolved.end, 100) };
-        if (!!candidate.start !== !!candidate.end) { results.push({ index, ok: false, error: '澄清后的时间块需要完整开始和结束时间。' }); continue; }
-      }
-      const parameters = candidateParameters(candidate);
-      const destination = target && candidateDestination(target, this.config!.timeZone);
-      const parametersFingerprint = candidateFingerprint(parameters, destination);
-      if (target && previous && (previous.params.parametersFingerprint !== parametersFingerprint
-          || !previous.params.sourceTarget || !isDeepStrictEqual(previous.params.destination, destination))) {
-        throw new Error('已有操作缺少与该授权一致的原目标，请核对原回执。');
-      }
-      const fixed = target ? { _sourceTarget: previous?.params.sourceTarget ?? target } : {};
-      // Upgraded notes may have an operation but no material relationship yet.
-      // Recover the link from its original version and grant, never this version.
-      if (!linked && previous) {
-        try {
-          const original = await this.repos!.notes.getVersion(String(previous.params.versionId ?? ''));
-          const originalIndex = previous.params.index;
-          const originalCandidate = original && noteDerivedContent(original).candidates?.[originalIndex];
-          if (!original || original.note_id !== noteId || previous.params.noteId !== noteId || !Number.isInteger(originalIndex)
-            || !originalCandidate || (originalCandidate.id ?? `legacy-${original.version}-${originalIndex}`) !== candidateId) {
-            throw new Error('原行动缺少一致的资料版本及候选依据；请先核对原回执，不建立新授权。');
-          }
-          const family = ['calendar.create', 'wecom_calendar.create'].includes(previous.action) ? 'calendar' : 'task';
-          const recovered = await this.externalOperations.candidateCreation(operationId, family, { _authorization: { noteId, versionId: original.id, index: originalIndex } });
-          if (!recovered) throw new Error('原行动记录已变化，请重新核对。');
-          linked = await this.repos!.notes.linkAction({ note_id: noteId, candidate_id: candidateId, operation_id: operationId, version_id: original.id,
-            parameters: candidateParameters(previous.params.request ?? { ...originalCandidate, ...previous.params.clarification?.resolved }),
-            authorization_record: (previous.params.request?._authorization ?? recovered.args._authorization) as Record<string, unknown> });
-        } catch (error) { results.push({ index, candidateId, ok: false, operationId, error: (error as Error).message }); continue; }
-      }
-      // Cross-version identity only links the object. It does not carry an
-      // old grant onto new text, a new sort order, or different parameters.
-      if (linked && linked.version_id !== versionId && previous) {
-        if (previous.status === 'succeeded') {
-          results.push({ index, candidateId, ok: true, reused: true, operationId, receipt: previous.receipt,
-            changeProposal: materialFingerprint(linked.parameters) === materialFingerprint(parameters) ? null : { previous: linked.parameters, proposed: parameters },
-            message: '此候选已有成功对象；已保留关联。参数变化仅作为建议，需要另行明确授权修改原对象。' });
-        } else results.push({ index, candidateId, ok: false, operationId, error: '旧版本行动尚未明确完成；请先按原授权核对或恢复，不以新版本重建对象。' });
-        continue;
-      }
-      // Recovering the same candidate keeps the original grant and entry.
-      // Current content, version and owner are still verified above; new wording
-      // is a request to recover its receipt, not a replacement authorization.
-      const authorization = previous?.params.request?._authorization ?? { noteId, versionId, candidateId, index, instruction: previous?.params.instruction ?? instruction, owner: this.config!.ownerOpenId,
-        sourceSessionId: previous?.params.sourceSessionId ?? item.parent_session_id, sourceQuote: candidate.sourceQuote, parametersFingerprint, ...(destination && { destination }), ...(clarification ? { clarification } : {}) };
-      try {
-        if (!target && !linked) await this.repos!.notes.linkAction({ note_id: noteId, candidate_id: candidateId, operation_id: operationId, version_id: versionId, parameters, authorization_record: authorization });
-        if (candidate.start && candidate.end) {
-          const created = (await this.calendarWrite(item, 'create', { ...parameters, ...fixed, timeZone: previous?.params.timeZone, _authorization: authorization }, operationId)) as { eventId?: string; url?: string | null };
-          results.push({ index, candidateId, ok: true, kind: 'calendar', sourceQuote: candidate.sourceQuote ?? null, ...(created as object) });
-        } else {
-          const created = await this.taskLifecycle.create(item, {
-            ...parameters, ...fixed,
-            _operationId: operationId,
-            _instruction: previous?.params.instruction ?? instruction,
-            _authorization: authorization,
-          });
-          results.push({ index, candidateId, ok: true, kind: 'task', sourceQuote: candidate.sourceQuote ?? null, dueRaw: candidate.due ?? null, ...(created as object) });
-        }
-      } catch (error) {
-        results.push({ index, ok: false, error: (error as Error).message });
-      }
-    }
-    const failed = results.filter(r => !r.ok).length;
-    const reused = results.filter(r => r.ok && 'reused' in r && r.reused).length;
-    const proposals = results.filter(r => 'changeProposal' in r && r.changeProposal).length;
-    return {
-      noteId,
-      versionId,
-      executed: results.length - failed,
-      failed, reused, proposals,
-      results,
-      message: `已处理 ${results.length - failed} 项：${reused} 项返回已有对象，${proposals} 项仅提出参数变更建议；${failed} 项未执行。变更建议需要另行明确授权修改原对象，详见逐项回执。`,
-    };
-  }
-
-  /**
-   * Trusted note retrieval (P35): every reference is re-verified against the
-   * live document before it may count as a confirmed fact; changed/unknown/
-   * unreviewed states are labeled, never inherited by repetition.
-   */
-  private async notesSearch(args: Record<string, unknown>): Promise<unknown> {
-    const query = args.query ? text(args.query, 200) : '';
-    const versions = await this.repos!.notes.versionsWithDecisions(30);
-    const items = [];
-    for (const row of versions) {
-      if (await this.repos!.notes.isLocalMaterial(row.note_id)) continue;
-      const content = noteDerivedContent(row);
-      const transcript = String(content.transcript ?? '');
-      const summary = String(content.summary ?? '');
-      if (query && !(`${transcript}${summary}${row.note_id}`.includes(query))) continue;
-      let validity: 'matches' | 'changed' | 'unknown' | 'unreviewed' = 'unreviewed';
-      let unknownReason: string | null = null;
-      try {
-        const trust = await this.handwriting.inspectTrust(row.note_id, row.id);
-        validity = trust.currentValidity;
-        if (validity === 'unknown') unknownReason = trust.reason;
-      } catch (error) {
-        validity = 'unknown';
-        unknownReason = (error as Error).message;
-      }
-      items.push({
-        noteId: row.note_id,
-        version: row.version,
-        versionId: row.id,
-        reviewStatus: row.status,
-        reviewedBy: row.reviewer_open_id ?? null,
-        reviewedAt: row.decision_at ?? null,
-        // matches = 可作为已确认事实引用；其他状态明确不得当作最新事实
-        currentValidity: validity,
-        ...(unknownReason ? { unknownReason } : {}),
-        summary,
-        derivedStatus: content.derivedStatus ?? 'ready',
-        ...(content.derivedStatus === 'needs_rebuild' ? { missing: '当前版本的摘要/转写/候选尚未重建或缺少同源证明；请查看当前版本文档并重新整理。' } : {}),
-        docUrl: row.doc_url,
-        candidates: Array.isArray(content.candidates) ? content.candidates : [],
-      });
-      if (items.length >= 10) break;
-    }
-    // Tool outputs must be lossless JSON: strip any Date/undefined leakage
-    // from raw SQL rows before handing the result to the model.
-    const clean = JSON.parse(JSON.stringify({ count: items.length, items }));
-    return {
-      ...clean,
-      message: '引用已按当前文档核验：仅 currentValidity=matches 的已审版本可作为已确认事实；已变更/无法核验/未审核一律明示，不因曾通过而继承。',
-    };
-  }
 
   readonly maintenance = new WorkspaceMaintenance({
-    lease: work => this.executions.run(work), local: agent => this.roleFor(agent) === 'local-robot',
+    lease: work => this.executions.run(work), local: agent => this.toolAuthority.roleFor(agent) === 'local-robot',
     health: () => this.maintenanceHealth.report(),
     current: () => ({ repos: this.repos, binding: this.workspaceBinding, workspaceId: this.backupWorkspaceId,
       workspace: this.workspace?.statePath, config: this.config, db: this.db, host: this.ctx, options: this.options }),
@@ -5755,10 +3722,25 @@ export class PaRuntime {
     });
   }
 
-  async notesTool(args: Record<string, unknown>, agent: DshAgent): Promise<unknown> {
+  async notesTool(args: Record<string, unknown>, agent: DshAgent, signal = this.lifetime.signal): Promise<unknown> {
+    const action = String(args.action ?? '');
+    if (action === 'import_minutes') {
+      if (!this.config?.extraLocalTools.some(name => name.startsWith('mcp__qwennote__'))) throw new Error('当前工作区没有放行听记工具，请先在本地配置并实际读取资料。');
+      return this.handwriting.importMinutes(args, agent, {
+        run: work => this.executions.run(work), interpret: this.interpretRequirement, read: qwenReadEvidence,
+        questions: () => this.ctx.get('userQuestions') as UserQuestions | undefined,
+        signal: AbortSignal.any([signal, this.lifetime.signal]),
+        current: async caller => {
+          const binding = this.workspaceBinding;
+          if (!binding || this.dbRef.kind !== 'sqlite' || this.toolAuthority.roleFor(caller) !== 'local-robot') throw new Error('听记资料只能由本地工作区本人会话核对。');
+          const resolved = await this.ctx.sessionController.resolveAgent(caller.id);
+          if (!('agent' in resolved) || resolved.agent !== caller) throw new Error('原本地会话已变化，请重新读取听记。');
+          return { binding, access: this.qwenAccess() };
+        },
+      });
+    }
     return this.executions.run(async () => {
-      const action = String(args.action ?? '');
-      const role = this.roleFor(agent);
+      const role = this.toolAuthority.roleFor(agent);
       if (role !== 'local-robot' && role !== 'feishu-access') throw new Error('资料操作只向绑定工作区的24私助会话开放。');
       let noteId = String(args.noteId ?? '');
       if (action === 'remind_control' && args.reminderId && this.dbRef.kind === 'sqlite') {
@@ -5767,22 +3749,13 @@ export class PaRuntime {
         noteId = reminder.note_id;
       }
       if (this.dbRef.kind === 'sqlite' && role !== 'local-robot') {
-        if (action === 'queue') {
-          const queue = await this.reviewQueue() as { items: { noteId: string }[] };
-          const items = [];
-          for (const item of queue.items) if (!await this.repos!.notes.isLocalMaterial(item.noteId)) items.push(item);
-          return { items, count: items.length };
-        }
-        if (action === 'import_minutes' || await this.repos!.notes.isLocalMaterial(noteId))
+        if (action === 'queue') return this.materialActions.reviewQueue(true);
+        if (await this.repos!.notes.isLocalMaterial(noteId))
           throw new Error('听记资料只能由本地工作区本人会话核对。');
       }
-      if (noteId && action !== 'import_minutes') await this.checkMaterialAccess(noteId, ['publish_draft', 'republish', 'remind'].includes(action));
-      if (['detail', 'save_draft', 'publish_draft', 'resend', 'import_minutes', 'adopt_actions'].includes(action)) {
+      if (noteId) await this.materialActions.checkAccess(noteId, ['publish_draft', 'republish', 'remind'].includes(action));
+      if (['detail', 'save_draft', 'publish_draft', 'resend', 'adopt_actions'].includes(action)) {
         if (action === 'detail') return this.handwriting.materialDetail(String(args.noteId ?? ''), args.versionId ? String(args.versionId) : undefined);
-        if (action === 'import_minutes') {
-          if (!this.config?.extraLocalTools.some(name => name.startsWith('mcp__qwennote__'))) throw new Error('当前工作区没有放行听记工具，请先在本地配置并实际读取资料。');
-          return this.handwriting.importMinutes(args, agent, this.qwenAccess());
-        }
         return this.materialMutation({ ...args, action }, agent);
       }
       const result = await this.handwriting.notesTool(args, agent);
@@ -5797,13 +3770,13 @@ export class PaRuntime {
 
   private qwenAccess() {
     const profile = this.ctx.get('profileContext') as ProfileContextService | null;
-    const allowed = this.config?.extraLocalTools ?? [], active = this.extraToolResolution?.active;
+    const allowed = this.config?.extraLocalTools ?? [], active = this.toolAuthority.extra?.active;
     if (this.config?.storage === 'postgres') {
       const tools = (active ?? []).filter(name => name.startsWith('mcp__qwennote__') && (allowed.includes('mcp__qwennote__*') || allowed.includes(name)));
       return { tools: tools.map(name => ({ name, parameters: {} })),
         configuration: hash(JSON.stringify([this.workspace?.id, this.config?.ownerOpenId, allowed, active])) };
     }
-    const configuration = materialFingerprint([this.workspace?.id, this.backupWorkspaceId,
+    const configuration = jsonFingerprint([this.workspace?.id, this.backupWorkspaceId,
       this.config?.ownerOpenId, profile?.name, profile?.dir, allowed, active]);
     let tools: import('./host.js').ToolDefinition[];
     try { tools = ((this.ctx.get('tools') as DshContext['tools'] | null) ?? this.ctx.tools).getAll?.() ?? []; } catch { tools = []; }
@@ -5815,7 +3788,7 @@ export class PaRuntime {
     const requested = this.config.extraLocalTools.filter(name => name.startsWith('mcp__qwennote__'));
     const access = this.qwenAccess(), tools = access.tools.map(({ name }) => ({ name }));
     const lastRead = await this.repos.notes.latestReadEvidence(access);
-    return { workspaceBinding: this.workspaceBinding, configured: requested.length > 0, mounted: requested.length && !this.extraToolResolution ? null : tools.length > 0,
+    return { workspaceBinding: this.workspaceBinding, configured: requested.length > 0, mounted: requested.length && !this.toolAuthority.extra ? null : tools.length > 0,
       tools, authorization: tools.length ? 'mounted' : 'unknown', lastRead,
       message: '挂载和指定资料的实际读取分别记录。普通刷新不访问听记，读取结果仅代表当次请求。' };
   }
@@ -5825,58 +3798,12 @@ export class PaRuntime {
     return source.kind === 'handwriting' || (source.kind === 'meeting-minutes' && !!source.ownerOpenId && source.ownerOpenId === this.config!.ownerOpenId);
   }
 
-  private async checkMaterialAccess(noteId: string, writing = false) {
-    const material = await this.repos!.notes.material(noteId);
-    if (this.dbRef.kind === 'sqlite' && noteId) {
-      const origin = (await this.repos!.notes.getNote(noteId))?.origin;
-      if ((origin === 'qwennote' || origin === 'meeting-minutes') && origin !== material?.source?.kind)
-        throw new Error('本地原资料缺少来源证明，请先核对。');
-    }
-    if (material && this.dbRef.kind === 'sqlite') {
-      if (!await this.mayReadMaterial(material.source)) throw new Error('原资料的来源、账号或读取凭证已失效，请在本地重新核对。');
-      if (writing) await assertMeetingSource({ ...await this.ontologyWorkspace(), registry: this.sourceRegistry }, material.source);
-    }
-    return material;
-  }
-
   async materialSnapshot(input: Record<string, unknown>): Promise<unknown> {
-    return this.executions.run(() => this.materialView(input));
-  }
-
-  private async materialView(input: Record<string, unknown>): Promise<unknown> {
-    this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
-    if (!this.repos) throw new Error('业务账本未就绪。');
-    const kind = String(input.kind ?? 'list');
-    if (kind === 'detail') {
-      const noteId = String(input.noteId ?? ''), versionId = input.versionId ? String(input.versionId) : undefined;
-      return this.handwriting.withCurrentMaterial(noteId, async () => {
-        const material = await this.checkMaterialAccess(noteId);
-        const detail = await this.handwriting.materialDetail(noteId, versionId);
-        if (this.dbRef.kind !== 'sqlite') return { workspaceBinding: this.workspaceBinding, ...detail, legacyActions: true };
-        const context = await this.ontologyWorkspace();
-        const version = detail.selected && await context.repos.notes.getVersion(detail.selected.id);
-        const meetingContext = { ...context, registry: this.sourceRegistry, canRead: (source: MaterialSource) => this.mayReadMaterial(source) };
-        const pages = detail.pages.some(page => page.status === 'saved');
-        const frozenMeeting = version ? await meetingDetail(meetingContext, material, version.content.materialSource ?? null, pages) : null;
-        const meeting = await meetingDetail(meetingContext, material, undefined, pages);
-        const candidates = version ? await materialCandidates(context.repos, context.owner,
-          { workspaceId: context.workspaceId, kind: 'noteVersion', id: version.id, noteId }, this.candidateSources()) : [];
-        return { workspaceBinding: this.workspaceBinding, ...detail, meeting, frozenMeeting, candidates };
-      });
-    }
-    if (kind === 'original') {
-      const noteId = String(input.noteId ?? '');
-      await this.checkMaterialAccess(noteId);
-      return { workspaceBinding: this.workspaceBinding, ...await this.handwriting.original(noteId, Number(input.pageNo)) as object };
-    }
-    const limit = Number(input.limit ?? 20), offset = Number(input.offset ?? 0);
-    if (!Number.isInteger(limit) || limit < 1 || limit > 100 || !Number.isInteger(offset) || offset < 0) throw new Error('资料分页参数无效。');
-    const result = await this.repos.notes.materialList({ query: input.query ? text(input.query, 300) : undefined,
-      status: input.status ? String(input.status) : undefined, limit, offset },
-      this.dbRef.kind === 'sqlite' ? source => this.mayReadMaterial(source) : undefined);
-    return { workspaceBinding: this.workspaceBinding, ...result, items: result.items.map(row => ({ id: row.id, title: row.title, status: row.status, origin: row.origin, pages: row.pages,
-      updatedAt: row.updated_at, draftRevision: row.material?.revision ?? 0, sourceKind: row.material?.source.kind ?? 'handwriting', materialType: row.material?.source.type ?? 'images',
-      latest: row.latest ? { id: row.latest.id, version: row.latest.version, status: row.latest.status, docUrl: row.latest.doc_url, verifiedAt: row.latest.verified_at, verifyResult: row.latest.verify_result } : null })) };
+    return this.executions.run(() => {
+      this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
+      if (!this.repos) throw new Error('业务账本未就绪。');
+      return this.materialActions.panelRead(input, this.workspaceBinding);
+    });
   }
 
   private async ontologyWorkspace() {
@@ -5899,26 +3826,15 @@ export class PaRuntime {
   }
 
   private candidateSources(): CandidateSources {
-    return { registry: this.sourceRegistry, timeZone: this.config!.timeZone,
-      bind: parameters => parameters.start ? this.sourceCalendarWrites.target(parameters) : this.sourceTodoWrites.target(parameters) };
+    return { registry: this.workspaceSources.registry, timeZone: this.config!.timeZone,
+      bind: parameters => parameters.start ? this.workspaceSources.calendarWrites.target(parameters) : this.workspaceSources.todoWrites.target(parameters) };
   }
 
-  private async ontologyRead(input: unknown): Promise<ObjectView> {
-    const { workspaceId, owner, repos } = await this.ontologyWorkspace();
-    return readObject(workspaceId, input, async (ref: ObjectRef) => {
-      if (['focus', 'plan', 'acceptedPlan', 'planItem', 'review'].includes(ref.kind)) {
-        const view = await readPlanningObject(repos, ref);
-        await assertPlanningAccess(repos, view, this.sourceRegistry);
-        return view;
-      }
-      if (['noteVersion', 'reviewDecision', 'candidateAction', 'actionAuthorization'].includes(ref.kind)) {
-        const version = await repos.notes.getVersion(ref.kind === 'noteVersion' ? ref.id : String(ref.versionId ?? ''));
-        if (version) await this.checkMaterialAccess(version.note_id);
-        return readNoteObject(repos, owner, ref, this.candidateSources());
-      }
-      if (ref.kind === 'memory') return readMemoryObject(this.memory!, ref);
-      return readLedgerObject({ repos, db: this.dbRef, owner, registry: this.sourceRegistry, legacy: item => this.legacyEvidence(item) }, ref);
-    });
+  private async ontologyRead(input: unknown) {
+    const scope = await this.ontologyWorkspace();
+    return readWorkspaceObject({ ...scope, db: this.dbRef, registry: this.workspaceSources.registry,
+      legacy: item => this.legacyEvidence(item), memory: () => this.memory!,
+      checkMaterial: noteId => this.materialActions.checkAccess(noteId), candidates: () => this.candidateSources() }, input);
   }
 
   async ontologyDesktop(input: Record<string, unknown>) {
@@ -5928,21 +3844,11 @@ export class PaRuntime {
       if (input.type === 'ontology.read') return this.ontologyRead(input.ref);
       const { workspaceId, owner, repos } = await this.ontologyWorkspace();
       if (input.type === 'ontology.catalog') return ontologyCatalog(workspaceId);
-      if (input.type === 'ontology.act' && typeof input.action === 'string' && Object.hasOwn(panelSourceActions, input.action)) {
-        if (!fields(input.params)) throw new Error('请指定核对范围。');
-        return this.panelSource(input.params, input.action as keyof typeof panelSourceActions, { ref: input.ref });
-      }
+      const source = panelSourceOperation(input, binding, this.sourcePanel, this.sourceVerification);
+      if (source) return source;
       if (input.type === 'ontology.act' && owner) {
         return actOnObject({ workspaceId, role: 'local-panel',
-          run: (ref, params) => this.handwriting.withCurrentMaterial(ref.noteId!, async () => {
-            await this.checkMaterialAccess(ref.noteId!, true);
-            return executeCandidate(repos, owner, ref, params,
-              (change, target) => this.panelMaterial(change, target),
-              async (noteId, versionId) => {
-                if ((await this.handwriting.inspectTrust(noteId, versionId)).currentValidity !== 'matches')
-                  throw new Error('原文版本已变更或无法核验。');
-              }, this.candidateSources());
-          }),
+          run: (ref, params) => this.materialActions.execute({ repos, owner }, ref, params, (change, target) => this.panelMaterial(change, target)),
         }, input.action, input.ref, input.params);
       }
       throw new Error('未知对象操作。');
@@ -5953,21 +3859,17 @@ export class PaRuntime {
     return this.executions.run(async () => {
       this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
       const action = String(input.action ?? ''), noteId = String(input.noteId ?? '');
-      await this.checkMaterialAccess(noteId, ['publish_draft', 'check_target'].includes(action));
+      await this.materialActions.checkAccess(noteId, ['publish_draft', 'check_target'].includes(action));
       if (action === 'link_meeting') {
         return this.handwriting.linkMeeting(noteId, Number(input.expectedRevision),
-          { ...await this.ontologyWorkspace(), registry: this.sourceRegistry }, input);
+          { ...await this.ontologyWorkspace(), registry: this.workspaceSources.registry }, input);
       }
       if (action === 'save_draft') return this.handwriting.saveDraft(noteId, Number(input.expectedRevision), input.draft, 'local-panel');
       if (action === 'verify') return this.handwriting.verifyNote(noteId);
       if (action === 'resend') return this.handwriting.resendReview(noteId, String(input.versionId ?? ''), text(input.requestId, 200));
       if (action === 'check_target') {
         const { workspaceId, owner, repos } = await this.ontologyWorkspace();
-        const candidate = await readNoteObject(repos, owner, { workspaceId, kind: 'candidateAction',
-          id: String(input.candidateId ?? ''), noteId, versionId: String(input.versionId ?? '') }, this.candidateSources());
-        if (!candidate.facts.needsTargetCheck && !candidate.facts.executable) throw new Error('请先审核当前版本并补齐候选资料。');
-        await this.candidateSources().bind(candidate.facts.parameters as Record<string, unknown>);
-        return { checked: true };
+        return this.materialActions.checkTarget({ repos, owner, workspaceId }, noteId, input);
       }
       if (action === 'adopt_actions' && this.dbRef.kind === 'sqlite') throw new Error('请在电脑端资料中单独确认当前版本的一项行动和办理位置。');
       return this.panelMaterial(input);
@@ -5978,13 +3880,13 @@ export class PaRuntime {
     const id = await this.openLocalSession();
     const resolved = await this.ctx.sessionController.resolveAgent(id);
     if ('error' in resolved) throw resolved.error;
-    if (this.roleFor(resolved.agent) !== 'local-robot') throw new Error('请在绑定工作区的本地管理入口办理。');
+    if (this.toolAuthority.roleFor(resolved.agent) !== 'local-robot') throw new Error('请在绑定工作区的本地管理入口办理。');
     return this.materialMutation(input, resolved.agent, target);
   }
 
   private async materialMutation(input: Record<string, unknown>, agent: DshAgent, target?: SourceTarget): Promise<unknown> {
     if (String(input.action) === 'adopt_actions' && !target && this.dbRef.kind === 'sqlite') throw new Error('请在电脑端资料中单独确认当前版本的一项行动和办理位置。');
-    if (!['local-robot', 'feishu-access'].includes(this.roleFor(agent) ?? '')) throw new Error('资料操作需要当前工作区的24私助会话。');
+    if (!['local-robot', 'feishu-access'].includes(this.toolAuthority.roleFor(agent) ?? '')) throw new Error('资料操作需要当前工作区的24私助会话。');
     const action = String(input.action ?? ''), noteId = String(input.noteId ?? '');
     if (action === 'save_draft') return this.handwriting.saveDraft(noteId, Number(input.expectedRevision), input.draft, agent.id);
     if (action === 'resend') return this.handwriting.resendReview(noteId, String(input.versionId ?? ''), text(input.requestId, 200));
@@ -6005,7 +3907,7 @@ export class PaRuntime {
       let outcome: unknown;
       try {
         outcome = action === 'publish_draft' ? await this.handwriting.publishDraft(item, noteId, Number(input.expectedRevision))
-          : target ? await this.adoptNoteActions(item, input, target) : await this.noteAdoptActions(item, input);
+          : target ? await this.materialActions.adoptBound(item, input, target) : await this.materialActions.adopt(item, input);
       } catch (error) {
         await this.repos!.workerRuns.finishMaterial(id, (error as Error).message, { message: (error as Error).message }, true);
         throw error;
@@ -6075,7 +3977,7 @@ export class PaRuntime {
               await repos.reviewReminders.update(row.id, { status: 'canceled' });
               return false;
             }
-            try { await this.checkMaterialAccess(row.note_id, true); }
+            try { await this.materialActions.checkAccess(row.note_id, true); }
             catch {
               await repos.reviewReminders.update(row.id, { status: 'paused' });
               return false;
@@ -6108,54 +4010,9 @@ export class PaRuntime {
 
   /** Review queue and read-only decision history for the Lead tool and the panel (P33). */
   async reviewQueue(): Promise<unknown> {
-    return this.executions.run(async () => {
+    return this.executions.run(() => {
       if (!this.repos) throw new Error('业务账本未就绪。');
-      const hidden = await this.repos.notes.hiddenMaterials(this.dbRef.kind === 'sqlite' ? source => this.mayReadMaterial(source) : undefined);
-      const queue = (await this.repos.notes.reviewQueue()).filter(row => !hidden.includes(row.id));
-      const counts = await this.repos.notes.materialCounts(hidden);
-      const reminders = await this.repos.reviewReminders.activeAll();
-      const history = (await this.repos.notes.versionsWithDecisions(30)).filter(row => !hidden.includes(row.note_id));
-      return {
-        count: (counts.awaiting_review ?? 0) + (counts.needs_rereview ?? 0) + (counts.returned ?? 0),
-        counts,
-        items: queue.map(note => ({
-          noteId: note.id,
-          noteStatus: note.status,
-          title: note.title,
-          pages: note.pages,
-          latestVersion: note.latest
-            ? {
-              version: note.latest.version,
-              status: note.latest.status,
-              docUrl: note.latest.doc_url,
-              fingerprint: note.latest.fingerprint.slice(0, 12) + '…',
-              verifiedAt: isoDate(note.latest.verified_at),
-              verifyResult: note.latest.verify_result,
-            }
-            : null,
-          reminders: reminders
-            .filter(r => r.note_id === note.id)
-            .map(r => ({ id: r.id, kind: r.kind, status: r.status, remindAt: new Date(r.remind_at).toISOString(), sent: r.sent_count })),
-        })),
-        history: history.map(row => {
-          const derived = noteDerivedContent(row);
-          return {
-            noteId: row.note_id,
-            title: row.title ?? row.note_id,
-            version: row.version,
-            status: row.status,
-            decision: row.decision ?? null,
-            summary: String(derived.summary ?? ''),
-            derivedStatus: derived.derivedStatus,
-            docUrl: row.doc_url ?? null,
-            fingerprint: String(row.fingerprint ?? '').slice(0, 12) + '…',
-            decidedAt: isoDate(row.decision_at ?? row.decided_at),
-            verifiedAt: isoDate(row.verified_at),
-            verifyResult: row.verify_result ?? null,
-            createdAt: isoDate(row.created_at),
-          };
-        }),
-      };
+      return this.materialActions.reviewQueue();
     });
   }
 
@@ -6172,13 +4029,10 @@ export class PaRuntime {
 
   // ---- diagnostics & readiness ---------------------------------------------
 
-  private connectionVersion(): string {
-    return hash(JSON.stringify([this.sourceHash, this.config?.larkProfile, this.config?.ownerOpenId,
-      this.transportIdentity(this.config, this.secretStore), this.cliPath('lark'), this.cliPath('wecom'), resolveVersions()]));
-  }
+  private connectionVersion(): string { return this.connectionDiagnostics.version(); }
 
   sanitizeDiagnostic<T>(value: T): T {
-    return redactDiagnostic(value, ['feishuAppSecret', 'pgDsn', 'volcTtsKey'].map(key => this.secretValue(key as SecretKey)));
+    return this.connectionHealth.sanitize(value);
   }
 
   private async recordConnectionEvidence(scope: string, message: string, detail: unknown): Promise<void> {
@@ -6189,204 +4043,16 @@ export class PaRuntime {
       nextSteps: [], detail }).catch(error => console.warn(`[pa24] 接入证据未保存：${(error as Error).message}`));
   }
 
-  private readonly applicationSamples = new ApplicationSamples();
-
-  applicationSample(input: Record<string, unknown>, signal: AbortSignal) {
-    return this.executions.read(async () => {
-      const binding = this.workspaceBinding, sessionId = this.localSessionId, workspaceId = this.backupWorkspaceId;
-      if (!binding || input.workspaceBinding !== binding || !sessionId || !workspaceId || !this.repos || !this.config
-        || this.db?.kind !== 'sqlite' || input.configVersion !== this.connectionVersion()) return { state: 'stale' };
-      const resolved = await this.ctx.sessionController.resolveAgent(sessionId);
-      if ('error' in resolved) return { state: 'unavailable' };
-      const owner = this.config.ownerOpenId, workspace = this.workspace;
-      const sameSession = () => !this.closed && this.workspaceBinding === binding && this.localSessionId === sessionId
-        && this.backupWorkspaceId === workspaceId && this.config?.ownerOpenId === owner && this.connectionVersion() === input.configVersion;
-      const current = (agent: DshAgent) => sameSession() && agent.id === sessionId && this.roleFor(agent) === 'local-robot';
-      const control = AbortSignal.any([signal, this.lifetime.signal, AbortSignal.timeout(45000)]);
-      const check = () => this.applicationSamples.check(input, { binding, sessionId, current, ctx: this.ctx, version: this.connectionVersion(),
-        allowed: this.config!.extraLocalTools, active: this.extraToolResolution?.active ?? [], health: this.repos!.health,
-        owner: this.config!.ownerOpenId }, resolved.agent, control);
-      if (input.cancel === true) return check();
-      if (input.restore === true || !current(resolved.agent)) {
-        // A draft can predate DSH reclaiming the blank session. Its owner,
-        // directory, session and original step must still match before we
-        // even offer to restore its preset. This path never reads a file.
-        return this.gate('local-session-open', () => this.gate('desktop:' + sessionId, async () => {
-          if (!workspace || !sameSession() || current(resolved.agent)) return { state: 'stale' };
-          const active = () => sameSession() && resolved.agent.id === sessionId && sessionId !== this.accessSessionId
-            && !this.weixin.remote(sessionId) && !this.workItemByChild.has(sessionId);
-          if (!active()) return { state: 'sessionBlocked' };
-          const saved = await this.repos!.workspaceState.get(workspace.statePath);
-          if (saved?.local_session_id !== sessionId || saved.feishu_session_id === sessionId) return { state: 'sessionBlocked' };
-          const state = await desktopRead({ workspaceId, sessionId, owner, db: this.dbRef,
-            active: () => { if (!active()) throw new Error('请回到原工作区重新核对。'); } });
-          if (input.goalId !== undefined) goalStep(state.items, input.goalId, input.app === 'qwennote' ? 'minutes' : 'docs');
-          return this.applicationSamples.recover(input, { ctx: this.ctx, sessionId, owner, active,
-            directory: workspace.statePath, workspaceId: workspace.id, revision: state.revision,
-            restored: () => current(resolved.agent) }, resolved.agent, control);
-        }));
-      }
-      if (input.goalId === undefined) return check();
-      // Serialize a linked sample with edits to this request (including defer
-      // and undo). Unlinked sample checks retain their original behavior.
-      return this.gate('desktop:' + sessionId, async () => {
-        const scope = { workspaceId, sessionId, db: this.dbRef, owner: this.config!.ownerOpenId,
-          active: () => { if (!current(resolved.agent)) throw new Error('请回到原工作区重新核对。'); } };
-        const kind = input.app === 'qwennote' ? 'minutes' : 'docs';
-        const sourceId = goalStep((await desktopRead(scope)).items, input.goalId, kind);
-        const receipt = await check();
-        scope.active();
-        if (input.confirm === true && receipt.checkedAt) {
-          await saveGoalProof(this.repos!.health, scope, sourceId, kind, this.connectionVersion(),
-            { state: receipt.state, checkedAt: receipt.checkedAt });
-        }
-        return receipt;
-      });
-    });
-  }
-
-  applicationLinks(binding: unknown) {
-    return this.executions.run(async () => {
-      this.assertWorkspaceBinding(typeof binding === 'string' ? binding : null);
-      const config = this.config!;
-      const health = await this.connectionHealth.snapshot();
-      const catalog = await this.sourceRegistry.list();
-      const lastRead = await this.repos!.notes.latestReadEvidence(this.qwenAccess());
-      const schedules = (await this.repos!.digests.listPlans() as TaskPlanRow[]).flatMap(row => {
-        if (row.recycled_at || row.delete_when_idle) return [];
-        const kind = serviceKind(row);
-        return kind === 'morning' || kind === 'evening'
-          ? [{ id: row.id, title: row.title, goal: kind === 'morning' ? 'brief' : 'review', active: row.status === 'active' }] : [];
-      });
-      const components = await this.installationStatus.components();
-      const samples = this.db?.kind === 'sqlite' && this.localSessionId ? await sampleHistory(this.repos!.health,
-        { owner: config.ownerOpenId, sessionId: this.localSessionId, version: health.configVersion }) : null;
-      const evidence = appEvidence(health, catalog);
-      const messages = await this.messageReceipts(evidence.proofs['feishu.receive']?.state === 'verified'
-        ? health.evidence.find(row => row.scope === 'feishu.receive')?.detail : undefined);
-      const access = await this.maintenanceHealth.access(config, evidence, components);
-      this.assertWorkspaceBinding(typeof binding === 'string' ? binding : null);
-      return { workspaceBinding: this.workspaceBinding, configVersion: health.configVersion, readAt: health.readAt, access,
-        schedules, messages, preferenceKey: this.backupWorkspaceId ? hash(JSON.stringify([this.backupWorkspaceId, config.ownerOpenId])) : null,
-        components, samples, connectorPackages: this.vendorClis.connectors(), connectors: { feishu: components.feishu.cli, wecom: components.wecom.cli },
-        ...evidence, ...appTools(this.ctx, config, this.extraToolResolution?.active, lastRead?.state === 'unverified' ? null : lastRead) };
-    });
-  }
-
-  private async messageReceipts(received: unknown) {
-    const config = this.config!, repos = this.repos!;
-    const app = this.secretValue('feishuAppId');
-    const credentials = !!app && !!this.secretValue('feishuAppSecret');
-    const eventId = (received as { eventId?: unknown })?.eventId;
-    const sqlite = config.storage === 'sqlite';
-    const row = sqlite && typeof eventId === 'string' && app && config.mode === 'feishu' ? await repos.inbox.get(eventId) : null;
-    const original = row && row.payload?.appId === app && knownTenant(row.payload?.tenantKey)
-      && !await feishuBindingConflict(repos, config.ownerOpenId, app, row.payload.tenantKey, { requireUniqueTenant: true }) ? row : null;
-    const active = sqlite && this.backupWorkspaceId && await repos.weixin.active(this.backupWorkspaceId);
-    const wx = active ? await repos.inbox.latestWeixinMessage(active.generation) : null;
-    return {
-      feishu: { credentials, simulated: this.fakeTransport,
-        reply: messageProof(original, original ? await repos.outbox.messageReplies(original.event_id) : [], config.ownerOpenId) },
-      weixin: { reply: active ? messageProof(wx, wx ? await repos.outbox.messageReplies(wx.event_id) : [], weixinIdentity(active)) : { state: 'no_activity' } },
-    };
-  }
-
-  checkAppAccess(input: Record<string, unknown>) {
-    return this.executions.run(() => this.gate('health-check', async () => {
-      this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
-      const version = this.connectionVersion();
-      if (input.configVersion !== version) throw new Error('配置已变更，请刷新后重新检查。');
-      const scope = String(input.scope ?? '');
-      if (scope.startsWith('source:')) {
-        const id = scope.slice(7);
-        if (this.config?.mode !== 'feishu' || !effectiveSources(this.config).entries.some(row => row.enabled && row.id === id)) {
-          throw new Error('来源未启用，请先检查配置。');
-        }
-        const evidence = await this.sourceRegistry.check(id);
-        return { workspaceBinding: this.workspaceBinding, configVersion: version, scope, checkedAt: evidence.checkedAt,
-          state: evidence.state === 'verified' && evidence.capabilities.read === 'allowed' ? 'verified' : 'fault' };
-      }
-      const result = await checkWecomService(scope, this.wecomChannels, this.repos!.health, version);
-      this.accessAccountChanged();
-      return { ...result, workspaceBinding: this.workspaceBinding };
-    }));
-  }
-
-  async connectionTest(input: Record<string, unknown>, operation: 'preview' | 'execute' | 'cleanup'): Promise<unknown> {
-    return this.executions.run<unknown>(async () => this.connectionTests[operation](input));
-  }
-
-  async acceptWecomIdentity(input: Record<string, unknown>): Promise<unknown> {
-    return this.transition(async () => {
-      this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
-      if (input.confirm !== true || input.configVersion !== this.connectionVersion()) throw new Error('需核对当前配置与身份后明确确认。');
-      const impacts = await this.repos!.health.impacts();
-      if (impacts.work || impacts.outbox || impacts.reviews) throw new Error(`仍有交办 ${impacts.work} 项、待发/未知 ${impacts.outbox} 条、待审 ${impacts.reviews} 份，请先核对原归属；未切换机器人绑定。`);
-      const identity = input.identity as { ownerId?: unknown; authority?: unknown };
-      if (!identity || typeof identity.ownerId !== 'string' || typeof identity.authority !== 'string') throw new Error('缺少核验得到的真人与机器人标识。');
-      const row = await this.repos!.health.acceptIdentity('wecom', { ownerId: identity.ownerId, authority: identity.authority });
-      this.wecomIdentity = row;
-      this.forgetWecomAccess();
-      return { identity: row, message: '已确认新的企微绑定；旧来源和计划未迁移，请按原归属逐项重新登记与核验。' };
-    });
-  }
-
-  async configurationEvidence(binding?: unknown) {
-    if (binding !== undefined) this.assertWorkspaceBinding(typeof binding === 'string' ? binding : null);
-    if (!this.workspace || !this.config || !this.repos) throw new Error('尚未绑定工作区。');
-    let savedHash: string | null = null, error: string | null = null, secretsApplied = false;
-    try {
-      const saved = await readWorkspaceConfiguration(this.workspace.statePath);
-      savedHash = saved.sourceHash; secretsApplied = isDeepStrictEqual(saved.secrets, this.secretStore);
-    }
-    catch (failure) { error = this.sanitizeDiagnostic((failure as Error).message); }
-    return { path: this.workspace.statePath, activeHash: this.sourceHash, savedHash, loadedAt: this.loadedAt,
-      state: error ? 'source_error' : savedHash === this.sourceHash && secretsApplied ? 'applied' : 'saved_not_applied', error,
-      impacts: await this.repos.health.impacts(), configVersion: this.connectionVersion(),
-      message: '源文件和生效配置分别标识；更换默认来源不迁移旧对象、计划或待发。身份变更前先核对进行中交办、待审版本与原渠道回执。' };
-  }
-
-  async checkAccess(): Promise<AccessDiagnostics> {
-    return this.executions.run(async () => {
-      const result = await this.inspectFeishuAccess();
-      await this.connectionHealth.check(['feishu'], { feishu: result });
-      return result;
-    });
-  }
-
-  private async inspectFeishuAccess(): Promise<AccessDiagnostics> {
-    return this.executions.run(async () => {
-      if (this.checking) return this.checking;
-      if (!this.workspace || !this.config) throw new Error('尚未绑定工作区。');
-      const workspace = this.workspace;
-      const config = this.config;
-      // The check starts from the lookup's own answer: the same sentence as readiness when the lark-cli cannot run.
-      const cli: CliLocation | CliUnavailableError = this.findCli('lark');
-      // F36: 报错脱敏覆盖密钥库来源的真实值（env 值 safeError 自行读）。
-      const extraSecrets = [this.secretValue('feishuAppId'), this.secretValue('feishuAppSecret')].filter(Boolean);
-      const run = (this.checking = inspectAccess(config, cli, { path: workspace.statePath, sourceHash: this.sourceHash }, extraSecrets, this.secretValue('feishuAppId'),
-        (appId, tenantKey) => this.feishuBindingMatches(appId, tenantKey))
-        .then(async result => {
-          if (this.workspace === workspace) {
-            this.diagnostics = result;
-            this.accessAccountChanged();
-            if (typeof result.auth.openId === 'string' && typeof result.auth.appId === 'string') {
-              const identity = { ownerId: result.auth.openId, authority: `app:${result.auth.appId}:tenant:${result.auth.tenantKey ?? 'unverified'}` };
-              const observed = await this.repos!.health.observeIdentity('feishu', identity);
-              // Feishu's expected binding is explicitly held in configuration.
-              // A matching configured identity may be accepted; a foreign
-              // profile never silently rewrites the configured owner or app.
-              if (observed.changed && result.auth.state === 'ok') await this.repos!.health.acceptIdentity('feishu', identity);
-            }
-          }
-          return result;
-        })
-        .finally(() => {
-          this.checking = null;
-        }));
-      return run;
-    });
-  }
+  readonly workspacePreferences = new WorkspacePreferences({
+    context: () => ({ binding: this.workspaceBinding, path: this.workspace?.statePath, sourceHash: this.sourceHash,
+      loadedAt: this.loadedAt, config: this.config, repos: this.repos, secrets: this.secretStore }),
+    fs: () => this.ctx.fs, transition: work => this.transition(work),
+    assertBinding: value => this.assertWorkspaceBinding(typeof value === 'string' ? value : null),
+    validate: (config, secrets) => this.checkWorkspaceConfiguration(config, secrets), load: () => this.loadWorkspaceConfig(),
+    secret: key => this.secretValue(key), activateSecrets: next => this.activateSecrets(next), hasActiveWork: () => this.hasActiveWork(),
+    version: () => this.connectionVersion(), sanitize: message => this.sanitizeDiagnostic(message),
+    onReloadFailure: (message, previousHash) => { this.configError = message; if (previousHash !== undefined) this.sourceHash = previousHash; },
+  });
 
   /** A blank local session can be claimed by the host under a different preset
    * (#297). Browsing never reclaims it or materializes a cold conversation. */
@@ -6397,11 +4063,16 @@ export class PaRuntime {
       if (this.ctx.sessions.get && !this.ctx.sessions.get(id)) return null;
       const result = await this.ctx.sessionController.resolveAgent(id);
       if ('error' in result || result.agent.id !== id || this.localSessionId !== id) return null;
-      return this.roleFor(result.agent) === 'local-robot' ? id : null;
+      return this.toolAuthority.roleFor(result.agent) === 'local-robot' ? id : null;
     } catch {
       // Unavailable host metadata must not expose history or break the rest of the panel.
       return null;
     }
+  }
+
+  private transportSnapshot() {
+    return { connected: !!this.transport, name: this.transport?.name ?? null, message: this.transportError,
+      lastReceivedAt: this.lastReceivedAt, lastSentAt: this.lastSentAt };
   }
 
   snapshot(): Record<string, unknown> {
@@ -6426,14 +4097,8 @@ export class PaRuntime {
         }
         : null,
       availableWorkspaces: this.ctx.workspaceRegistry.list().map(w => ({ id: w.id, title: w.title, path: w.path })),
-      transport: {
-        connected: !!this.transport,
-        name: this.transport?.name ?? null,
-        message: this.transportError,
-        lastReceivedAt: this.lastReceivedAt,
-        lastSentAt: this.lastSentAt,
-      },
-      diagnostics: this.diagnostics,
+      transport: this.transportSnapshot(),
+      diagnostics: this.connectionDiagnostics.diagnostics,
       wecom: this.wecomChannels.wecomDiagnosticsSnapshot(),
       // F36: 密钥状态只含 {set, source}，永不回显值。
       secrets: this.workspace ? this.secretStatusSnapshot() : null,

@@ -341,13 +341,13 @@ describe('运行时给页面的东西', () => {
     expect(rt.accessAccountState().feishu.checkedAt).not.toBeNull();
     // A saved configuration change replaces the file the results were checked against.
     let before = heard.length;
-    await rt.updateWorkspaceConfig({ maxWorkers: 4 }, rt.workspaceBinding);
+    await rt.workspacePreferences.update({ maxWorkers: 4 }, rt.workspaceBinding);
     expect(rt.accessAccountState().feishu).toEqual(never);
     expect(heard.length).toBeGreaterThan(before);
     await rt.checkSwitchedOnAccess();
     expect(rt.accessAccountState().feishu.checkedAt).not.toBeNull();
     before = heard.length;
-    await rt.updateWorkspaceSecrets({ volcTtsKey: 'voice' }, rt.workspaceBinding);
+    await rt.workspacePreferences.updateSecrets({ volcTtsKey: 'voice' }, rt.workspaceBinding);
     expect(rt.accessAccountState().feishu).toEqual(never);
     expect(heard.length).toBeGreaterThan(before);
   });
@@ -356,7 +356,7 @@ describe('运行时给页面的东西', () => {
     const { f, bind } = await withBoth();
     const rt = f.make(), heard = await bind(rt);
     expect(rt.accessAccountState().wecom).toBeNull();
-    await rt.updateWorkspaceConfig({ notifyChannel: 'wecom' }, rt.workspaceBinding);
+    await rt.workspacePreferences.update({ notifyChannel: 'wecom' }, rt.workspaceBinding);
     // The WeCom channel is on under the configuration that came in, and the page was told of that one, not of the one that went out.
     expect(heard.length).toBeGreaterThan(0);
     expect(heard.at(-1)).toEqual({ state: 'reported', mode: 'feishu', timeZone: 'Asia/Shanghai', feishu: never, wecom: never });
@@ -366,18 +366,18 @@ describe('运行时给页面的东西', () => {
   it('企微身份变了：旧结果作废时告诉页面，主人确认新绑定后也告诉', async () => {
     const { f, state, bind } = await withBoth();
     const rt = f.make(), heard = await bind(rt, { notifyChannel: 'wecom' }), reports = () => heard.map(view => view.wecom);
-    expect((await rt.wecomCheck()).identity.state).toBe('ok');
+    expect((await rt.connectionDiagnostics.verifyWecom()).identity.state).toBe('ok');
     expect(reports().at(-1).checkedAt).not.toBeNull();
     let before = heard.length;
     // Another bot is seen: the stored result was read as the old binding. The page is told it is gone before the check records its own result.
     await writeFile(state, JSON.stringify({ ownerUserid: 'wou_owner', botId: 'other-bot' }));
-    expect((await rt.wecomCheck()).identity.state).toBe('error');
+    expect((await rt.connectionDiagnostics.verifyWecom()).identity.state).toBe('error');
     expect(reports().slice(before)).toContainEqual(never);
     expect(reports().at(-1).checkedAt).not.toBeNull();
     // The owner has looked at what the old binding left, and confirms the new one.
     before = heard.length;
     const observed = (await rt.repos.health.identity('wecom')).observed;
-    await rt.acceptWecomIdentity({ workspaceBinding: rt.workspaceBinding, confirm: true, configVersion: rt.connectionVersion(), identity: observed });
+    await rt.connectionDiagnostics.acceptWecomIdentity({ workspaceBinding: rt.workspaceBinding, confirm: true, configVersion: rt.connectionVersion(), identity: observed });
     expect(heard.length).toBeGreaterThan(before);
     expect(reports().at(-1)).toEqual(never);
     expect(rt.accessAccountState().wecom).toEqual(never);

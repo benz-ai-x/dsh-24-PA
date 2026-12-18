@@ -3,7 +3,8 @@ import type { PaDb, PaQueryer } from '../db.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { InboxRow } from './inbox.js';
 import { triggerEventId, triggerIdentity, triggerRouteKey, type TriggerEventRow } from './trigger-event.js';
-import { INVALID_WEIXIN_QUOTE, sameWeixinIdentity, weixinNativeId, type WeixinEnvelope, type WeixinIdentity } from '../weixin-protocol.js';
+import { INVALID_WEIXIN_QUOTE, type WeixinEnvelope } from '../weixin-protocol.js';
+import { sameWeixinIdentity, weixinEventId, weixinIdentity, weixinNativeId, type WeixinIdentity } from '../weixin-binding.js';
 import { UNSETTLED_WORK_STATUSES } from './work.js';
 import { enqueueOutbox } from './outbox.js';
 
@@ -16,11 +17,9 @@ export interface WeixinBindingRow {
 export interface WeixinImpact {
   fingerprint: string; inbox: string[]; work: string[]; deliveries: number[]; unknown: number[];
 }
-export const weixinIdentity = (row: Pick<WeixinBindingRow, 'generation' | 'account_id' | 'owner_id' | 'session_id'>): WeixinIdentity => ({ generation: row.generation,
-  accountId: row.account_id, ownerId: row.owner_id, sessionId: row.session_id });
+export { weixinIdentity } from '../weixin-binding.js';
+
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-export const weixinEventId = (identity: WeixinIdentity, nativeId: string) =>
-  `weixin-${digest([identity.accountId, identity.generation, 'message', nativeId, null])}`;
 
 /** A disabled binding can still own a receipt. Admission separately checks that
  * the binding is current, enabled and has not been closed by the owner. */
@@ -130,17 +129,18 @@ export class WeixinRepo {
     return this.db.withTransaction(async tx => {
       const row = await binding(tx, expected.generation, true);
       if (row.state !== 'active' || !row.enabled || row.version !== expected.version || row.cursor !== expected.cursor) throw new Error('微信收信归属已停止或改变，未推进游标。');
+      const identity = weixinIdentity(row);
       const batchId = digest([row.generation, row.cursor, nextCursor, envelopes]);
       const inserted: string[] = [], rejected: { eventId: string; nativeId: string | null; reason: string }[] = [], receipts: { eventId: string; outcome: string }[] = [];
       for (const [index, envelope] of envelopes.entries()) {
-        if (digest(weixinIdentity(row)) !== digest({ generation: envelope.generation, accountId: envelope.accountId, ownerId: envelope.ownerId, sessionId: envelope.sessionId })) throw new Error('微信收件身份与绑定不符。');
+        if (!sameWeixinIdentity(identity, envelope)) throw new Error('微信收件身份与绑定不符。');
         const badQuote = envelope.rejection === INVALID_WEIXIN_QUOTE;
         // A complete owner message refused for its quote has used its original
         // number. A replay missing that quote must not become a new instruction.
         const eventId = envelope.nativeId && (!envelope.rejection || badQuote) ? weixinEventId(envelope, envelope.nativeId)
           : `weixin-${digest([row.account_id, row.generation, 'rejected', envelope.nativeId ?? [batchId, index], envelope.rejection])}`;
         // Encode only the typed allowlist, even if a caller supplied additional raw fields.
-        const clean: WeixinEnvelope = { ...weixinIdentity(row), nativeId: envelope.nativeId, text: envelope.text,
+        const clean: WeixinEnvelope = { ...identity, nativeId: envelope.nativeId, text: envelope.text,
           replyTo: envelope.replyTo, rejection: envelope.rejection };
         const result = await tx.query(`insert into pa24.inbox (event_id, source, kind, payload, status, error, target_session, binding_generation)
           values ($1, 'weixin', 'message', $2, $3, $4, $5, $6) on conflict (event_id) do nothing returning event_id`,
@@ -154,7 +154,7 @@ export class WeixinRepo {
             if (envelope.nativeId && (badQuote || envelope.rejection.startsWith('首版'))) await enqueueOutbox(tx, {
               dedupKey: `weixin-refusal:${eventId}`, channel: 'weixin', target: row.owner_id, kind: 'text',
               content: { text: badQuote ? INVALID_WEIXIN_QUOTE : '微信首版只支持文字交办；图片、文件和语音请改用文字或电脑端。' },
-              deliveryTarget: weixinIdentity(row), association: { inboxEventId: eventId },
+              deliveryTarget: identity, association: { inboxEventId: eventId },
             });
           }
           else inserted.push(eventId);

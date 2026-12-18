@@ -1,4 +1,8 @@
-import type { PaRuntime } from './runtime.js';
+import type { PaConfig } from './config.js';
+import type { OwnerWorkAdmission } from './owner-workspace.js';
+import type { Repos, WorkItemRow } from './repo.js';
+import type { SourceRegistry } from './source-registry.js';
+import type { TaskPlanService } from './task-plan-service.js';
 import { desktopBind, desktopRead, type DesktopItem, type DesktopScope, type DesktopState } from './desktop-journal.js';
 import { assertSourceRead } from './ontology-sources.js';
 import { localDay, localInstant } from './calendar-time.js';
@@ -6,9 +10,45 @@ import { listMorningPlans } from './task-plan.js';
 import { preconfirmedScope } from './preconfirmed-receipts.js';
 import { effectiveSources, selectSource } from './source-config.js';
 import { planAuthorizationFingerprint, taskPlanFingerprint } from './task-plan-access.js';
-import { checkDesktopDependencies, checkMorningSources, DesktopActionError, desktopOperationId, desktopProof, desktopTiming, type DesktopApproval } from './desktop-work.js';
+import { checkDesktopDependencies, checkMorningSources, desktopAction, DesktopActionError, desktopOperationId,
+  desktopOwnerInput, desktopProof, desktopRole, desktopTiming, desktopWorkId, type DesktopApproval } from './desktop-work.js';
 
-type HandoffHost = Pick<PaRuntime, 'admitDesktopWork' | 'config' | 'repos' | 'sanitizeDiagnostic' | 'sourceRegistry' | 'taskPlans'>;
+export interface DesktopHandoffServices {
+  config: PaConfig;
+  repos: Repos;
+  sourceRegistry: SourceRegistry;
+  taskPlans: Pick<TaskPlanService, 'preview' | 'creationPreview' | 'change'>;
+  sanitizeDiagnostic(value: string): string;
+  verify(): Promise<unknown>;
+  admit(approval: DesktopApproval): Promise<WorkItemRow>;
+}
+
+/** The approval and the queued write are committed together by the original desk. */
+export async function admitDesktopWork(scope: DesktopScope, services: {
+  repos: Repos<'workItems'>;
+  registry: Pick<SourceRegistry, 'isOriginalConnection'>;
+  authority(): string;
+  allowed(role: string): boolean;
+  work: OwnerWorkAdmission;
+}, approval: DesktopApproval) {
+  const role = desktopRole(approval), id = desktopWorkId(approval), { repos } = services;
+  const proof = desktopOwnerInput(approval, services.authority());
+  const prepared = await services.work.prepare({
+    id, worker: role, title: role === 'tasks' ? '同步待办' : '同步日程',
+    instruction: '仅调用一次 pa24_work，参数为 ' + JSON.stringify({ action: desktopAction(approval) })
+      + '。本人已确认唯一对象和来源，不得添加参数、另行委派或邀请他人。根据真实回执报告平台受理与回读结果。',
+  }, proof);
+  return services.work.admit(async () => {
+    await desktopBind(scope, { expectedRevision: approval.revision, requestId: approval.requestId, id: approval.itemId, workId: id },
+      async tx => {
+        prepared.active();
+        if (!services.registry.isOriginalConnection(approval.target) || proof.authority !== services.authority() ||
+            !services.allowed(role)) throw new Error('来源或工作区授权已变化，请重新确认。');
+        await repos.workItems.insert({ ...prepared.row, owner_input: proof }, tx);
+      });
+    return (await repos.workItems.get(id))!;
+  });
+}
 
 export interface DesktopHandoffInput {
   op: 'preview' | 'confirm' | 'inspect';
@@ -42,12 +82,12 @@ const changed = () => new DesktopActionError('原事项、工作区或权限已�
 const dateLabel = (day: string, t: Text) => new Intl.DateTimeFormat(t('zh-CN', 'en-US'), {
   year: 'numeric', month: 'short', day: 'numeric', weekday: 'short', timeZone: 'UTC',
 }).format(new Date(day + 'T00:00:00Z'));
-function explanation(runtime: HandoffHost, error: unknown) {
+function explanation(services: DesktopHandoffServices, error: unknown) {
   // Keep diagnostic text separate from the localized prompt. Never send
   // the cause object, which can include a request, arguments or a stack.
   const known = error instanceof DesktopActionError;
   const cause = known ? error.cause : error;
-  const desktopDiagnostic = cause instanceof Error ? runtime.sanitizeDiagnostic(cause.message) : undefined;
+  const desktopDiagnostic = cause instanceof Error ? services.sanitizeDiagnostic(cause.message) : undefined;
   const desktopMessage = known ? { zh: error.message, en: error.en } : {
     zh: desktopDiagnostic || '无法核对原交办，请刷新工作区。',
     en: 'Check the original request and your account permissions in Connections. Refresh the workspace before continuing.',
@@ -62,9 +102,9 @@ function previewCopy(input: DesktopHandoffInput, render: (t: Text) => PreviewCop
   return { ...copy[input.locale ?? 'zh'], copy };
 }
 
-async function receipt(runtime: HandoffHost, scope: DesktopScope, item: DesktopItem, t: Text): Promise<Receipt> {
+async function receipt(services: DesktopHandoffServices, scope: DesktopScope, item: DesktopItem, t: Text): Promise<Receipt> {
   const message = (zh: string, en: string) => ({ message: t(zh, en), messages: { zh, en } });
-  const repos = runtime.repos!;
+  const repos = services.repos;
   if (item.planId) {
     const planId = item.planId, plan = await repos.taskPlans.get(planId);
     if (!plan || plan.session_id !== scope.planSessionId || plan.recycled_at || plan.delete_when_idle) {
@@ -82,8 +122,8 @@ async function receipt(runtime: HandoffHost, scope: DesktopScope, item: DesktopI
   const work = await repos.workItems.get(workId), proof = work && desktopProof(work);
   const operationId = desktopOperationId(workId);
   if (!proof || proof.sessionId !== scope.sessionId || proof.owner !== scope.owner || proof.workspaceId !== scope.workspaceId
-    || proof.itemId !== item.id || !runtime.sourceRegistry.isOriginalConnection(proof.target)) throw changed();
-  await assertSourceRead(runtime.sourceRegistry, proof.target);
+    || proof.itemId !== item.id || !services.sourceRegistry.isOriginalConnection(proof.target)) throw changed();
+  await assertSourceRead(services.sourceRegistry, proof.target);
   const op = await repos.operations.get(operationId);
   if (!op) {
     // Only the host's structured pre-execution verdict can say the tool body
@@ -116,7 +156,7 @@ async function receipt(runtime: HandoffHost, scope: DesktopScope, item: DesktopI
   if (op.work_item_id !== workId) throw changed();
   if (op.status === 'failed') return { ...ref, status: 'failed', ...message('这次提交失败。请先核对原回执，再从原交办继续。',
     'Submission failed. Check the receipt before continuing from the original request.') };
-  if (op.status !== 'succeeded' || !op.receipt?.platformAccepted || !(await preconfirmedScope(repos, work, runtime.sourceRegistry))?.(op)) {
+  if (op.status !== 'succeeded' || !op.receipt?.platformAccepted || !(await preconfirmedScope(repos, work, services.sourceRegistry))?.(op)) {
     return { ...ref, status: 'unknown', ...message('原操作结果尚待核对。请在交办记录核对原回执，暂不重复提交。',
       'The outcome is still unknown. Check the original receipt in run history before trying again.') };
   }
@@ -139,8 +179,8 @@ async function receipt(runtime: HandoffHost, scope: DesktopScope, item: DesktopI
     ...message(summary(chinese), summary(english)) };
 }
 
-async function ensureNoMorning(runtime: HandoffHost) {
-  if ((await listMorningPlans(runtime.repos!.digests)).length) {
+async function ensureNoMorning(services: DesktopHandoffServices) {
+  if ((await listMorningPlans(services.repos.digests)).length) {
     throw new DesktopActionError('已有晨报，请在定时任务核对并调整原计划。未另建，也未更换旧模板。',
       'A morning brief already exists. Adjust it in Scheduled tasks. No new plan was created and its template is unchanged.');
   }
@@ -148,8 +188,8 @@ async function ensureNoMorning(runtime: HandoffHost) {
 
 // Local, deterministic preview. It never runs the plan, reads private platform
 // content, or claims that a draft is already in the real morning report.
-function morningOutline(runtime: HandoffHost, state: DesktopState, item: DesktopItem, t: Text, firstAt: string | Date) {
-  const { timeZone, budget } = runtime.config!;
+function morningOutline(services: DesktopHandoffServices, state: DesktopState, item: DesktopItem, t: Text, firstAt: string | Date) {
+  const { timeZone, budget } = services.config;
   const days = item.repeat === 'weekdays' ? t('周一至周五（不按法定调休）', 'Monday to Friday (no holiday adjustments)')
     : item.repeat === 'daily' ? t('每天', 'Every day') : t('待补充频率', 'Choose how often');
   const details = [days + ' ' + (item.time ?? t('待补充时间', 'Choose a time')) + ' · ' + timeZone,
@@ -187,10 +227,10 @@ function morningOutline(runtime: HandoffHost, state: DesktopState, item: Desktop
   return details;
 }
 
-async function morning(runtime: HandoffHost, scope: DesktopScope, state: DesktopState, item: DesktopItem, input: DesktopHandoffInput) {
+async function morning(services: DesktopHandoffServices, scope: DesktopScope, state: DesktopState, item: DesktopItem, input: DesktopHandoffInput) {
   if (state.morningEditorIds.includes(item.id))
     throw new DesktopActionError('请回到首份晨报核对周期、语音和本人接收位置。', 'Review frequency, voice and destination in Morning briefing.');
-  const config = runtime.config!, workspaceBinding = input.workspaceBinding;
+  const config = services.config, workspaceBinding = input.workspaceBinding;
   if (!item.time || !item.repeat || !item.target || item.paused) throw new DesktopActionError('请先核对晨报的时间、重复方式和本人接收渠道。',
     'Check the brief schedule, frequency, and your delivery channel before enabling it.');
   checkDesktopDependencies(item, state.items, item.target);
@@ -199,7 +239,7 @@ async function morning(runtime: HandoffHost, scope: DesktopScope, state: Desktop
     throw new DesktopActionError('下一步请在环境与接入核对工作区、本人账号、日程和待办的读取权限，以及' + platform(item.target, chinese) + '的本人投递权限。',
       'In Connections, check your workspace and account, calendar and task read access, and delivery to your ' + platform(item.target, english) + ' account.');
   }
-  await ensureNoMorning(runtime);
+  await ensureNoMorning(services);
   const channel = item.target;
   if (!config.enabledWorkers.includes('reminders') || !config.enabledWorkers.includes('skill')
     || !['calendar', 'digest'].some(role => config.enabledWorkers.includes(role))
@@ -209,7 +249,7 @@ async function morning(runtime: HandoffHost, scope: DesktopScope, state: Desktop
   }
   const form = { preset: 'morning', workspaceBinding, timing: { type: item.repeat, time: item.time + ':00' },
     delivery: { channel, mode: 'always', voice: false, overrideQuiet: false }, timeZone: config.timeZone };
-  const plans = runtime.taskPlans;
+  const plans = services.taskPlans;
   const preview = await plans.creationPreview(form).catch(cause => {
     throw new DesktopActionError('尚未核验晨报权限。请到环境与接入检查日程、待办的读取权限和' + platform(channel, chinese) + '本人账号，再核对工作晨报 Skill。',
       'Brief permissions could not be verified. In Connections, check calendar and task read access and your ' + platform(channel, english) + ' account. Then check the morning brief Skill.', { cause });
@@ -223,7 +263,7 @@ async function morning(runtime: HandoffHost, scope: DesktopScope, state: Desktop
   const fingerprint = taskPlanFingerprint([preview.fingerprint, nextTimes[0], config.budget]);
   const firstAt = nextTimes[0];
   const render = (t: Text) => ({ title: t('确认启用智能工作晨报', 'Enable the morning brief?'),
-    details: [...morningOutline(runtime, state, item, t, firstAt), t('已核验本人收件账号 · ', 'Verified delivery account · ') + recipient.target,
+    details: [...morningOutline(services, state, item, t, firstAt), t('已核验本人收件账号 · ', 'Verified delivery account · ') + recipient.target,
       t('只读取 · ', 'Read only · ') + sources.map(source => platform(source.platform, t) + ' ' + source.sourceId).join(t('、', ', ')),
       t(preview.message, 'The morning brief uses a model to save suggestions. It leaves accepted plans intact. Confirm to save and enable the schedule. No brief has run or been sent yet.')] });
   return { fingerprint, render,
@@ -233,7 +273,7 @@ async function morning(runtime: HandoffHost, scope: DesktopScope, state: Desktop
       const token = taskPlanFingerprint([scope.sessionId, item.id, input.requestId, input.expectedRevision]);
       const saved = await scope.db.withTransaction(async () => {
         scope.active();
-        await ensureNoMorning(runtime);
+        await ensureNoMorning(services);
         const { plan } = await plans.change({ ...preview.form, workspaceBinding, op: 'save', requestId: token + '-save' });
         await desktopBind(scope, { expectedRevision: input.expectedRevision, id: item.id, planId: plan.id, requestId: input.requestId });
         return plan;
@@ -248,8 +288,8 @@ async function morning(runtime: HandoffHost, scope: DesktopScope, state: Desktop
     } };
 }
 
-async function business(runtime: HandoffHost, scope: DesktopScope, state: DesktopState, item: DesktopItem, input: DesktopHandoffInput) {
-  const config = runtime.config!, calendar = item.kind === 'event', domain = calendar ? 'calendar' : 'todo';
+async function business(services: DesktopHandoffServices, scope: DesktopScope, state: DesktopState, item: DesktopItem, input: DesktopHandoffInput) {
+  const config = services.config, calendar = item.kind === 'event', domain = calendar ? 'calendar' : 'todo';
   const timing = desktopTiming(item, config.timeZone);
   if (!item.target && !item.destinationId) throw new DesktopActionError('这项只保存在本地。请先明确要同步的事项和平台。',
     'This item is saved locally. Choose which item and platform to sync.');
@@ -268,9 +308,9 @@ async function business(runtime: HandoffHost, scope: DesktopScope, state: Deskto
   const { source } = selectSource(sources, domain, sourceId ? { sourceId } : {});
   if (item.target && source.platform !== item.target) throw changed();
   checkDesktopDependencies(item, state.items, source.platform);
-  const target = await runtime.sourceRegistry.bind(domain, sourceId ? { sourceId } : {}, 'create');
-  if (target.sourceId !== source.id || target.platform !== source.platform || !runtime.sourceRegistry.isOriginalConnection(target)) throw changed();
-  await assertSourceRead(runtime.sourceRegistry, target);
+  const target = await services.sourceRegistry.bind(domain, sourceId ? { sourceId } : {}, 'create');
+  if (target.sourceId !== source.id || target.platform !== source.platform || !services.sourceRegistry.isOriginalConnection(target)) throw changed();
+  await assertSourceRead(services.sourceRegistry, target);
   const approval: DesktopApproval = { sessionId: scope.sessionId, workspaceId: scope.workspaceId, owner: scope.owner,
     requestId: input.requestId, itemId: item.id, draftHash: taskPlanFingerprint(item), revision: input.expectedRevision, target,
     summary: item.title, ...timing, timeZone: config.timeZone,
@@ -295,47 +335,51 @@ async function business(runtime: HandoffHost, scope: DesktopScope, state: Deskto
   };
   return { render,
     fingerprint: taskPlanFingerprint({ ...approval, target: { ...target, checkedAt: undefined } }),
-    accept: () => runtime.admitDesktopWork(scope, approval) };
+    accept: () => services.admit(approval) };
 }
 
 /** Called only for the trusted local panel. No destination, worker arguments
  * or plan settings are taken from the confirmation payload. */
-export async function desktopHandoff(runtime: HandoffHost, scope: DesktopScope, input: DesktopHandoffInput): Promise<DesktopHandoffResult> {
+export async function desktopHandoff(services: DesktopHandoffServices, scope: DesktopScope, input: DesktopHandoffInput): Promise<DesktopHandoffResult> {
   const t = input.locale === 'en' ? english : chinese;
-  try { return await handoff(runtime, scope, input, t); }
+  try { return await handoff(services, scope, input, t); }
   catch (error) {
-    const evidence = explanation(runtime, error);
+    const evidence = explanation(services, error);
     const { zh, en } = evidence.desktopMessage;
     throw Object.assign(new Error(t(zh, en), { cause: error }), { evidence });
   }
 }
 
-async function handoff(runtime: HandoffHost, scope: DesktopScope, input: DesktopHandoffInput, t: Text): Promise<DesktopHandoffResult> {
+async function handoff(services: DesktopHandoffServices, scope: DesktopScope, input: DesktopHandoffInput, t: Text): Promise<DesktopHandoffResult> {
   if (!['preview', 'confirm', 'inspect'].includes(input.op) || !input.workspaceBinding || !input.id) throw changed();
   const state = await desktopRead(scope);
   const item = state.items.find(row => row.id === input.id);
-  if (!item || !runtime.config || !runtime.repos) throw changed();
+  if (!item) throw changed();
   if (input.op === 'inspect' || item.workId || item.planId) {
-    const result = { state, receipt: await receipt(runtime, scope, item, t) };
+    const result = { state, receipt: await receipt(services, scope, item, t) };
     scope.active();
     return result;
   }
-  if (item.kind !== 'brief' && (!scope.owner || runtime.config.mode !== 'feishu')) {
+  if (item.kind !== 'brief' && (!scope.owner || services.config.mode !== 'feishu')) {
     throw new DesktopActionError('仍是本地草稿。请先到环境与接入核对本人账号、来源和业务权限。',
       'This is still a local draft. Check your account, sources, and permissions in Connections.');
   }
   if (!input.requestId?.trim() || input.requestId.length > 200 || input.expectedRevision !== state.revision) throw changed();
+  if (input.op === 'confirm') {
+    if (input.confirm !== true) throw changed();
+    await services.verify();
+  }
   let prepared;
   try {
-    prepared = item.kind === 'brief' ? await morning(runtime, scope, state, item, input) : await business(runtime, scope, state, item, input);
+    prepared = item.kind === 'brief' ? await morning(services, scope, state, item, input) : await business(services, scope, state, item, input);
   } catch (error) {
     scope.active();
     if (input.op !== 'preview' || item.kind !== 'brief') throw error;
-    const { desktopMessage: { zh, en }, desktopDiagnostic } = explanation(runtime, error);
+    const { desktopMessage: { zh, en }, desktopDiagnostic } = explanation(services, error);
     const now = new Date();
     const copy = previewCopy(input, text => ({
       title: text('工作晨报预览', 'Morning brief preview'),
-      details: [...morningOutline(runtime, state, item, text, now), text('尚未创建或启用计划。', 'No plan was created or enabled. ') + text(zh, en)],
+      details: [...morningOutline(services, state, item, text, now), text('尚未创建或启用计划。', 'No plan was created or enabled. ') + text(zh, en)],
     }));
     return { state, preview: { ...copy, diagnostic: desktopDiagnostic,
       blocked: true, requestId: input.requestId, fingerprint: '' } };
@@ -352,7 +396,7 @@ async function handoff(runtime: HandoffHost, scope: DesktopScope, input: Desktop
   }
   const current = await desktopRead(scope), bound = current.items.find(row => row.id === item.id);
   if (!bound || (!bound.workId && !bound.planId)) throw changed();
-  const result = { state: current, receipt: await receipt(runtime, scope, bound, t) };
+  const result = { state: current, receipt: await receipt(services, scope, bound, t) };
   scope.active();
   return result;
 }

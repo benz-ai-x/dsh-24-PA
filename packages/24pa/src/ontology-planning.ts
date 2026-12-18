@@ -1,7 +1,6 @@
 import type { EvidenceRef, ObjectRef, ObjectView } from './ontology-types.js';
 import type { Repos } from './repo.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
-import { visibleSources } from './ontology-sources.js';
 import type { SourceRegistry } from './source-registry.js';
 import { canReadPlanningWork, canReadPlanningObservation, completePlanningObservation } from './planning-work-access.js';
 import { assessOutcome, confirmsDelivery } from './work-planning-evidence.js';
@@ -240,7 +239,7 @@ export async function readPlanningObject(repos: Repos<'workPlanning'>, ref: Obje
 export async function assertPlanningAccess(repos: Repos<'sources' | 'workItems' | 'workMandates'>, view: ObjectView, registry?: SourceRegistry): Promise<void> {
   const denied = () => new Error('工作规划原来源、身份或交办授权已变化，无法读取历史依据。');
   const sources = await repos.sources.list();
-  const current = registry && await visibleSources(registry);
+  const current = registry && await registry.visible();
   // Check relationships directly. Older work references have no observations, but still identify a grant.
   const checked = new Set<string>();
   for (const { target } of view.relations) {

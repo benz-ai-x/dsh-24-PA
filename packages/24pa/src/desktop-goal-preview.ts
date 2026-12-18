@@ -46,7 +46,7 @@ function mixedSteps(request: Requirement, steps: DesktopItem[], business: Deskto
 /** Only unconfirmed proposals live here. The runtime serializes desktop
  * operations per session. No model output is accepted from RPC arguments. */
 export class DesktopGoalPreview {
-  private pending?: { scope: string; expires: number; draft: GoalPreview; input: OwnerMessage; request: Requirement;
+  private pending?: { scope: string; offeredAt: number; expires: number; draft: GoalPreview; input: OwnerMessage; request: Requirement;
     business: DesktopItem[]; sourceRequestIds: string[] };
   private choosing?: { scope: string; expires: number };
   // Several panel messages may already be queued in DSH before the first
@@ -105,7 +105,7 @@ export class DesktopGoalPreview {
       else this.submissions.delete(submissionKey(input));
       throw error;
     }
-    if (request.revision && (!previous || this.current(scope) !== previous)) throw changed();
+    if ((request.revision || request.intent === 'confirm_preview') && (!previous || this.current(scope) !== previous)) throw changed();
     // Retire the displayed card as soon as an edit is understood. A revised
     // business draft must wait for desktop_prepare on this actual message.
     const base = request.revision && this.pending ? { text:this.pending.draft.text,
@@ -151,7 +151,8 @@ export class DesktopGoalPreview {
     const draft = { requestId, text, steps, revision, timeZone };
     const sourceRequestIds = [...(saved.base?.sourceRequestIds ?? [])];
     if (sourceRequestId && !sourceRequestIds.includes(sourceRequestId)) sourceRequestIds.push(sourceRequestId);
-    this.pending = { scope, expires: Date.now() + lifetime, draft, input, request, business, sourceRequestIds };
+    const offeredAt = Date.now();
+    this.pending = { scope, offeredAt, expires: offeredAt + lifetime, draft, input, request, business, sourceRequestIds };
     return draft;
   }
 
@@ -159,6 +160,16 @@ export class DesktopGoalPreview {
     const draft = this.current(scope);
     if (!draft || draft.requestId !== requestId || ownerMessage && ownerMessage === this.pending?.input.id) throw changed();
     return { ...draft, sourceRequestIds:this.pending?.sourceRequestIds };
+  }
+
+  /** Keep the same offer visible. The chat suggestion can be recorded with the
+   * later panel commit, but cannot commit the proposal on its own. */
+  suggestSave(scope: string, requestId: unknown, input: DesktopMessage, sourceRequestId: string) {
+    this.matching(scope, requestId, input.id);
+    const pending = this.pending!;
+    if (input.receivedAt !== undefined && input.receivedAt < pending.offeredAt) throw changed();
+    if (pending.sourceRequestIds.length < 32 && !pending.sourceRequestIds.includes(sourceRequestId)) pending.sourceRequestIds.push(sourceRequestId);
+    return structuredClone(pending.draft);
   }
 
   clear() {

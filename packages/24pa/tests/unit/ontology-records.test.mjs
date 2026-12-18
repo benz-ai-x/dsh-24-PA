@@ -1,3 +1,4 @@
+import { sourceObjectId } from '../../lib/source-config.js';
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,7 +9,6 @@ import { assertPlanningAccess } from '../../lib/ontology-planning.js';
 import { readLedgerObject } from '../../lib/ontology-records.js';
 import { readObject } from '../../lib/ontology.js';
 import { SourceRegistry, unknownCapabilities } from '../../lib/source-registry.js';
-import { sourceObjectId } from '../../lib/repo/source-projection.js';
 import { legacyContinuationEvidence } from '../../lib/legacy-work-evidence.js';
 import { WorkRouter } from '../../lib/work-router.js';
 import { loadLegacyWorkItems, loadSuperagentSamples } from '../helpers/superagent-samples.mjs';
@@ -101,7 +101,8 @@ it('37 版历史对照升级，按原 ID 追到原生输入、操作和渠道接
     if (original.operations.length) {
       const op = relation(work, 'operation');
       expect(op.id).toBe(original.operations[0].id);
-      registry = { list: async () => ({ entries: [] }) };
+      registry = new SourceRegistry({});
+      registry.list = async () => ({ entries: [] });
       const stored = await repos.operations.get(op.id);
       if (stored.params?.sourceTarget) await expect(read(op)).rejects.toThrow(/来源/);
       else expect((await read(op)).facts.status).toBe('succeeded');
@@ -134,7 +135,8 @@ it('受管任务 Skill 由运行回到固定版本，定时到点按原代次核
 });
 
 it('旧日程与待办操作没有原来源时只保留本地状态，不以平台编号补造接纳凭证', async () => {
-  registry = { list: async () => ({ entries: [] }) };
+  registry = new SourceRegistry({});
+  registry.list = async () => ({ entries: [] });
   for (const [action, fields] of [
     ['calendar.create', { eventId: 'hidden-event' }], ['wecom_calendar.update', {}],
     ['task.create', { guid: 'hidden-task' }], ['wecom_todo.finish', {}],

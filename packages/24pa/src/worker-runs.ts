@@ -1,13 +1,11 @@
 import type { ModelBudgets } from './model-budgets.js';
-import type { DshAgent, DshSession } from './host.js';
+import type { DshAgent, DshSession, RunInput } from './host.js';
 import type { Repos } from './repo.js';
-import { isPlanReadWork } from './accepted-plan-result.js';
-import { calendarReadMetadata, hasCalendarReturn, planReadMetadata } from './run-history.js';
-import type { RunInput, RunToolCall, RunToolResult } from './skill-run-host.js';
+import { workerRunView, workVisibility } from './work-visibility.js';
+import type { RunToolCall, RunToolResult } from './skill-run-host.js';
 import { SkillRunClock } from './skill-run-clock.js';
-import { beginRunAttempt, canFinishDispatchedStep, blockRun, clearRunBlock, runControlSummary } from './run-control.js';
-import { executionMarker, isWorkExecutionInput, recoverInputId } from './work-completion.js';
-import { canceledInputIds, consumedTurn, turnHasModelInput } from './host-turn.js';
+import { beginRunAttempt, canFinishDispatchedStep, blockRun, clearRunBlock } from './run-control.js';
+import { admittedInputs, canceledInputIds, consumedTurn, executionMarker, isWorkExecutionInput, recoverInputId, turnHasModelInput } from './host-turn.js';
 import type { WorkerInputRow } from './repo/worker-run.js';
 import { messageDeniedBeforeDispatch } from './business-tool-scope.js';
 import type { CalendarProof } from './calendar-read-result.js';
@@ -35,14 +33,17 @@ export class WorkerRuns {
   private readonly activeCalls = new Set<string>();
   private readonly callKeys = new WeakMap<RunToolCall, { runId: string; key: string; calendar?: CalendarProof }>();
   private readonly seenDenials = new WeakSet<RunToolCall>();
+  private readonly authorizationDenials = new WeakSet<RunToolCall>();
   private readonly blocked = new Set<string>();
   private readonly revived = new Set<string>();
   constructor(private readonly deps: {
     budget?: ModelBudgets;
+    protection?(repos: Repos, work: import('./repo.js').WorkItemRow): ReturnType<typeof workVisibility>;
     calendarRead?(value: unknown): Promise<CalendarProof | undefined>;
     lease?<T>(work: () => Promise<T>): Promise<T>;
     context(): { repos: Repos; path: string; binding: string } | null;
     allowed(role: string): boolean;
+    authorizeTool?(item: import('./repo.js').WorkItemRow, name: string): Promise<void>;
     expire(workId: string): Promise<void>;
     cancel?(workId: string): Promise<void>;
   }) {
@@ -52,6 +53,12 @@ export class WorkerRuns {
     });
   }
   dispose(): void { this.clock.dispose(); this.revived.clear(); }
+
+  async finishingBudgetStep(runId?: string | null): Promise<boolean> {
+    const control = runId ? await this.deps.context()?.repos.runControls.get(runId) : null;
+    return !!control && control.state.blocks.some(block => block.kind === 'budget') && canFinishDispatchedStep(control.state);
+  }
+
   private async recordResult(owned: NonNullable<Awaited<ReturnType<WorkerRuns['owned']>>>, call: RunToolCall, result: RunToolResult, runId: string, key: string, status = resultStatus(call, result)): Promise<void> {
     if (status === 'unknown') { this.blocked.add(runId); this.clock.disarm(runId); }
     const proof = this.callKeys.get(call)?.calendar;
@@ -102,8 +109,8 @@ export class WorkerRuns {
     const owned = await this.owned(session); if (!owned) return;
     const { run, context } = owned;
     const events = session.ownEvents().filter(event => typeof event.time === 'number' && event.time >= run.snapshot.startedAt);
+    const candidates = [...admittedInputs(events, true)];
     for (const input of await context.repos.workerRuns.inputs(run.id)) {
-      const candidates: RunInput[] = events.flatMap(event => event.type === 'user/message' ? [event.data as RunInput] : event.type === 'agent/inbox/spliced' ? event.data.inserted ?? [] : []);
       const accepted = candidates.filter(message => isWorkExecutionInput(message, input.execution_id, input.scope));
       const unique = [...new Map(accepted.map(message => [message.id, message])).values()];
       if (unique.length === 1) {
@@ -161,6 +168,11 @@ export class WorkerRuns {
         const execute = async () => {
         const active = await this.authorized(current);
         await this.observe(current.session, true);
+        try { await this.deps.authorizeTool?.(active.item, call.name); }
+        catch (error) {
+          this.authorizationDenials.add(call);
+          throw error;
+        }
         const key = await active.context.repos.workerRuns.call(active.run.id, call.name, call.arguments);
         this.activeCalls.add(key);
         this.callKeys.set(call, { runId: active.run.id, key });
@@ -200,8 +212,10 @@ export class WorkerRuns {
         const original = existing ? await owned.context.repos.workerRuns.get(existing.runId) : null;
         if (existing && (!original || original.session_id !== call.agent.id || original.work_item_id !== owned.item.id)) throw new Error('工具回执的原运行归属不符。');
         const key = existing?.key ?? await owned.context.repos.workerRuns.call(owned.run.id, call.name, call.arguments);
-        const status = existing ? resultStatus(call, result) : result.error?.info?.code === 'ABORTED_BEFORE_DISPATCH' ? 'failed' : 'unknown';
-        await this.recordResult(owned, call, result, existing?.runId ?? owned.run.id, key, status);
+        const denied = this.authorizationDenials.has(call);
+        const status = existing ? resultStatus(call, result) : denied || result.error?.info?.code === 'ABORTED_BEFORE_DISPATCH' ? 'failed' : 'unknown';
+        const receipt = denied ? { ...result, dispatch: 'denied' } : result;
+        await this.recordResult(owned, call, receipt, existing?.runId ?? owned.run.id, key, status);
       });
     } }).await();
   }
@@ -233,8 +247,8 @@ export class WorkerRuns {
     if (batch.some(other => other.id === nativeId)) return [];
     // A copy still parked would be run a second time after this one.
     (agent as DshAgent & { inbox?: { remove(id: string): boolean } }).inbox?.remove(nativeId);
-    const kept = events.flatMap(event => event.type === 'agent/inbox/spliced' ? event.data.inserted ?? [] : []).find(kept => kept.id === nativeId);
-    return kept ? [kept] : [];
+    for (const kept of admittedInputs(events)) if (kept.id === nativeId) return [kept];
+    return [];
   }
   /** The run this session is, whoever may do what: the item and the run, where the session is the item's run.
    * For what a run says about itself — that it hands a message back — which is not a business action. */
@@ -265,20 +279,7 @@ export class WorkerRuns {
     const detail = await context.repos.workerRuns.detail(String(input.runId));
     const work = await context.repos.workItems.get(detail.run.work_item_id);
     if (!work) throw new Error('运行所属交办不存在。');
-    const calendarRead = await hasCalendarReturn(context.repos, work)
-      || detail.calls.some(c => (c.result as { calendarRead?: CalendarProof } | null)?.calendarRead)
-        && detail.calls.some(c => c.tool === 'send_message' && (c.result as { dispatch?: string } | null)?.dispatch === 'denied');
-    if (calendarRead || await isPlanReadWork(context.repos, work)) {
-      const { id, work_item_id, source, status, created_at, updated_at } = detail.run;
-      const metadata = calendarRead ? calendarReadMetadata(work) : planReadMetadata(work);
-      // Preserve call status and review handles. Input, snapshots, tool results,
-      // control reasons and delivery bodies can all contain earlier evidence.
-      return { work: metadata, run: { id, work_item_id, source, status, created_at, updated_at, progress: metadata.progress },
-        calls: detail.calls.map(({ id, tool, status }) => ({ id, tool, status })),
-        inputs: detail.inputs.map(({ execution_id, status }) => ({ execution_id, status })),
-        deliveries: detail.deliveries.map(({ id, channel, kind, status, fingerprint }) => ({ id, channel, kind, status, fingerprint, target: channel })),
-        fingerprint: detail.fingerprint, reviewed: detail.reviewed, reviews: [], operations: [], workspaceBinding: context.binding };
-    }
-    return { ...detail, work, execution: detail.control ? runControlSummary(detail.control.state) : null, workspaceBinding: context.binding };
+    const restriction = await (this.deps.protection ?? workVisibility)(context.repos, work);
+    return workerRunView(work, detail, context.binding, restriction);
   }
 }

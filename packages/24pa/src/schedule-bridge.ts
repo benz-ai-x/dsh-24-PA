@@ -1,7 +1,27 @@
-import { nativeTiming } from './plan-time.js';
+import type { AtInput, CronInput, DailyInput, ScheduleTiming, WeeklyInput } from '@deepseek-ai/dsh-schedule';
 import type { DshContext, NativeScheduleService } from './host.js';
 
 type AnySchedule = Record<string, any>;
+
+export const nativeSelectors = ['at', 'every_seconds', 'daily', 'weekly', 'cron'] as const;
+type KeyedTiming = Partial<Record<typeof nativeSelectors[number], unknown>>;
+
+/** The legacy Create API and stored plan intent use one rule key. */
+export function planTimingRequest(spec: Record<string, unknown>): KeyedTiming {
+  const keys = nativeSelectors.filter(key => spec[key] != null);
+  if (keys.length !== 1) throw new Error('计划须且只能选择一种时间规则。');
+  return { [keys[0]!]: spec[keys[0]!] };
+}
+
+/** Convert the stored timing rule to the native discriminated form used by modern Create and Edit. */
+export function nativeTiming(spec: Record<string, unknown>): ScheduleTiming {
+  const timing = planTimingRequest(spec);
+  if (timing.at != null) return { kind: 'at', at: timing.at as AtInput };
+  if (timing.every_seconds != null) return { kind: 'every', every_seconds: timing.every_seconds as number };
+  if (timing.daily != null) return { kind: 'daily', daily: timing.daily as DailyInput };
+  if (timing.weekly != null) return { kind: 'weekly', weekly: timing.weekly as WeeklyInput };
+  return { kind: 'cron', cron: timing.cron as CronInput };
+}
 
 /** 宿主 Schedule 方言桥：0.2.2 把请求改为 create(request{timing,target})/
  * edit(action+patch)／删除并入 edit，条目归属挪进 target.sessionId；0.2.1
@@ -21,7 +41,7 @@ export function bridgeScheduleService(service: AnySchedule): NativeScheduleServi
     delete: async (request: { sessionId: string; id: string }) => service.edit({ id: request.id, action: 'delete' }, request.sessionId),
     history: async (request: Parameters<NativeScheduleService['history']>[0]) => service.history(request),
     update: async (request: Parameters<NonNullable<NativeScheduleService['update']>>[0]) => {
-      // change 已是 planTimingChange（＝nativeTiming）产出的判别联合；
+      // change 已是 nativeTiming 产出的判别联合；
       // nativeTiming 对该形状幂等（planTimingRequest 只认 selector 键）。
       const result = await service.edit({
         id: request.id, action: 'update',

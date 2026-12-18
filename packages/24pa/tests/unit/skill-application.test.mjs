@@ -30,7 +30,7 @@ it.each([
     await rt.bind(await f.workspace('reports', { storage:'sqlite', timeZone:zone, preferences:{notify:'weixin'} }));
     const { workspaceBinding } = rt.snapshot();
     const apps = rt.applications;
-    const desk = await rt.desktopWorkspace({ workspaceBinding, op:'goal_preview', expectedRevision:0, requestId:randomUUID(), text });
+    const desk = await rt.ownerWorkspace.desktop({ workspaceBinding, op:'goal_preview', expectedRevision:0, requestId:randomUUID(), text });
     expect(desk.personalSkill).toBe(true);
     const {draft,schedule,markdown} = await apps.compose({ workspaceBinding, ...desk.application });
     expect(requirementCalls).toHaveLength(1);

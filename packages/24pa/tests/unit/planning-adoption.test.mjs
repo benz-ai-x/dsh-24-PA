@@ -27,7 +27,7 @@ for (const channel of ['feishu', 'wecom']) describeStorage(`规划采纳公开 R
   });
   afterEach(async () => { await f?.cleanup(); await cluster?.stop(); cluster = null; });
   const worker = async () => ({ id: (await f.rt.delegate({ worker: 'calendar', title: '采纳选定时间块', instruction: '本人明确采纳所选时间块' }, local)).workId });
-  const adopt = (child, selected = blocks) => f.rt.work({ action: 'plan_adopt', blocks: selected }, child);
+  const adopt = (child, selected = blocks) => f.rt.workerActions.run({ action: 'plan_adopt', blocks: selected }, child);
   const remote = async () => (await readFile(join(f.root, stubName + '.json.' + (channel === 'feishu' ? 'events' : 'schedules') + '.jsonl'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(JSON.parse);
   const fault = command => writeFile(join(f.root, stubName + '.json'), JSON.stringify({ ownerOpenId: 'owner', failNext: { command } }));
 
@@ -43,14 +43,14 @@ for (const channel of ['feishu', 'wecom']) describeStorage(`规划采纳公开 R
     expect((await f.rt.repos.workItems.get(child.id)).status).toBe('needs_reconciliation');
     expect(f.nativeInputs.size).toBe(acceptedInputs);
     await expect(adopt(child, [blocks[0]])).rejects.toThrow('不是运行中的 Worker');
-    await f.rt.control({ action: 'stop', workId: child.id }, local);
-    await expect(f.rt.control({ action: 'continue', workId: child.id, instruction: '本人确认继续核对原操作，未知结果不能重发。' }, local)).rejects.toThrow('未知外部操作');
+    await f.rt.workControls.tool({ action: 'stop', workId: child.id }, local);
+    await expect(f.rt.workControls.tool({ action: 'continue', workId: child.id, instruction: '本人确认继续核对原操作，未知结果不能重发。' }, local)).rejects.toThrow('未知外部操作');
     expect((await adopt(await worker(), [blocks[1]])).results[0].skipped).toBe('unknown_conflict');
     // Explicit maintenance reconciliation after reading the real CLI journal;
     // the application must consume that durable result, never re-send it.
     const [actual] = await remote(), eventId = actual.event_id ?? actual.schedule_id;
     await f.rt.repos.operations.update(operationId, { status: 'succeeded', receipt: { eventId, kind: 'create' } });
-    await f.rt.control({ action: 'continue', workId: child.id, instruction: '原操作已核对成功，只修复关联，不重做。' }, local);
+    await f.rt.workControls.tool({ action: 'continue', workId: child.id, instruction: '原操作已核对成功，只修复关联，不重做。' }, local);
     f.rt.config.timeZone = 'UTC'; expect((await adopt(child, [blocks[0]])).results[0].error).toContain('不能改投'); f.rt.config.timeZone = 'Asia/Shanghai';
     expect((await adopt(child, [blocks[0]])).results[0]).toMatchObject({ outcome: 'succeeded', eventId, operationId }); expect(await remote()).toHaveLength(1);
   });
@@ -83,7 +83,7 @@ for (const channel of ['feishu', 'wecom']) describeStorage(`规划采纳公开 R
     const child = await worker(), save = f.rt.repos.calendar.upsertEvent.bind(f.rt.repos.calendar); let failed = false;
     f.rt.repos.calendar.upsertEvent = (...args) => { if (!failed) { failed = true; throw new Error('projection unavailable'); } return save(...args); };
     const first = await adopt(child); expect(first.unknown).toBe(1); expect(first.results[1].skipped).toBe('unknown_conflict');
-    const retry = await f.rt.work({ action: 'plan_adopt', blocks: [blocks[0]], calendarId: channel === 'wecom' ? 'wecom' : 'cal' }, child); expect(retry.adopted).toBe(1); expect(retry.results[0].operationId).toBe(first.results[0].operationId); expect(await remote()).toHaveLength(1);
+    const retry = await f.rt.workerActions.run({ action: 'plan_adopt', blocks: [blocks[0]], calendarId: channel === 'wecom' ? 'wecom' : 'cal' }, child); expect(retry.adopted).toBe(1); expect(retry.results[0].operationId).toBe(first.results[0].operationId); expect(await remote()).toHaveLength(1);
   });
 
   it('升级认领旧渠道创建身份，已存回执的投影故障沿原操作恢复', async () => {
@@ -96,7 +96,7 @@ for (const channel of ['feishu', 'wecom']) describeStorage(`规划采纳公开 R
     expect(repaired.results[0].operationId).toBe(original.id); expect(await remote()).toHaveLength(1);
     expect((await f.rt.repos.operations.calendarCreatesForWork(child.id))).toHaveLength(1);
     if (channel === 'wecom') f.rt.config.calendarChannel = 'feishu';
-    const otherTarget = await f.rt.work({ action: 'plan_adopt', calendarId: 'different-cal', blocks: [blocks[0]] }, child);
+    const otherTarget = await f.rt.workerActions.run({ action: 'plan_adopt', calendarId: 'different-cal', blocks: [blocks[0]] }, child);
     expect(otherTarget).toMatchObject({ adopted: 0, unknown: 1 }); expect(otherTarget.results[0].error).toContain('不能改投');
     expect(await remote()).toHaveLength(1);
   });

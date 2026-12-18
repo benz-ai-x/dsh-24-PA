@@ -1,17 +1,13 @@
 import { isDeepStrictEqual } from 'node:util';
-import { recoverInputMarker } from './work-completion.js';
-import type { DshAgent, DshContext, DshSession, SessionEvent, SessionHeader } from './host.js';
+import type { DshAgent, DshContext, DshSession, RunInput, SessionEvent } from './host.js';
 import type { Repos } from './repo.js';
-import type { RunInput } from './skill-run-host.js';
 import type { BudgetOwner, BudgetReleaseRow, WakeFailure } from './repo/model-budget.js';
 import { budgetHash, budgetUsage, type BudgetConfig } from './model-budget.js';
-import { submitResumePrompt, ResumePromptRejected, agentRelayBody, consumedTurn, turnHasModelInput, canceledInputIds } from './host-turn.js';
+import { submitResumePrompt, ResumePromptRejected, admittedInputs, agentRelayBody, inputEvidence, readColdHostSession, recoverInputMarker } from './host-turn.js';
 import { toolStateForResume, canFinishDispatchedStep, budgetBlockKey } from './run-control.js';
+import type { WorkspaceExecution } from './workspace-execution.js';
 import { directChild } from './subagent-access.js';
 const wakeMarker = (id: string) => `[24PA budget wake: ${id}]`;
-const adopted = (session: DshSession) => new Set(session.ownEvents().filter(event => event.type === 'turn/end' || event.type === 'step/start')
-  .filter(event => turnHasModelInput(session, event.data.turn)).flatMap(event => [...consumedTurn(session, event.data.turn).messageIds])
-  .filter(id => session.ownEvents().some(event => event.type === 'user/message' && event.data.id === id)));
 interface BudgetContext { repos: Repos<'modelBudget' | 'runControls' | 'skillRuns' | 'workItems' | 'workerRuns'>; path: string; binding: string; config: BudgetConfig; timeZone: string; maxWorkers: number }
 /** Model accounting and releases are independent of result persistence and
  * outbox delivery. No platform action or template runs through this gate. */
@@ -19,7 +15,7 @@ export class ModelBudgets {
   private readonly waking = new Set<string>();
   // Legacy storage keeps its per-process dispatch guard and single-step claim.
   private readonly legacySent = new Set<string>();
-  constructor(private readonly deps: { host: () => DshContext; context(): BudgetContext | null; activate(runId: string): void; resumeInput?(runId: string, sessionId: string): Promise<boolean>; detached<T>(work: () => T): T;
+  constructor(private readonly deps: { executions: Pick<WorkspaceExecution, 'run'>; host: () => DshContext; context(): BudgetContext | null; activate(runId: string): void; resumeInput?(runId: string, sessionId: string): Promise<boolean>; detached<T>(work: () => T): T;
     /** How long a wake waits for a closing session to leave the live store before it fails as it used to (#298). */
     closingSessionWaitMs?: number }) {}
   private context(binding?: unknown) { const ctx = this.deps.context(); if (!ctx || (binding !== undefined && ctx.binding !== binding)) throw new Error('预算所属工作区已切换，请刷新。'); return ctx; }
@@ -37,11 +33,11 @@ export class ModelBudgets {
     return control.state.blocks.some(block => block.key === budgetBlockKey(session.id) && block.kind === 'budget')
       || (await ctx.repos.modelBudget.releases(owner.runId)).some(row => row.session_id === session.id && row.status === 'ready' && !row.record.error);
   }
-  async observe(session: DshSession): Promise<void> {
+  async observe(session: DshSession, events?: readonly SessionEvent[]): Promise<void> {
     const ctx = this.context(), owner = await this.owner(session); if (!owner) return;
     const startedAt = owner.kind === 'worker' ? (await ctx.repos.workerRuns.get(owner.runId))?.snapshot.startedAt ?? 0 : 0;
     let actual: { provider: string; model: string } | undefined;
-    for (const [index, event] of session.ownEvents().entries()) {
+    for (const [index, event] of (events ?? session.ownEvents()).entries()) {
       if (event.type === 'request/header') actual = event.data.header?.config;
       if (!['assistant/message','assistant/attempt'].includes(event.type) || typeof event.time !== 'number' || event.time < startedAt) continue;
       const source = event.data.message?.source;
@@ -90,6 +86,7 @@ export class ModelBudgets {
     const durable = ctx.repos.modelBudget.durableWake;
     const input = durable ? releases.find(row => row.session_id === session.id && row.status === 'ready' && row.record.input && !row.record.error) : undefined;
     const matchInput = input && await this.inputMatcher(ctx, input, session);
+    let evidence: ReturnType<typeof inputEvidence> | undefined;
     for (const message of messages) {
       const release = releases.find(row => this.matches(row, session, message));
       if (!release) {
@@ -99,7 +96,7 @@ export class ModelBudgets {
         result.push(message); continue;
       }
       if (release.status !== 'ready') continue;
-      const canceled = canceledInputIds(session), taken = adopted(session);
+      const { canceled, taken } = evidence ??= inputEvidence(session.ownEvents());
       if (durable && (!release.record.wake || release.record.input || release.record.error || canceled.has(message.id) || taken.has(message.id))) continue;
       const canonical = durable ? message : release.record.control ?? message;
       await ctx.repos.modelBudget.acceptedWake(release.id, canonical);
@@ -129,16 +126,18 @@ export class ModelBudgets {
       notice: '仅暂停新的受管模型请求；已发请求可能继续计费，原生日历提醒、已完成结果保存与投递继续。' };
   }
   async grant(input: Record<string, unknown>) {
-    if (typeof input.workspaceBinding !== 'string' || !input.workspaceBinding) throw new Error('缺少预算所属工作区标识。');
-    const ctx = this.context(input.workspaceBinding);
-    if (input.confirm !== true || typeof input.requestId !== 'string' || !/^[a-zA-Z0-9-]{16,100}$/.test(input.requestId) || input.scope !== 'next-model-request') throw new Error('请确认仅放行原交办／运行指定会话的下一次模型请求。');
-    const release = await ctx.repos.modelBudget.grant({ id: input.requestId, hash: budgetHash({ runId: input.runId, workId: input.workId, sessionId: input.sessionId, scope: input.scope }), runId: String(input.runId), workId: String(input.workId), sessionId: String(input.sessionId) });
-    await this.poll();
-    const saved = await ctx.repos.modelBudget.release(release.id);
-    const record = saved?.record;
-    if (record?.error && record.wakeFailure === 'accepted') return { release: saved, message: record.error };
-    const next = record?.wake || record?.wakeFailure === 'unknown' ? '接纳状态未知，请先核对原运行。' : '可重试原许可，不会新增放行。';
-    return { release: saved, message: record?.error ? `一次放行已保存，续办失败：${record.error}。${next}` : '一次放行已保存，只解除预算阻断；其他阻断、授权与时限继续生效。' };
+    return this.deps.executions.run(async () => {
+      if (typeof input.workspaceBinding !== 'string' || !input.workspaceBinding) throw new Error('缺少预算所属工作区标识。');
+      const ctx = this.context(input.workspaceBinding);
+      if (input.confirm !== true || typeof input.requestId !== 'string' || !/^[a-zA-Z0-9-]{16,100}$/.test(input.requestId) || input.scope !== 'next-model-request') throw new Error('请确认仅放行原交办／运行指定会话的下一次模型请求。');
+      const release = await ctx.repos.modelBudget.grant({ id: input.requestId, hash: budgetHash({ runId: input.runId, workId: input.workId, sessionId: input.sessionId, scope: input.scope }), runId: String(input.runId), workId: String(input.workId), sessionId: String(input.sessionId) });
+      await this.poll();
+      const saved = await ctx.repos.modelBudget.release(release.id);
+      const record = saved?.record;
+      if (record?.error && record.wakeFailure === 'accepted') return { release: saved, message: record.error };
+      const next = record?.wake || record?.wakeFailure === 'unknown' ? '接纳状态未知，请先核对原运行。' : '可重试原许可，不会新增放行。';
+      return { release: saved, message: record?.error ? `一次放行已保存，续办失败：${record.error}。${next}` : '一次放行已保存，只解除预算阻断；其他阻断、授权与时限继续生效。' };
+    });
   }
   private async history(id: string): Promise<DshSession | null> {
     const host = this.deps.host(), deadline = Date.now() + (this.deps.closingSessionWaitMs ?? 3000);
@@ -156,12 +155,7 @@ export class ModelBudgets {
         await new Promise(resolve => setTimeout(resolve, 50));
       }
     }
-    const store = host.get('sessionPersistence') as { open(id: string, mode: 'read'): Promise<{ header: SessionHeader & { id: string }; inheritedEventCount: number; read(start: number): Promise<{ events: SessionEvent[] }>; close(): Promise<void> }> } | null;
-    if (!store) throw new Error('宿主缺少持久历史读取接口。');
-    let handle: Awaited<ReturnType<typeof store.open>> | undefined;
-    try { handle = await store.open(id, 'read'); const { events } = await handle.read(0); return { id: handle.header.id, header: handle.header, ownEvents: () => events.slice(handle!.inheritedEventCount) }; }
-    catch (error) { if ((error as Error).name === 'SessionPersistenceNotFoundError') return null; throw error; }
-    finally { await handle?.close(); }
+    return readColdHostSession(host, id, '宿主缺少持久历史读取接口。');
   }
   private async verifySession(ctx: BudgetContext, release: BudgetReleaseRow, owner: BudgetOwner, session: DshSession) {
     const parent = session.header.parentSession, parentId = typeof parent === 'string' ? parent : parent?.id;
@@ -213,7 +207,8 @@ export class ModelBudgets {
         if (!session) throw new Error('原会话历史缺失。');
         await this.verifySession(ctx, release, owner, session);
         const { matches, resume } = await this.inputMatcher(ctx, release, session);
-        const admissions = session.ownEvents().filter(event => event.type === 'agent/inbox/spliced').flatMap(event => event.data.inserted ?? []) as RunInput[];
+        const events = session.ownEvents();
+        const admissions = [...admittedInputs(events)];
         const received = admissions.filter(matches), message = received[0];
         if (!message?.id || received.some(other => other.id !== message.id)
           || admissions.some(other => other.id === message.id && !isDeepStrictEqual(other, message))
@@ -223,7 +218,7 @@ export class ModelBudgets {
         if (owner.kind === 'skill' && input?.kind !== 'original') await ctx.repos.skillRuns.input(owner.runId, message, true, session.id);
         const ids = [message.id, ...(release.record.originals ?? []).map(row => row.id)];
         if (input?.kind === 'original') ids.push(input.id);
-        const canceled = canceledInputIds(session), taken = adopted(session);
+        const { canceled, taken } = inputEvidence(events);
         const reason = ids.some(id => canceled.has(id)) ? '输入已取消' : ids.some(id => taken.has(id)) ? '已采用输入' : '尚无采用记录';
         await ctx.repos.modelBudget.wakeError(release.id, `宿主已接纳预算续办，${reason}，许可尚未消费。请核对原运行，不重复提交。`, 'accepted');
       } catch (error) {
@@ -256,7 +251,8 @@ export class ModelBudgets {
         const history = await this.history(release.session_id);
         if (!history) throw new Error('原会话历史或工作区归属无法核验。');
         const parentId = await this.verifySession(ctx, release, owner, history);
-        await this.observe(history);
+        const events = history.ownEvents();
+        await this.observe(history, events);
         await ctx.repos.workItems.assertKnownEffects(owner.workId, true);
         if (owner.kind === 'skill') {
           const tools = toolStateForResume(await ctx.repos.skillRuns.calls(owner.runId), release.session_id, id => agents?.get?.(id)?.status === 'running');
@@ -265,7 +261,7 @@ export class ModelBudgets {
         }
         const candidates = owner.kind === 'worker' ? (await ctx.repos.workerRuns.inputs(owner.runId)).flatMap(row => row.message ? [row.message] : [])
           : (await ctx.repos.skillRuns.inputs(owner.runId)).filter(row => row.accepted && row.session_id === release.session_id).map(row => row.message as RunInput);
-        const canceled = canceledInputIds(history), adoptedIds = adopted(history);
+        const { canceled, taken: adoptedIds } = inputEvidence(events);
         const taskInputs = candidates.filter(row => !['agent-instructions', 'runtime-context'].includes(row.source?.kind ?? ''));
         const originals = this.pendingOriginals(release, history, taskInputs, adoptedIds, durable ? releases : []);
         if (originals.some(row => canceled.has(row.id))) throw new Error('原输入已取消，不能预算恢复。');

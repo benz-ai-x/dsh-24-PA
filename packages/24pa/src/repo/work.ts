@@ -1,9 +1,9 @@
 // Split from repo.ts (round-3 review): one aggregate per file; the
 // Repos facade in index.ts is the unchanged seam every caller already uses.
 import type { ResolvedTaskSkill } from '../skills.js';
-import { unsettledOperationSql } from '../operation-state.js';
+import { unsettledOperationSql } from './operation-result.js';
 import type { PaDb, PaQueryer } from '../db.js';
-import { enqueueOutbox, type NewOutbox } from './outbox.js';
+import { enqueueOutboxGroup, type NewOutbox } from './outbox.js';
 import { planRead, type WorkMandateRow } from './work-mandate.js';
 import { WorkerRunRepo } from './worker-run.js';
 import { clearLaunchWaitSql, launchWaitingWords } from './work-item-state.js';
@@ -272,7 +272,7 @@ export class WorkItemRepo {
       if (!result.rows[0]) return null;
       const deliveries = Array.isArray(delivery) ? delivery : [delivery];
       if (!deliveries.length) throw new Error('工作结果缺少持久投递。');
-      for (const entry of deliveries) await enqueueOutbox(tx, entry);
+      await enqueueOutboxGroup(tx, deliveries);
       await new WorkerRunRepo(this.db).finish(tx, result.rows[0], deliveries[0]!.dedupKey);
       return result.rows[0];
     });

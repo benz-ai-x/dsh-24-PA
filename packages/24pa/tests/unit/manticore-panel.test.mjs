@@ -63,7 +63,7 @@ beforeEach(async () => {
           runRows[1].source = 'trial';
           runRows[2].source = 'manual';
         }
-        const workRows = matched ? [{ id: work.id, title: work.title, status: work.status, source: work.origin, progress_detail: work.progress_detail, acceptance_required: work.acceptance_required, acceptance_status: work.acceptance_status, summary: work.result, run_count: 2, created_at: new Date().toISOString() }] : [];
+        const workRows = matched ? [{ id: work.id, title: work.title, restriction: work.restriction, status: work.status, source: work.origin, progress_detail: work.progress_detail, acceptance_required: work.acceptance_required, acceptance_status: work.acceptance_status, summary: work.result, run_count: 2, created_at: new Date().toISOString() }] : [];
         const eventRows = matched ? [{ id: 'event-a', title: '项目晨报', run_id: 'run-a', plan_id: 'plan-a', work_item_id: 'work-a', record_kind: 'skill', skill_id: 'builtin:digest-morning', status: 'skipped', summary: '同一计划已有运行在执行', source: 'schedule', created_at: new Date().toISOString() }] : [];
         value = { kind: p.kind, rows: p.kind === 'runs' ? runRows : p.kind === 'work' ? workRows : p.kind === 'events' ? eventRows : [], total: matched && p.kind !== 'legacy' ? p.kind === 'runs' ? 31 : 1 : 0, empty: emptyHistory, timeZone: 'Asia/Shanghai' };
       }
@@ -250,6 +250,17 @@ describe('M02 管理界面', () => {
     await click(button('明确补投此结果')); expect(requests.filter(row => row.endpoint === 'action').map(row => row.payload.type)).toEqual(['plan.delivery']);
     await click(button('诊断')); await click(button('预览脱敏诊断')); expect(savedBlob).toBeNull(); expect(container.textContent).toContain('已脱敏，请预览'); await click(button('确认下载这份诊断')); expect(await savedBlob.text()).toContain('run-a');
     await click(button('概览')); await click(button('查看原助理交办')); expect(container.textContent).toContain('原交办目标'); expect(container.textContent).toContain('原请求');
+  });
+  it('受限交办用当前界面语言显示元数据和裁剪原因', async () => {
+    Object.assign(work, { title: '受限助理交办', restriction: 'revoked', progress: '当前权限或原依据无法核实。原内容已隐藏。',
+      instruction: undefined, progress_detail: null, result: null });
+    await open('运行记录'); await click(button('助理交办'));
+    expect(container.textContent).toContain('受限助理交办');
+    language = 'en'; await click(managerButton('刷新'));
+    expect(button('View work item：Restricted work item')).toBeTruthy();
+    await click(button('View work item：Restricted work item'));
+    expect(container.querySelector('[role="dialog"]').textContent).toContain('The original content is hidden.');
+    expect(container.querySelector('[role="dialog"]').textContent).not.toContain('原内容已隐藏');
   });
   it('原操作与上次核对结论可查，刷新不读平台，明确核对后显示补记结果', async () => {
     work.unsettled = [{ operationId: 'create-123', action: 'calendar.create', target: '团队日历', status: 'unknown', checked: { reason: '还未读全' } }];

@@ -11,7 +11,7 @@ it.each([['单独试听语音。',false],['单独试听一段语音。',false],[
     const { rt } = f;
     await rt.bind(await f.workspace('voice-choice',{ storage:'sqlite' }));
     const { workspaceBinding } = rt.snapshot();
-    const call = (op, args={}) => rt.desktopWorkspace({ workspaceBinding,op,...args });
+    const call = (op, args={}) => rt.ownerWorkspace.desktop({ workspaceBinding,op,...args });
     const text = '用飞书查日程和待办，每天早上八点把晨报发到飞书，只发文字。' + tail;
     const preview = await call('goal_preview',{text,requestId:'voice-choice',expectedRevision:0});
     await call('goal_save',{...preview,expectedRevision:0,confirm:true});
@@ -30,7 +30,7 @@ it('语音晨报试听只能记在本人确认的原交办。生成才计入结�
     const { rt } = f;
     await rt.bind(await f.workspace('voice-proof',{ storage:'sqlite', tts:{engine:'melo',voice:'',speed:1,meloDir:f.root} }));
     const { workspaceBinding, workspace } = rt.snapshot();
-    const call = (op, args={}) => rt.desktopWorkspace({ workspaceBinding,op,...args });
+    const call = (op, args={}) => rt.ownerWorkspace.desktop({ workspaceBinding,op,...args });
     const text = '帮我接入飞书和听记，每天早上八点把语音晨报发到飞书。';
     const proposal = await call('goal_preview',{text,requestId:'voice',expectedRevision:0});
     const { state } = await call('goal_save',{...proposal,expectedRevision:0,confirm:true});
@@ -73,7 +73,7 @@ it('明示不发到飞书的交办保存后默认只留工作区，未限制的�
     const { rt } = f;
     await rt.bind(await f.workspace('excluded', { storage: 'sqlite', preferences: { notify: 'feishu' } }));
     const { workspaceBinding } = rt.snapshot();
-    const call = (op, data = {}) => rt.desktopWorkspace({ workspaceBinding, op, ...data });
+    const call = (op, data = {}) => rt.ownerWorkspace.desktop({ workspaceBinding, op, ...data });
     for (const [text, channel] of [
       ['每天早上八点发晨报，不要发到飞书', 'none'],
       ['Send my morning brief at 8 am daily, but not to Feishu.', 'none'],

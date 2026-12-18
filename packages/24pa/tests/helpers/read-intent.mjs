@@ -48,8 +48,21 @@ record(query + '，' + customerTask + '，再' + due, calendar(query), todoWrite
 record('列出我的待办，再' + invoice, todoRead('列出我的待办', '我的待办'), todoWrite(invoice));
 record(due + '，再' + invoice, todoRead(due), todoWrite(invoice));
 record(query + '，再' + invoice, calendar(query), todoWrite(invoice));
+const changeMeeting = '改到后天下午四点';
+record(changeMeeting + '，再' + invoice, calendarWrite(changeMeeting), todoWrite(invoice));
+const vagueMeeting = '把明天下午的产品会议改到周五上午', vagueReminder = '提醒我提前准备材料';
+record(vagueMeeting + '，另外' + vagueReminder, calendarWrite(vagueMeeting), todoWrite(vagueReminder));
+export const meetingPreparation = {
+  initial: '明天下午三点安排产品会议，提前半小时提醒',
+  move: '把产品会议改到2099-07-03上午十点',
+  prep: '2099-07-02下午三点安排准备材料，提前十分钟提醒',
+};
+record(`${meetingPreparation.move}，另外${meetingPreparation.prep}`,
+  { ...calendarWrite(meetingPreparation.move), write:{ action:'calendar_update', target:'产品会议', time:'2099-07-03上午十点' } },
+  calendarWrite(meetingPreparation.prep));
 record('查一下纪要，再' + invoice, other('查一下纪要'), todoWrite(invoice));
 record(createEvent + '，再列出今天到期的待办', calendarWrite(createEvent), todoRead('列出今天到期的待办'));
+record(createEvent + '，再' + invoice, calendarWrite(createEvent), todoWrite(invoice));
 record('查一下团队日历，' + createEvent, calendar('查一下团队日历', '团队日历'), calendarWrite(createEvent));
 record('记个待办：提交复盘，记个待办：核对合同', todoWrite('记个待办：提交复盘'), todoWrite('记个待办：核对合同'));
 record('明天下午三点安排项目讨论，记个待办：整理安排表', calendarWrite('明天下午三点安排项目讨论'), todoWrite('记个待办：整理安排表'));
@@ -102,5 +115,62 @@ record(english + '? Also check tomorrow’s calendar', all(english), calendar('c
 record(english + '? Also check My Calendar', all(english), calendar('check My Calendar', 'My Calendar'));
 
 export function readFixture(message) {
-  return cases.get(message) ?? { items: [other(message)] };
+  const saved = cases.get(message);
+  if (saved) return attachWriteFixtures(saved);
+  const taskChange = todoWriteFixture(message);
+  if (taskChange) return { items:[{ ...todoWrite(message), write:taskChange }] };
+  const calendarChange = calendarWriteFixture(message);
+  if (calendarChange) return { items:[{ ...calendarWrite(message), write:calendarChange }] };
+  return { items: [other(message)] };
+}
+
+/** Fixtures describe a scripted model, and are never loaded by the plugin. */
+export function calendarWriteFixture(quote, creation) {
+  if (/^(?:确认)?取消(?:这场|这次|该)会议/u.test(quote)) return { action: 'calendar_cancel' };
+  if (/取消.*提醒/u.test(quote) && !/提前/u.test(quote)) return { action: 'calendar_reminders', reminder: null };
+  const change = /(?:改到|改为|改期到|调整到|调整至|移到)((?:今天|明天|后天|\d{4}-\d{2}-\d{2}).+?)[。！!]?$/.exec(quote);
+  if (change) return { action: 'calendar_update', time: change[1] };
+  const remind = /提前(.+?)(?:提醒我?)?[。！!]?$/.exec(quote);
+  if (remind && /^(?:(?:把|将)?(?:这场会议的?)?)?(?:把|将)?(?:提醒|改为|改成|设置|提前)/u.test(quote)) {
+    return { action: 'calendar_reminders', reminder: remind[1] };
+  }
+  const time = /(?:今天|明天|后天|\d{4}-\d{2}-\d{2})\s*(?:(?:凌晨|上午|中午|下午|晚上)?(?:[\d零一二两三四五六七八九十]{1,3})(?::\d{2}|[点时](?:半|[\d零一二两三四五六七八九十]+分)?))(?:\s*(?:到|至|-)\s*(?:凌晨|上午|中午|下午|晚上)?[\d零一二两三四五六七八九十]{1,3}(?::\d{2}|[点时](?:半|[\d零一二两三四五六七八九十]+分)?))?/u.exec(quote)?.[0];
+  if (!time || !/(?:安排|新建|建一|创建|记到)/u.test(quote)) return;
+  if (creation && creation.intent !== 'create_event') return;
+  const title = /(?:安排|新建|建一个|创建)(?:一场|一个)?([^，,。！!]+?)(?:会?在.+|，|,|。|！|!|$)/u.exec(quote)?.[1];
+  const summary = creation?.summary ?? title;
+  if (!summary) return;
+  const duration = /(?:时长(?:为)?|持续)([^，,。！!]+)/u.exec(quote)?.[1];
+  return { action: 'calendar_create', summary, selector:creation?.selector ?? '', mapping:creation?.mapping ?? '', time,
+    ...(duration && { duration }), ...(remind && { reminder:remind[1] }) };
+}
+
+export const todoWriteFixture = quote => {
+  const known = {
+    '在研发清单记个待办：提交复盘，明天截止': ['提交复盘', '研发清单', '明天', { verb:'提交' }],
+    '在研发清单记个待办：我来整理客户来公司提交的需求文档附件，明天截止':
+      ['我来整理客户来公司提交的需求文档附件', '研发清单', '明天', { subject:'我' }],
+    '记个待办：我同事李四签字': ['我同事李四签字', '', '', { subject:'我' }],
+    '记个待办：核对发票，明天截止': ['核对发票', '', '明天', { verb:'核对' }],
+    '记个待办：整理安排表': ['整理安排表', '', '', { verb:'整理' }, { text:'安排表', head:'表' }],
+  }[quote];
+  if (known) return { action:'task_create', task:{ intent:'create_self', summary:known[0], selector:known[1], deadline:known[2],
+    actor:known[3], ...(known[4] && { object:known[4] }) } };
+  const change = /^(.*?)的?(?:截止(?:日期|时间)?|到期日)(?:改到|改为|改成|调整到|设为|延到|延期到)([^。！!]+)[。！!]?$/.exec(quote);
+  const completion = /^(.*?)(?:标记(?:为)?完成|标为已完成|标记为已完成|勾选完成)(?:[，,]?(只完成我的部分|确认完成整项))?[。！!]?$/.exec(quote);
+  const found = change ?? completion;
+  if (!found) return;
+  const selection = found[1].replace(/^(?:交办编号\s+)?pa24-work-[a-zA-Z0-9_-]+[，,\s]+/u, '')
+    .replace(/^(?:把|将)?(?:其中的?)?/u, '');
+  const label = /^(.+?)(?:的?(?:这|那)(?:一?条|个)(?:待办)?|的待办)$/u.exec(selection);
+  const selector = /^第?([1-9]\d{0,2})(?:项|条)(?:待办)?$/u.exec(selection)?.[1] ?? label?.[1] ?? '';
+  return change ? { action:'task_update', selector, deadline:change[2] }
+    : { action:'task_complete', selector, ...(completion[2] && { effect:completion[2] === '只完成我的部分' ? 'self' : 'whole' }) };
+};
+
+export function attachWriteFixtures(parts, writeForPart = item => item.kind === 'calendar_write' ? calendarWriteFixture(item.quote) : todoWriteFixture(item.quote)) {
+  return { items: parts.items.map(item => {
+    const write = item.kind.endsWith('_write') && (item.write ?? writeForPart(item));
+    return write ? { ...item, write } : item;
+  }) };
 }

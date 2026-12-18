@@ -1,13 +1,13 @@
+import { sourceIdentityKey } from '../../lib/source-config.js';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WorkspaceBackup } from '../../lib/backup.js';
-import { inspectRecovery, sessionReferences } from '../../lib/backup-restore.js';
+import { inspectRecovery, sessionReferences } from '../helpers/backup-recovery.mjs';
 import { workspaceLedgerIdentity } from '../../lib/ledger-identity.js';
 import { projectMeetingWorkId, projectMeetingOperationId } from '../../lib/project-meeting-worker.js';
 import { createRepos } from '../../lib/repo.js';
-import { sourceIdentityKey } from '../../lib/source-registry.js';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { rewindLedger } from '../helpers/ledger-rewind.mjs';
 

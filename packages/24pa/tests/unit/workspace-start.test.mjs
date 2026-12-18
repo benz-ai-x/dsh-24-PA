@@ -13,8 +13,8 @@ beforeEach(async () => {
 });
 afterEach(async () => { await f.cleanup(); });
 const created = async () => (await readdir(f.root)).filter(name => name.startsWith('24pa-workspace-'));
-const start = (token, extra = {}, rt = f.rt) => action(rt, { type: 'workspace.start', setupToken: token, ...extra });
-const bind = (path, extra = {}) => action(f.rt, { type: 'workspace.bind', path, ...extra });
+const start = (token, extra = {}, rt = f.rt) => action(rt, { type: 'workspace.start', setupToken: token, ...extra }, rt);
+const bind = (path, extra = {}) => action(f.rt, { type: 'workspace.bind', path, ...extra }, f.rt);
 
 it('启动完成前或停止后不提供新建，丝毫不依赖浏览器偏好或其他 dsh 目录', async () => {
   expect(f.rt.snapshot().setupState).toBe('unavailable');
@@ -186,7 +186,7 @@ it.each(['data/pa24.db', '.24pa/ledger-identity.json'])('历史工作区缺少 %
   const restarted = f.make();
   await restarted.start();
   expect(restarted.snapshot().setupState).toBe('recovery');
-  const recover = () => action(restarted, { type: 'workspace.bind', workspaceBinding: null, path: workspace.path });
+  const recover = () => action(restarted, { type: 'workspace.bind', workspaceBinding: null, path: workspace.path }, restarted);
   await expect(recover()).rejects.toThrow(/恢复完整的工作区/);
   await expect(stat(missing)).rejects.toMatchObject({ code: 'ENOENT' });
   await rename(join(f.root, 'preserved'), missing);

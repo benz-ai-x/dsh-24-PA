@@ -1308,6 +1308,18 @@ export const MIGRATIONS: readonly { version: number; sqliteOnly?: boolean; state
       ) end where w.status = 'needs_reconciliation'`,
     ],
   },
+  {
+    version: 46,
+    sqliteOnly: true,
+    statements: [
+      `create table if not exists pa24.qwen_import_request (
+        id text primary key,
+        preview_hash text not null,
+        state text not null check (state in ('claimed', 'closed', 'saved')),
+        note_id text
+      )`,
+    ],
+  },
 ];
 
 /** Only migrations available to this backend can be applied or expected on restore. */

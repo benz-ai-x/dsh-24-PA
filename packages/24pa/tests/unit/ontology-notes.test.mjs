@@ -1,5 +1,6 @@
 // Constructed legacy and damaged records, never actual notes or card secrets.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { SourceRegistry } from '../../lib/source-registry.js';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { createRepos } from '../../lib/repo.js';
 import { freezeNoteDerivation } from '../../lib/note-derivation.js';
@@ -17,7 +18,7 @@ const params = { requestId: 'only-one', authorization: { confirmed: true, noteId
 const read = ref => readNoteObject(repos, owner, ref);
 const refused = vi.fn(async () => { throw new Error('不应到达处理器'); });
 const run = (input, ref = candidate, identity = owner) => executeCandidate(repos, identity, ref, input, refused, refused, {
-  registry: { list: async () => ({ config: { defaults: { todo: null }, entries: [] }, entries: [] }) }, bind: refused, timeZone: 'Asia/Shanghai',
+  registry: Object.assign(new SourceRegistry({}), { list: async () => ({ config: { defaults: { todo: null }, entries: [] }, entries: [] }) }), bind: refused, timeZone: 'Asia/Shanghai',
 });
 
 beforeEach(async () => {

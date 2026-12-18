@@ -1,3 +1,4 @@
+import { seedReminderOccurrence } from '../helpers/historical-ledger.mjs';
 import { sqliteOnly } from '../helpers/storage-suites.mjs';
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import { startPgCluster } from '../helpers/pg.mjs';
@@ -34,30 +35,28 @@ describe.skipIf(sqliteOnly)('PostgreSQL 专属（裸 SQL 时间夹具与迁移�
     await cluster.stop();
   });
 
-  it('F28 workspace_state：latestPath 取最近更新的工作区', async () => {
+  it('旧工作区按原路径读取，另一个工作区更新不替换原会话', async () => {
     await repos.workspaceState.save('/tmp/ws-f28-a', { localSessionId: 'a' });
     await repos.workspaceState.save('/tmp/ws-f28-b', { localSessionId: 'b' });
-    // updated_at 显式拨序，避免 PG now() 微秒精度导致两条 save 同拍
     await db.query(`update pa24.workspace_state set updated_at = now() - interval '1 hour' where path = '/tmp/ws-f28-a'`);
-    expect(await repos.workspaceState.latestPath()).toBe('/tmp/ws-f28-b');
-    await db.query(`update pa24.workspace_state set updated_at = now() where path = '/tmp/ws-f28-a'`);
-    expect(await repos.workspaceState.latestPath()).toBe('/tmp/ws-f28-a');
+    expect(await repos.workspaceState.get('/tmp/ws-f28-a')).toMatchObject({ local_session_id: 'a' });
+    expect(await repos.workspaceState.get('/tmp/ws-f28-b')).toMatchObject({ local_session_id: 'b' });
   });
 
-  it('F28 reminder：cancelPendingOccurrences(unclaimedOnly) 保留已到期实例', async () => {
+  it('停止旧提醒时过期未发送的投递，保留结果未知的投递', async () => {
     const due = new Date(Date.now() - 60_000);
-    await repos.reminders.insertRule({ id: 'rr-f28', kind: 'daily', text: '试验提醒', record: {}, status: 'active', next_due_at: due, time_zone: 'Asia/Shanghai', origin_expression: 'daily 9:00', source: 'test' });
-    await repos.reminders.insertOccurrence({ id: 'occ-elapsed', ruleId: 'rr-f28', dueAt: due });
-    await repos.reminders.insertOccurrence({ id: 'occ-later', ruleId: 'rr-f28', dueAt: new Date(Date.now() + 7200_000) });
-    // occ-later 处于延期窗口内（未来）→ 未被领取；occ-elapsed 的延期已过 → 视为派发中
-    await db.query(`update pa24.reminder_occurrence set deferred_until = now() - interval '1 minute' where id = 'occ-elapsed'`);
-    await db.query(`update pa24.reminder_occurrence set deferred_until = now() + interval '1 hour' where id = 'occ-later'`);
-    const canceled = await repos.reminders.cancelPendingOccurrences('rr-f28', true);
-    expect(canceled).toBe(1); // 只取消 occ-later
-    const all = await db.query(`select id, status from pa24.reminder_occurrence where rule_id = 'rr-f28'`);
-    const byId = Object.fromEntries(all.rows.map(r => [r.id, r.status]));
-    expect(byId['occ-elapsed']).toBe('pending');
-    expect(byId['occ-later']).toBe('canceled');
+    await repos.reminders.insertRule({ id: 'rr-f28', kind: 'daily', text: '试验提醒', record: {}, status: 'active', next_due_at: due,
+      time_zone: 'Asia/Shanghai', origin_expression: 'daily 9:00', source: 'test' });
+    await seedReminderOccurrence(db, { id: 'occ-elapsed', ruleId: 'rr-f28', dueAt: due });
+    await seedReminderOccurrence(db, { id: 'occ-later', ruleId: 'rr-f28', dueAt: new Date(Date.now() + 7200_000) });
+    const notification = id => ({ dedupKey: 'reminder:' + id, channel: 'feishu', target: 'owner', kind: 'text', content: { text: '试验提醒' } });
+    const uncertain = (await repos.outbox.enqueue(notification('occ-elapsed'))).row;
+    await repos.outbox.mark(uncertain.id, { status: 'unknown' });
+    const queued = (await repos.outbox.enqueue(notification('occ-later'))).row;
+    expect(await repos.reminders.stopRule('rr-f28', '旧引擎退役')).toEqual({ pendingCanceled: 1, unresolvedSends: 1 });
+    expect(await repos.reminders.occurrence('occ-elapsed')).toMatchObject({ status: 'canceled', delivery_status: 'unknown' });
+    expect(await repos.reminders.occurrence('occ-later')).toMatchObject({ status: 'canceled', delivery_status: 'expired' });
+    expect((await repos.outbox.get(queued.id)).status).toBe('expired');
   });
 
   it('v12 形态行（skill 空串）按 kind 映射内置名，其余字段不动', async () => {

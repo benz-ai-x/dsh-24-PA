@@ -1,6 +1,5 @@
 import type { PaDb, PaQueryer } from '../db.js';
 import { hash } from '../util.js';
-import { visibleSources } from '../ontology-sources.js';
 import type { SourceRegistry } from '../source-registry.js';
 import { canReadPlanningWork } from '../planning-work-access.js';
 import { hasSubmissionBasis, type PlanningWorkReceipts } from '../work-planning-model.js';
@@ -93,7 +92,7 @@ export async function readPlanningReceipts(db: PaDb, expected: PlanningWork, reg
     const mandate = await new WorkMandateRepo(db).forWork(work.id, tx);
     // A registration alone does not prove the current connection can still
     // read the source. Never probe a platform or trust a missing registry.
-    const current = mandate && registry ? await visibleSources(registry) : [];
+    const current = mandate && registry ? await registry.visible() : [];
     if (!canReadPlanningWork(work, mandate, mandate ? await new SourceRepo(db).list() : [], current)) return {};
     const owner = await readLedgerOwner(tx), run = await new WorkerRunRepo(db).current(work.id, tx);
     if (!owner || !run || run.id !== work.active_worker_run_id || run.work_item_id !== work.id

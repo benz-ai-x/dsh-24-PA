@@ -136,7 +136,7 @@ describe('受管业务 Skill 的结果通知', () => {
     const skill = await managedSkill(f.rt.db, { tools: ['pa24_work', 'pa24_run', 'pa24_memory'] });
     await ownerMessage(f, EVENT_E, '下班前把到期待办列出来，标上来源');
     const { call } = await leadTurn(f, 1, EVENT_E);
-    await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [skill.entry.name] });
+    await f.rt.workspacePreferences.update({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [skill.entry.name] });
     const decided = ok(await call('pa24_route', { items: [{ quote: '把到期待办列出来', role: 'skill', title: '到期待办' }],
       decisions: [{ quote: '把到期待办列出来', line: '到期待办：列出今天到期的待办', skill: skill.entry.name }] })).results[0];
     expect(decided.outcome, JSON.stringify(decided)).toBe('accepted');

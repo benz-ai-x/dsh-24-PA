@@ -244,6 +244,11 @@ export async function bootHost({ env: extraEnv = {}, root: reuseRoot, bin: reque
   return {
     root,
     url,
+    async authenticateBrowser(browserContext) {
+      const separator = cookie.indexOf('=');
+      await browserContext.addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: origin, httpOnly: true }]);
+      return origin;
+    },
     api,
     remote,
     async exportSession(sessionId) {

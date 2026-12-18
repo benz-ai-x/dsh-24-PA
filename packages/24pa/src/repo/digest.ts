@@ -250,13 +250,6 @@ export class DigestRepo {
     });
   }
 
-  async updateOccurrence(id: string, patch: Partial<Pick<DigestOccurrenceRow, 'status' | 'report' | 'outbox_key' | 'completed_at' | 'error'>>): Promise<void> {
-    const sets = ['updated_at = now()'];
-    const values: unknown[] = [id];
-    digestPatch(sets, values, patch, ['report']);
-    await this.db.query(`update pa24.digest_occurrence set ${sets.join(', ')} where id = $1`, values);
-  }
-
   async occurrencesOf(planId: string, limit = 20): Promise<DigestOccurrenceRow[]> {
     const result = await this.db.query<DigestOccurrenceRow>(
       'select * from pa24.digest_occurrence where plan_id = $1 order by created_at desc limit $2',

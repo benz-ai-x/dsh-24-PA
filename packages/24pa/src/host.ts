@@ -39,6 +39,8 @@ export interface DshSession {
   ownEvents(): SessionEvent[];
 }
 
+export interface RunInput { id: string; content: ContentBlock[]; source?: { kind?: string; rpcId?: string; name?: string; senderSessionId?: string }; [key: string]: unknown }
+
 export interface DshAgent {
   id: string;
   session: DshSession;
@@ -127,6 +129,16 @@ export interface ToolRegistry {
   getAll(scope?: unknown): readonly ToolDefinition[];
 }
 
+/** The blocking approval contract of the optional DSH user-questions service. */
+export interface UserQuestions {
+  ask(request: {
+    agent: DshAgent;
+    signal: AbortSignal;
+    questions: { id: string; question: string; detail: string; options: { label: string }[];
+      intent: { kind: 'approval'; approve: string; reject: string } }[];
+  }): Promise<{ answers: { id: string; selected: string[]; custom?: string }[] }>;
+}
+
 export interface WorkspaceInfo {
   id: string;
   title: string;
@@ -182,8 +194,8 @@ export interface ConnectionFetchRoute {
 export type Disposer = () => void | Promise<void>;
 
 export interface DshContext {
-  on(event: 'agent/pre-step', listener: (data: { agent: DshAgent; messages: import('./skill-run-host.js').RunInput[] },
-    next: () => Promise<{ kind: 'reject' } | { kind: 'enter'; messages: import('./skill-run-host.js').RunInput[] }>) => Promise<{ kind: 'reject' } | { kind: 'enter'; messages: import('./skill-run-host.js').RunInput[] }>): () => void;
+  on(event: 'agent/pre-step', listener: (data: { agent: DshAgent; messages: RunInput[] },
+    next: () => Promise<{ kind: 'reject' } | { kind: 'enter'; messages: RunInput[] }>) => Promise<{ kind: 'reject' } | { kind: 'enter'; messages: RunInput[] }>): () => void;
   on(event: 'session/event', listener: (session: DshSession, event: SessionEvent) => void): () => void;
   on(event: 'agent/created', listener: (data: { agent: DshAgent }) => void | Promise<void>): () => void;
   /** The host's event bus as far as the plugin tells it something (`Pa24Events`): `dispatch` gives the listeners of

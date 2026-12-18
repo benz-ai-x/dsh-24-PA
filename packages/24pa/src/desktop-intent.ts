@@ -68,8 +68,8 @@ export function desktopGaps(items: DesktopItem[]) {
 
 /** The model identifies spans and normalizes civil times. Neither its object
  * identifiers nor its assumptions about permissions enter the ledger. */
-export function prepareDrafts(items: DesktopItem[], message: OwnerMessage, drafts: Requirement['drafts'], today: string, defaultMinutes?: number | null, defaults?: ReturnType<typeof draftDefaults>) {
-  const result = items.slice(), spans = new Map<string, string[]>();
+export function prepareDrafts(message: OwnerMessage, drafts: Requirement['drafts'], today: string, defaultMinutes?: number | null, defaults?: ReturnType<typeof draftDefaults>) {
+  const result: DesktopItem[] = [], spans = new Map<string, string[]>();
   let inherited: string | undefined;
   for (const raw of drafts) {
     const { kind, quote, title, syncQuote } = raw;

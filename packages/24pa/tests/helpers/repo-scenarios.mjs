@@ -138,9 +138,9 @@ export function defineRepoEquivalenceSuite({ describe, it, expect, beforeAll, af
       // workItems.setRecoveryGen
       await repos.workItems.setRecoveryGen('wip-1', 3);
       expect((await repos.workItems.get('wip-1')).recovery_gen).toBe(3);
-      // inbox.settleDelivered：admitted 的目标会话消息关账
+      // 关闭已核对的本次入箱消息
       await repos.inbox.mark('f28-open', { status: 'admitted', requestId: 'r2', targetSession: 'wip-1' });
-      await repos.inbox.settleDelivered('wip-1');
+      await repos.inbox.mark('f28-open', { status: 'delivered' });
       expect((await repos.inbox.get('f28-open')).status).toBe('delivered');
       // digests.activeMeetingPreps：按 eventId 找活跃会前准备（重复守卫/取消共用）
       expect(await repos.digests.activeMeetingPreps('evt-none')).toEqual([]);

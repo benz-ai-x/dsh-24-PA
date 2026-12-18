@@ -24,7 +24,7 @@ async function supplemented(text = F) {
   await reply(f, 'om_h_f', text, `msg_${E}`);
   await handled(f, 'om_h_f');
   await f.rt.sendOutbox();
-  await reply(f, 'om_h_answer', '日程查询', await f.platformMessage('clarify:om_h_f'));
+  await reply(f, 'om_h_answer', workA, await f.platformMessage('clarify:om_h_f'));
   await handled(f, 'om_h_answer');
   return { f, workA, workB, workerA: f.agents.get(workA), workerB: f.agents.get(workB), supplement: 'om_h_f' };
 }
@@ -40,7 +40,7 @@ describe('执行者交回它办不了的补充（验收 5）', () => {
     const before = await ledgerCounts(f), deliveredBefore = handed(f, workA).length;
     // The action the supplement would take is not this item's to make. Handing the supplement back is not a
     // business action: what refuses the one does not refuse the other.
-    const refused = await f.rt.work({ action: 'calendar_create', summary: '客户日程', start: '2026-12-10T15:00:00+08:00', end: '2026-12-10T16:00:00+08:00' }, workerA);
+    const refused = await f.rt.workerActions.run({ action: 'calendar_create', summary: '客户日程', start: '2026-12-10T15:00:00+08:00', end: '2026-12-10T16:00:00+08:00' }, workerA);
     expect(refused).toMatchObject({ status: 'rejected', businessExecuted: false });
 
     const answer = await f.rt.runControl({ action: 'handback', reason: REASON }, workerA);
@@ -170,7 +170,7 @@ describe('执行者交回它办不了的补充（验收 5）', () => {
     await reply(f, 'om_h_g', SECOND, `msg_${E}`);
     await handled(f, 'om_h_g');
     await f.rt.sendOutbox();
-    await reply(f, 'om_h_g_answer', '日程查询', await f.platformMessage('clarify:om_h_g'));
+    await reply(f, 'om_h_g_answer', workA, await f.platformMessage('clarify:om_h_g'));
     await handled(f, 'om_h_g_answer');
     expect(await inputs(f, workA)).toHaveLength(3);
 

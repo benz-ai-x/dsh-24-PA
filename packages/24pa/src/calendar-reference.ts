@@ -1,14 +1,13 @@
 import { isDeepStrictEqual } from 'node:util';
 import { quotedWork, singleWrite, verifiedRegistration, type ReferenceContext as Context } from './work-reference.js';
 import { bindCalendarInstruction, calendarInstruction } from './calendar-instruction.js';
-import { matchesOperationSource } from './ontology-sources.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';
 import type { ActionOperationRow, WorkItemRow } from './repo/work.js';
 import type { WorkMandate } from './repo/work-mandate.js';
 import { calendarObservation } from './source-calendar-version.js';
 import { effectiveSources } from './source-config.js';
 import type { SourceTarget } from './source-registry.js';
-import { frozenTarget } from './source-write-proof.js';
+import { frozenTarget, verifiedReceiptTarget } from './source-write-proof.js';
 import { jsonFingerprint } from './util.js';
 import { authorizeWorkAction } from './work-authorization.js';
 
@@ -20,6 +19,7 @@ export interface CalendarReference {
   sourceId: string;
   sourceTarget: SourceTarget;
   eventId: string;
+  summary?: string;
   version: string;
   start: string;
   end: string;
@@ -35,23 +35,38 @@ export function calendarGrant(mandate: WorkMandate, action: string, trigger: Tri
   const { grant, sourceId, operationId } = singleWrite(mandate, action, 'calendar');
   const { instruction, reference } = grant;
   if (instruction?.action !== action || instruction.source?.id !== sourceId
-    || (action === 'calendar_create' ? !!reference : reference?.sourceId !== sourceId)
-    || !isDeepStrictEqual(instruction, calendarInstruction(action, mandate.ownerEvidence.ownerIntentRef.quote,
-      trigger.occurred_at, instruction.timeZone, instruction.defaultDuration ? instruction.durationMinutes! : null,
-      instruction.source, instruction.creation))) throw uncertain();
+    || (action === 'calendar_create' ? !!reference : reference?.sourceId !== sourceId)) throw uncertain();
+  const { quote } = mandate.ownerEvidence.ownerIntentRef;
+  const duration = instruction.defaultDuration ? instruction.durationMinutes! : null;
+  const evidence = instruction.evidence ? { write: instruction.evidence, originalTitle: reference?.summary } : instruction.creation;
+  const verified = calendarInstruction(action, quote, trigger.occurred_at, instruction.timeZone, duration, instruction.source, evidence);
+  if (!isDeepStrictEqual(instruction, verified)) throw uncertain();
   return { grant, instruction, reference, sourceId, operationId };
+}
+
+/** Bind the operation before execution and retain the same history check for readback. */
+export function bindGrantedCalendarWrite(context: () => Context, trigger: TriggerEventRow, mandate: WorkMandate,
+  action: string, params: Record<string, unknown>) {
+  const { instruction, reference, operationId } = calendarGrant(mandate, action, trigger);
+  const args = bindCalendarInstruction(instruction, params, reference?.eventId);
+  if (reference) args._sourceTarget = reference.sourceTarget;
+  return {
+    args, operationId, timeZone: instruction.timeZone, defaultDuration: instruction.defaultDuration,
+    expectedVersion: reference?.version, previousOperationId: reference?.operationId,
+    verifyReference: async () => !reference ||
+      matchesCalendarReference(reference, await calendarReference(context(), trigger), !!instruction.evidence),
+  };
 }
 
 async function verifiedTarget(context: Context, item: WorkItemRow, mandate: WorkMandate,
   original: TriggerEventRow, op: ActionOperationRow) {
   const { repos, config } = context;
-  const target = frozenTarget(op);
+  const target = verifiedReceiptTarget(op);
   const { params, receipt } = op;
   // These grants all start with a create. WeCom can prove it only by its receipt
   // and readback. "attemptable" never substitutes for the current read permission.
   if (target?.domain !== 'calendar' || target.permission?.capability !== 'create'
     || (target.permission.verdict !== 'allowed' && !(target.platform === 'wecom' && target.permission.verdict === 'attemptable'))
-    || !matchesOperationSource(op, target) || !isDeepStrictEqual(receipt?.sourceTarget, target)
     || receipt.sourceId !== target.sourceId || receipt.channel !== target.platform || receipt.calendarId !== target.resource.id)
     throw uncertain();
   const action = `calendar_${params.kind}`;
@@ -85,6 +100,14 @@ async function verifiedTarget(context: Context, item: WorkItemRow, mandate: Work
   return target;
 }
 
+/** Historical grants pinned every object and version field before summaries,
+ * which are also required when present on a structured grant. */
+function matchesCalendarReference(saved: CalendarReference, current: CalendarReference, structured: boolean): boolean {
+  if (structured || Object.hasOwn(saved, 'summary')) return isDeepStrictEqual(saved, current);
+  const { summary: _display, ...historical } = current;
+  return isDeepStrictEqual(saved, historical);
+}
+
 /** Replayed only from the immutable, successful write and its first verified observation.
  * The writer still has to compare this version to the native object under the calendar lock. */
 export async function calendarReference(context: Context, trigger: TriggerEventRow): Promise<CalendarReference> {
@@ -112,6 +135,8 @@ export async function calendarReference(context: Context, trigger: TriggerEventR
     || !Array.isArray(params.reminderMinutes) || !params.reminderMinutes.every(Number.isSafeInteger)
     || !isDeepStrictEqual([...params.reminderMinutes].sort((a, b) => a - b), observed.reminderMinutes)) throw uncertain();
 
+  const summary = params.kind === 'create' ? params.summary : params.before?.body?.summary;
   return { workId: item.id, operationId: op.id, sourceId: sourceTarget.sourceId, sourceTarget, eventId: receipt.eventId,
+    ...(typeof summary === 'string' && summary && { summary }),
     version: observed.version, start: observed.start, end: observed.end, timeZone: params.timeZone, reminderMinutes: observed.reminderMinutes };
 }

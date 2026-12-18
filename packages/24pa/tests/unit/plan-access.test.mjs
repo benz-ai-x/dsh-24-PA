@@ -4,7 +4,7 @@ import { SqliteDb } from '../../lib/sqlite.js';
 import { createRepos } from '../../lib/repo.js';
 import { TaskPlanAccess, planAuthorizationFingerprint } from '../../lib/task-plan-access.js';
 import { assertPlanRun } from '../../lib/plan-run-access.js';
-import { TaskPlanEngine } from '../../lib/task-plan-engine.js';
+import { TaskPlanEngine, openPlanContinuation } from '../../lib/task-plan-engine.js';
 import { taskPlanDraft } from '../../lib/task-plan.js';
 import { SkillRuns } from '../../lib/skill-runs.js';
 import { SourceRegistry, unknownCapabilities } from '../../lib/source-registry.js';
@@ -187,7 +187,7 @@ async function queued(actions = ['calendar_query']) {
   const startBusiness = vi.fn(), available = { tools: ['pa24_work'], permission: 'granted', enabled: true };
   const events = [];
   const sessions = { get: id => ({ id, header: { cwd, parentSession: sessionId }, ownEvents: () => events }), flush: async () => true };
-  runs = new SkillRuns({ context, host: { sessions }, startBusiness, authorizePlan: (...args) => access.authorize(...args),
+  runs = new SkillRuns({ context, host: { sessions }, startBusiness, openPlanContinuation, authorizePlan: (...args) => access.authorize(...args),
     packages: { capture: async () => version.package_data, check: async () => [] }, permissionHash: () => available.permission,
     checkBusiness: () => { if (!available.enabled) throw Error('已撤销业务 Skill 放行'); },
     tools: async () => available.tools, verifyPlan: async run => {

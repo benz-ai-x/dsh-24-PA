@@ -29,13 +29,14 @@ const ok = result => {
 const WRITE = '在团队日历上建一个复盘会', WITHDRAW = '撤回「建复盘会」的授权';
 /** The calendar item of the owner's message, accepted with the calendar write on the team calendar, its Worker running. */
 async function granted() {
-  const f = await routingFixture({ router: true, stubLark: true, config: { sources: SOURCES } }); cleanup.push(() => f.cleanup());
+  const f = await routingFixture({ router: true, stubLark: true, cliTimeoutMs: 20_000, config: { sources: SOURCES } }); cleanup.push(() => f.cleanup());
   await ownerMessage(f, EVENT_E, `查一下明天下午的日程，${WRITE}，再列出今天到期的待办`);
   const { call } = await leadTurn(f, 1, EVENT_E);
   ok(await call('pa24_route', { items: [{ quote: A, role: 'calendar', title: '日程查询' }, { quote: WRITE, role: 'calendar', title: '建复盘会' }, { quote: '列出今天到期的待办', role: 'tasks', title: '待办清单' }] }));
   const decided = ok(await call('pa24_route', { decisions: [{ quote: WRITE, line: '建复盘会', writes: [{ domain: 'calendar', quote: WRITE }], targets: { calendar: 'cal-team' } }] })).results[0];
   expect(decided.outcome, JSON.stringify(decided)).toBe('accepted');
-  await until(() => f.launches() === 1, 'the Worker to be started');
+  await until(async () => f.launches() === 1 && f.agents.has(decided.workId)
+    && (await f.repos.workItems.get(decided.workId))?.status === 'running', 'the original Worker to be running');
   f.endTurn(1, [EVENT_E], '已经安排好了。');
   return { f, workId: decided.workId, worker: f.agents.get(decided.workId) };
 }
@@ -68,11 +69,12 @@ describe('主人撤回一项交办的授权，运行还在', () => {
 
   it('撤回之后：同一运行向原获准目标再发起原本允许的写入——拒绝并记录，平台新增写入 0', async () => {
     const { f, workId, worker } = await granted();
-    expect((await f.rt.work({ action: 'calendar_create', ...CREATE }, worker)).status).not.toBe('rejected');
+    expect(await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, worker))
+      .toMatchObject({ verification: { state: 'verified' } });
     const { call } = await ownerSays(f, 'om_withdraw', `${WITHDRAW}，先别动我的日历`);
     ok(await call('pa24_route', { revokes: [{ quote: WITHDRAW, workId }] }));
 
-    const again = await f.rt.work({ action: 'calendar_create', ...CREATE, summary: '第二次复盘会', sourceId: 'cal-team' }, worker);
+    const again = await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE, summary: '第二次复盘会', sourceId: 'cal-team' }, worker);
 
     expect(again).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'calendar_create', allowedActions: [] });
     expect(again.reason).toContain('撤回');
@@ -111,7 +113,7 @@ describe('主人撤回一项交办的授权，运行还在', () => {
     const { f, workId, worker } = await granted();
     const { call } = await ownerSays(f, 'om_withdraw', `${WITHDRAW}，先别动我的日历`);
     const revoked = ok(await call('pa24_route', { revokes: [{ quote: WITHDRAW, workId }] })).revokes[0];
-    await f.rt.work({ action: 'calendar_create', ...CREATE }, worker);
+    await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, worker);
 
     const detail = await f.rt.runHistory.work({ workId, workspaceBinding: f.rt.workspaceBinding });
 
@@ -119,7 +121,8 @@ describe('主人撤回一项交办的授权，运行还在', () => {
     // The authorization itself, as it was fixed at acceptance: untouched by the withdrawal, which only changed its state.
     expect(detail.mandate).toMatchObject({ work_item_id: workId, decision_id: expect.any(String),
       snapshot: { access: 'item', source: expect.objectContaining({ kind: 'feishu' }), capabilities: expect.arrayContaining([expect.objectContaining({ name: 'calendar_create' })]) } });
-    expect(detail.decisions.map(row => [row.kind, row.id, row.route_note])).toEqual([['accept', expect.any(String), null], ['revoke', revoked.decisionId, WITHDRAW]]);
+    expect(detail.decisions.map(row => [row.kind, row.id, row.route_note])).toEqual([['accept', expect.any(String), null], ['revoke', revoked.decisionId, null]]);
+    expect((await f.repos.routingDecisions.aboutWork(workId)).find(row => row.id === revoked.decisionId).route_note).toBe(WITHDRAW);
     expect(detail.refusals.map(row => row.code)).toEqual(['revoked']);
   });
 
@@ -223,7 +226,7 @@ describe('谁能撤回、凭什么（路由器的撤回本身）', () => {
 describe('模型看到的接口', () => {
   it('pa24_route 的参数里有 revokes：quote 与 workId 必填，缺一不合规格；说明里讲了撤回', () => {
     const definitions = new Map();
-    apply({ get: () => ({ workspaceRulesSection: () => '', assertCall: async () => {}, route: async args => args }), on: () => {}, effect: fn => fn(),
+    apply({ get: () => ({ toolAuthority: { workspaceRulesSection: () => '', assertCall: async () => {} }, route: async args => args }), on: () => {}, effect: fn => fn(),
       tools: { register: definition => { definitions.set(definition.name, definition); return () => {}; } }, systemPrompt: { section: () => () => {} } });
     const route = definitions.get('pa24_route');
 

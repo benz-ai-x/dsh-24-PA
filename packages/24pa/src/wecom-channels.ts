@@ -1,9 +1,7 @@
+import { formatLocalWallTime } from './calendar-time.js';
 import { cliVersion } from './cli-gateway.js';
-import { observeCalendar } from './calendar-observation.js';
-import { type WecomService, wecomActor, runWecomCli, WecomCliError, wecomFailure, wecomRenewalGuide, wecomRenewal, WECOM_SERVICE_NAMES, wecomWallTime, wecomParseWallTime, wecomObservedWallTime, wecomTodoListArgs } from './wecom.js';
+import { type WecomService, wecomActor, runWecomCli, WecomCliError, wecomFailure, wecomRenewalGuide, wecomRenewal, WECOM_SERVICE_NAMES, wecomParseWallTime, wecomObservedWallTime, wecomCalendarListArgs, wecomTodoListArgs } from './wecom.js';
 import { text, nowIso, isoDate, parseDue } from './util.js';
-import { taskPlanKey, saveTaskObservation } from './task-lifecycle.js';
-import { isCandidateOperation } from './external-operations.js';
 import type { SharedChannelDeps } from './channel-deps.js';
 import type { TaskRow, WorkItemRow } from './repo.js';
 import { effectiveSources } from './source-config.js';
@@ -168,13 +166,13 @@ export class WecomChannels {
   }
 
   async syncWecomCalendarWindow(from: Date, to: Date): Promise<{ ok: boolean; error?: string }> {
-    return this.deps.gate('calendar-observation:wecom', () => observeCalendar(
+    return this.deps.gate('calendar-observation:wecom', () => this.deps.observeCalendar(
       this.deps.repos().calendar, this.deps.notifySourceChanged,
       { calendarId: WECOM_CALENDAR_ID, channel: 'wecom', from, to }, async () => {
         const now = Date.now(), horizon = 30 * 86400000;
         if (from.getTime() < now - horizon || to.getTime() > now + horizon) throw new Error('企微查询仅覆盖当前时间前后 30 天，所请求窗口无法完整观察');
         const tz = this.deps.config().timeZone;
-        const { data } = await this.wecomRun(['calendar', 'schedules', 'list', '--begin-time', wecomWallTime(from, tz), '--end-time', wecomWallTime(to, tz)]);
+        const { data } = await this.wecomRun(wecomCalendarListArgs(from, to, tz));
         const raw = data?.schedule_list;
         if (!Array.isArray(raw) || !Number.isInteger(data?.schedule_list_count) || data.schedule_list_count !== raw.length || data.has_more === true) throw new Error('企微同步返回形状或数量不完整');
         return raw.map((rawEvent: any) => {
@@ -208,7 +206,7 @@ export class WecomChannels {
     return this.deps.gate(`calendar-event:${eventId || 'wecom-new'}`, async () => {
       const staged = operationIdOverride
         ? await this.deps.external.stageWithId(operationIdOverride, item, `wecom_calendar.${kind}`, { channel: 'wecom', kind, eventId, summary, start, end, timeZone: tz, repeatRule,
-            ...(isCandidateOperation(operationIdOverride) ? { receiptFormat: 'wecom-calendar-v1' } : {}), ...(args._authorization as Record<string, unknown> ?? {}) })
+            ...(this.deps.isCandidateOperation(operationIdOverride) ? { receiptFormat: 'wecom-calendar-v1' } : {}), ...(args._authorization as Record<string, unknown> ?? {}) })
         : await this.deps.external.stage(
         item,
         `wecom_calendar.${kind}`,
@@ -225,8 +223,8 @@ export class WecomChannels {
           const { data } = await this.deps.external.perform(staged.row.id, () => this.wecomRun([
             'calendar', 'schedules', 'create',
             '--subject', `[24PA] ${summary}`,
-            '--begin-time', wecomWallTime(start!, tz),
-            '--end-time', wecomWallTime(end!, tz),
+            '--begin-time', formatLocalWallTime(start!, tz),
+            '--end-time', formatLocalWallTime(end!, tz),
             '--timezone', JSON.stringify({ timezone_id: tz }),
             '--reminders', JSON.stringify({ is_remind: true, reminder_time: [-300] }),
             ...(repeatRule ? ['--repeat-rule', JSON.stringify(repeatRule)] : []),
@@ -275,7 +273,7 @@ export class WecomChannels {
     if (plannedAt && Number.isNaN(plannedAt.getTime())) throw new Error('计划投入时间无法解析。');
     const estimateMinutes = args.estimateMinutes == null ? null : Number(args.estimateMinutes);
     if (estimateMinutes != null && (!Number.isFinite(estimateMinutes) || estimateMinutes < 0)) throw new Error('估时需为非负分钟数。');
-    const batchSuffix = (args.opSuffix ? `\n${String(args.opSuffix)}` : '') + taskPlanKey(args);
+    const batchSuffix = (args.opSuffix ? `\n${String(args.opSuffix)}` : '') + this.deps.taskPlanKey(args);
     const overrideId = args._operationId ? String(args._operationId) : null;
     const authorization = { ...(args._authorization as Record<string, unknown> ?? {}), ...(args._instruction ? { instruction: text(args._instruction, 500) } : {}) };
     const staged = overrideId
@@ -293,7 +291,7 @@ export class WecomChannels {
     try {
       const todoItem: Record<string, unknown> = { title: `[24PA] ${summary}` };
       if (dueAt) {
-        todoItem.deadline = { type: dueHasTime ? 'datetime' : 'date', value: dueHasTime ? wecomWallTime(dueAt, tz) : dueAt.toISOString().slice(0, 10) };
+        todoItem.deadline = { type: dueHasTime ? 'datetime' : 'date', value: dueHasTime ? formatLocalWallTime(dueAt, tz) : dueAt.toISOString().slice(0, 10) };
         todoItem.remind_at_deadline = true;
       }
       const guid = await this.deps.external.perform(staged.row.id, async () => {
@@ -351,10 +349,10 @@ export class WecomChannels {
           if (Number.isNaN(dueAt.getTime()) || dueAt.toISOString().slice(0, 10) !== value) return null;
         } else if (type === 'datetime' && typeof value === 'string') {
           dueAt = wecomObservedWallTime(value, this.deps.config().timeZone, task.due_has_time ? task.due_at : null); dueHasTime = true;
-          if (!dueAt || Number.isNaN(dueAt.getTime()) || wecomWallTime(dueAt, this.deps.config().timeZone) !== value) return null;
+          if (!dueAt || Number.isNaN(dueAt.getTime()) || formatLocalWallTime(dueAt, this.deps.config().timeZone) !== value) return null;
         } else return null;
       }
-      return await saveTaskObservation(task, {
+      return await this.deps.saveTaskObservation(task, {
         summary: remote.title, due_at: dueAt, due_has_time: dueHasTime,
         status: remote.status === 'proceed' ? 'open' : remote.status === 'finished' ? 'completed' : 'canceled',
       }, this.deps.repos().tasks, this.deps.notifySourceChanged);

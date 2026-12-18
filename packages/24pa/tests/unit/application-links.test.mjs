@@ -9,9 +9,9 @@ let f, request, run, read;
 beforeEach(async () => {
   f = await fixture({ wecomCliBin: process.execPath });
   await f.rt.start();
-  const { workspaceBinding, workspace } = await action(f.rt, { type: 'workspace.start', setupToken: f.rt.snapshot().setupToken });
-  read = () => f.rt.applicationLinks(workspaceBinding);
-  request = (scope, extra) => action(f.rt, { type: 'application.check', scope, workspaceBinding, configVersion: workspace.configVersion, ...extra });
+  const { workspaceBinding, workspace } = await action(f.rt, { type: 'workspace.start', setupToken: f.rt.snapshot().setupToken }, f.rt);
+  read = () => f.rt.applicationAccess.list(workspaceBinding);
+  request = (scope, extra) => action(f.rt, { type: 'application.check', scope, workspaceBinding, configVersion: workspace.configVersion, ...extra }, f.rt);
   run = vi.spyOn(f.rt.wecomChannels, 'wecomRun').mockResolvedValue({
     raw: { extra_identity_context: '授权真人用户身份： 名字：本人 ID：current-user 机器人身份： 名字：私助 ID：bot-a' }, data: {},
   });
@@ -20,7 +20,7 @@ afterEach(async () => { await f.cleanup(); });
 
 it('只读汇总与本工作区绑定，失效配置、未启用来源和推送不执行检查', async () => {
   expect((await read()).proofs['wecom.calendar'].state).toBe('unchecked');
-  await expect(f.rt.applicationLinks('old')).rejects.toThrow();
+  await expect(f.rt.applicationAccess.list('old')).rejects.toThrow();
   await expect(request('wecom.todo', { configVersion: 'old' })).rejects.toThrow(/配置/);
   await expect(request('wecom.todo', { workspaceBinding: 'old' })).rejects.toThrow();
   await expect(request('wecom.push')).rejects.toThrow(/未知/);

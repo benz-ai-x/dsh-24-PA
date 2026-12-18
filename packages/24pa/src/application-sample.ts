@@ -3,7 +3,7 @@ import type { DshAgent, DshContext, ToolDefinition } from './host.js';
 import type { HealthRepo } from './repo/health.js';
 import { MCP_LOADER_TOOL, mcpToolPrefixOf, mcpToolWildcardOf } from './config.js';
 import { mcpServerState } from './local-tool-access.js';
-import { qwenBody } from './material-draft.js';
+import { qwenBody } from './qwen-read-evidence.js';
 import { hash } from './util.js';
 
 const readers = {

@@ -30,6 +30,9 @@ export interface NewInbox {
   planTimeZone?: string;
 }
 
+export type WeixinNumberedIntent = { workId: string; revision: number; state: 'checking' | 'supplement' | 'ordinary' | 'unconfirmed' };
+export type ChoiceIntent = { stamp: string; state: 'checking' | 'resolved'; suggestion?: number };
+
 export class InboxRepo {
   constructor(private readonly db: PaDb) {}
 
@@ -158,6 +161,45 @@ export class InboxRepo {
     return sqlite ? result.rows.sort((a, b) => a.receipt_order - b.receipt_order) : result.rows;
   }
 
+  async startNumberedIntent(eventId: string, generation: string, workId: string, revision: number): Promise<boolean> {
+    if (this.db.kind !== 'sqlite') return false;
+    const intent: WeixinNumberedIntent = { workId, revision, state: 'checking' };
+    const result = await this.db.query(`update pa24.inbox set payload = json_set(payload, '$.numberedIntent', json($3))
+      where event_id = $1 and source = 'weixin' and binding_generation = $2 and status = 'processing'
+        and json_type(payload, '$.replyTo') = 'null' and json_type(payload, '$.numberedIntent') is null`,
+    [eventId, generation, JSON.stringify(intent)]);
+    return result.rowCount === 1;
+  }
+
+  async finishNumberedIntent(eventId: string, generation: string, intent: Omit<WeixinNumberedIntent, 'state'> &
+    { state: Exclude<WeixinNumberedIntent['state'], 'checking'> }): Promise<boolean> {
+    if (this.db.kind !== 'sqlite') return false;
+    const result = await this.db.query(`update pa24.inbox set payload = json_set(payload, '$.numberedIntent', json($4))
+      where event_id = $1 and source = 'weixin' and binding_generation = $2 and status = 'processing'
+        and json_extract(payload, '$.numberedIntent.workId') = $3 and json_extract(payload, '$.numberedIntent.state') = 'checking'`,
+    [eventId, generation, intent.workId, JSON.stringify(intent)]);
+    return result.rowCount === 1;
+  }
+
+  async startChoiceIntent(eventId: string, stamp: string): Promise<boolean> {
+    if (this.db.kind !== 'sqlite') return false;
+    const intent: ChoiceIntent = { stamp, state: 'checking' };
+    const result = await this.db.query(`update pa24.inbox set payload = json_set(payload, '$.choiceIntent', json($2))
+      where event_id = $1 and source in ('feishu', 'weixin') and status = 'processing'
+        and json_type(payload, '$.choiceIntent') is null`, [eventId, JSON.stringify(intent)]);
+    return result.rowCount === 1;
+  }
+
+  async finishChoiceIntent(eventId: string, stamp: string, suggestion?: number): Promise<boolean> {
+    if (this.db.kind !== 'sqlite') return false;
+    const intent: ChoiceIntent = { stamp, state: 'resolved', suggestion };
+    const result = await this.db.query(`update pa24.inbox set payload = json_set(payload, '$.choiceIntent', json($3))
+      where event_id = $1 and source in ('feishu', 'weixin') and status = 'processing'
+        and json_extract(payload, '$.choiceIntent.stamp') = $2 and json_extract(payload, '$.choiceIntent.state') = 'checking'`,
+    [eventId, stamp, JSON.stringify(intent)]);
+    return result.rowCount === 1;
+  }
+
   /** Never regress a settled receipt if COMMIT succeeded but its reply was lost. */
   async recordProcessingError(eventId: string, message: string): Promise<void> {
     await this.db.query("update pa24.inbox set error = $2 where event_id = $1 and status = 'processing'", [eventId, message]);
@@ -173,14 +215,6 @@ export class InboxRepo {
   async listAdmitted(): Promise<InboxRow[]> {
     const result = await this.db.query<InboxRow>(`select * from pa24.inbox where status = 'admitted'`);
     return result.rows;
-  }
-
-  /** Close out admitted events a finished work-item turn consumed (F28). */
-  async settleDelivered(targetSession: string): Promise<void> {
-    await this.db.query(
-      `update pa24.inbox set status = 'delivered', processed_at = now() where target_session = $1 and status = 'admitted'`,
-      [targetSession],
-    );
   }
 
   async rejectForTarget(targetSession: string, error: string): Promise<void> {

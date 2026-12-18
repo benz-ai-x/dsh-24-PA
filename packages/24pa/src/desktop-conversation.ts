@@ -1,3 +1,4 @@
+import type { draftDefaults } from './preferences.js';
 import { desktopCommit, desktopRead, desktopReverse, type DesktopItem, type DesktopScope, type DesktopState } from './desktop-journal.js';
 import { desktopCandidates, matches } from './desktop-selection.js';
 import { DesktopGoalPreview } from './desktop-goal-preview.js';
@@ -19,14 +20,11 @@ export interface DesktopContext extends DesktopScope {
   notify?: AppSchedule['channel'];
   timeZone: string;
   meetingDurationMinutes?: number | null;
-  defaults?: Parameters<typeof prepareDrafts>[5];
+  defaults?: ReturnType<typeof draftDefaults>;
   destinations?: { id: string; name: string; domain: string; platform: string }[];
 }
 
 const stale = () => new Error('原选择或草稿已经变化，请重新核对后再操作。');
-// Only an explicit new owner reply can confirm a displayed proposal. This
-// check is an authorization boundary, not an intent supplied by the model.
-const prepareGoal = /^(?:好[的啊]?[,， ]*)?(?:确认并准备|确认准备|确认这个安排|按这个安排准备|按这个来|就这样准备|确认|confirm(?: and prepare)?|go ahead)[。！!. ]*$/i;
 const idOf = (scope: DesktopContext) => digest(JSON.stringify([scope.workspaceId, scope.sessionId, scope.owner, scope.timeZone, scope.authority]));
 
 /** Only unexecuted choices live in memory. A restart discards them. Durable
@@ -91,6 +89,7 @@ export class DesktopConversation {
         [scope.owner, scope.sessionId, requestId]);
       scope.active();
       if (receipt.rows.length) return { state, repeated: true };
+      if (op === 'goal' && input.previewId !== undefined) this.goals.matching(goalScope, input.previewId, message.id);
       if (op !== 'goal' && op !== 'prepare') {
         if (op === 'choose' && !state.choice) throw stale();
         adjustment = await interpret(message);
@@ -132,10 +131,6 @@ export class DesktopConversation {
       this.goals.clear();
       return { state: this.view(scope, stored), cancelled: true, external: false };
     }
-    if (message && op === 'goal' && prepareGoal.test(message.text)) {
-      const preview = this.goals.matching(goalScope, input.previewId, message.id);
-      return commit('首次交办', [...state.items, ...preview.steps], preview.sourceRequestIds);
-    }
     if (!message && op === 'goal_preview' || message && (op === 'goal' || op === 'prepare')) {
       const raw = message?.text ?? input.text;
       if (typeof raw !== 'string' || !raw.trim() || raw.length > 8000) throw stale();
@@ -146,7 +141,13 @@ export class DesktopConversation {
       // The host message and its single interpretation are authoritative.
       // Old tools may send draft fields, but they cannot add or alter a row.
       const drafts = message && op === 'prepare' ? request.drafts : [];
-      const business = () => prepareDrafts([], source, drafts, today, scope.meetingDurationMinutes, scope.defaults);
+      const business = () => prepareDrafts(source, drafts, today, scope.meetingDurationMinutes, scope.defaults);
+      if (request.intent === 'confirm_preview') {
+        if (!message) return empty;
+        const proposal = this.goals.suggestSave(goalScope, input.previewId ?? state.goalPreview?.requestId, message, requestId);
+        return { state: this.view(scope, stored), goalPreview: proposal, previewId: proposal.requestId, needsConfirmation: true, external: false,
+          nextStep: request.language === 'en' ? 'Review the original preview and click “Confirm and prepare” to save.' : '请核对原预览，再点击「确认并准备」保存。' };
+      }
       if (request.intent === 'prepare') {
         const proposal = structuredClone(this.goals.propose(goalScope, request, source, expectedRevision, scope.timeZone,
           { existing:state.items, sourceRequestId:message ? requestId : undefined, prepareBusiness:drafts.length ? business : undefined }));

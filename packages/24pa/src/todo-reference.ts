@@ -1,20 +1,17 @@
+import { formatLocalWallTime } from './calendar-time.js';
 import { isDeepStrictEqual } from 'node:util';
-import { matchesOperationSource } from './ontology-sources.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';
 import type { ActionOperationRow, WorkItemRow } from './repo/work.js';
 import type { WorkMandate } from './repo/work-mandate.js';
-import { sourceObjectId } from './repo/source-projection.js';
-import { effectiveSources, type SourceConfiguration } from './source-config.js';
-import type { SourceTarget } from './source-registry.js';
-import { frozenTarget } from './source-write-proof.js';
+import { sourceObjectId, effectiveSources, type SourceConfiguration } from './source-config.js';
+import type { SourceRegistry, SourceTarget } from './source-registry.js';
+import { verifiedReceiptTarget } from './source-write-proof.js';
 import { todoObservation, type TodoObservation } from './source-todo-version.js';
-import { skillHash } from './skill-package.js';
 import { jsonFingerprint } from './util.js';
 import { bindTodoInstruction, matchesTodoCreation, todoInstruction, type TodoInstruction } from './todo-instruction.js';
 import { selectTodo, todoLine, todoLocator, todoPeople, type TodoPage } from './todo-page.js';
 import { todoPlatform } from './todo-selector.js';
-import { wecomWallTime } from './wecom.js';
-import { authorizeWorkAction, writeBasisInItem } from './work-authorization.js';
+import { authorizeWorkAction, matchesOwnerEvidence } from './work-authorization.js';
 import { quotedWork, singleWrite, verifiedRegistration, type ReferenceContext } from './work-reference.js';
 import { WeixinReference } from './weixin-reference.js';
 
@@ -38,15 +35,29 @@ export function todoGrant(mandate: WorkMandate, action: string, trigger: Trigger
   const instruction = grant.todoInstruction, reference = grant.todoReference;
   if (instruction?.action !== action || (action === 'task_create' ? !!reference : reference?.sourceTarget.sourceId !== sourceId))
     throw uncertain();
-  const { triggerIds, instructionDigest, ownerIntentRef } = mandate.ownerEvidence;
-  if (!trigger.text || triggerIds.length !== 1 || triggerIds[0] !== trigger.id || instructionDigest !== skillHash(trigger.text)
-    || !writeBasisInItem(trigger.text, ownerIntentRef, grant.basis)) throw uncertain();
-  const { quote } = ownerIntentRef;
+  if (!matchesOwnerEvidence(trigger, mandate.ownerEvidence, grant.basis)) throw uncertain();
+  const { quote } = mandate.ownerEvidence.ownerIntentRef;
   const matches = action === 'task_create'
     ? matchesTodoCreation(instruction, quote, trigger.occurred_at, sources, sourceId)
-    : isDeepStrictEqual(instruction, todoInstruction(action, quote, trigger.occurred_at, instruction.timeZone, trigger.source));
+    : isDeepStrictEqual(instruction, todoInstruction(action, quote, trigger.occurred_at, instruction.timeZone, trigger.source, instruction.evidence));
   if (!matches) throw uncertain();
   return { grant, instruction, reference, sourceId, operationId };
+}
+
+/** The original list establishes the object version. A create pins its target before dispatch. */
+export function bindGrantedTodoWrite(context: () => ReferenceContext, trigger: TriggerEventRow, mandate: WorkMandate,
+  action: string, params: Record<string, unknown>, sources: SourceConfiguration) {
+  const { instruction, reference, sourceId, operationId } = todoGrant(mandate, action, trigger, sources);
+  const args = bindTodoInstruction(instruction, sourceId, params, reference);
+  if (reference) args._sourceTarget = reference.sourceTarget;
+  return {
+    args, operationId, timeZone: instruction.timeZone,
+    expectedVersion: reference?.version, previousOperationId: reference?.operationId,
+    verifyReference: async () => !reference ||
+      isDeepStrictEqual(reference, await todoReference(context(), trigger, instruction.selector)),
+    targetForCreate: (registry: Pick<SourceRegistry, 'bind'>) =>
+      reference ? undefined : registry.bind('todo', { sourceId }, 'create'),
+  };
 }
 
 function todoHeading({ params }: ActionOperationRow) {
@@ -70,7 +81,7 @@ export function todoResult(item: WorkItemRow, evidence: { page: TodoPage } | { o
   const checked = verification && typeof verification === 'object' && 'state' in verification ? verification.state : null;
   const verified = status === 'succeeded' && !!read && checked === 'verified';
   const deadline = read?.dueHasTime && read.dueAt
-    ? `${wecomWallTime(new Date(read.dueAt), params.timeZone)} ${params.timeZone}` : read?.dueDate ?? '未设置';
+    ? `${formatLocalWallTime(new Date(read.dueAt), params.timeZone)} ${params.timeZone}` : read?.dueDate ?? '未设置';
   const state = read?.status === 'completed' ? '已完成' :
     ['completed', 'finished'].includes(read?.ownerStatus ?? '') ? '本人份额已完成，整项仍未完成' : '未完成';
   const lines = [todoHeading(evidence.operation)];
@@ -131,9 +142,9 @@ export function todoScopeQuestion(instruction: TodoInstruction, reference: TodoR
 
 function fromOperation(op: ActionOperationRow, item: WorkItemRow, mandate: WorkMandate, original: TriggerEventRow, selector: string, sources: SourceConfiguration) {
   const { receipt, params } = op;
-  const target = frozenTarget(op), read = receipt?.todoReadback;
+  const target = verifiedReceiptTarget(op), read = receipt?.todoReadback;
   if (!target || target.domain !== 'todo' || op.status !== 'succeeded' || op.work_item_id !== item.id
-    || !receipt?.platformAccepted || !matchesOperationSource(op, target) || !isDeepStrictEqual(target, receipt.sourceTarget)
+    || !receipt?.platformAccepted
     || !read || !receipt.guid || receipt.guid !== read.guid || read.objectId !== receipt.objectId
     || sourceObjectId(target, read.guid) !== read.objectId || !Number.isFinite(Date.parse(read.observedAt))
     || !['create', 'update'].includes(params.kind) || receipt.kind !== params.kind
@@ -157,29 +168,41 @@ function fromOperation(op: ActionOperationRow, item: WorkItemRow, mandate: WorkM
   return { operationId, assigneeCount: read.assignees.length, guid: read.guid, objectId: read.objectId, sourceTarget: target, version: read.version as string };
 }
 
-async function deliveredTodo(context: ReferenceContext, trigger: TriggerEventRow, { item, identity }: Awaited<ReturnType<typeof quotedWork>>) {
+async function deliveredTodo(context: ReferenceContext, { item, identity }: Awaited<ReturnType<typeof quotedWork>>,
+  payload: { replyTo?: string | null; parentMessageId?: string; numberedIntent?: { state: string; workId: string } } | undefined) {
   const { repos } = context;
-  const payload = (await repos.inbox.get(trigger.origin_event_id))?.payload;
   if (identity) {
     const wx = new WeixinReference(repos, context.workspaceId, identity);
     const messageId = payload?.replyTo;
+    if (messageId === undefined) throw uncertain();
+    const intent = payload?.numberedIntent;
+    if (messageId === null && intent !== undefined && intent?.workId !== item.id) {
+      throw new Error('此消息未核验为该交办的补充，请引用已送达的待办结果。');
+    }
     const result = messageId === null ? await wx.numberedResult(item.id) : await wx.message(messageId);
     if (result?.kind !== 'result' || result.workItemId !== item.id)
       throw new Error('无法核对唯一送达的待办结果，请引用已送达的列表或重新查询后再办理。');
     return { run: result.run, messageId, text: result.text };
   }
   const messageId = payload?.parentMessageId;
+  if (!messageId) throw uncertain();
   const delivery = await repos.routingReceipts.delivery(messageId);
   if (!delivery || item.delivery !== 'feishu:' + delivery.target || !delivery.dedup_key.startsWith('workitem:' + item.id + ':result:')) throw uncertain();
   const run = await repos.workerRuns.deliveredResult(item.id, delivery.dedup_key);
   return { run, messageId, text: delivery.content.text };
 }
 
-export async function todoReference(context: ReferenceContext, trigger: TriggerEventRow, selector: string): Promise<TodoReference> {
+export async function todoReference(context: ReferenceContext, trigger: TriggerEventRow, selector: string,
+  otherSelectors: readonly string[] = []): Promise<TodoReference> {
   const { repos, config } = context;
+  const payload = (await repos.inbox.get(trigger.origin_event_id))?.payload;
+  if (trigger.source === 'weixin' && payload?.replyTo === null
+    && payload.numberedIntent !== undefined && payload.numberedIntent?.state !== 'supplement') {
+    throw new Error('此消息未核验为该交办的补充，请引用已送达的待办结果。');
+  }
   const quoted = await quotedWork(context, trigger, 'tasks');
   const { item, mandate, original } = quoted;
-  const { run, messageId, text } = await deliveredTodo(context, trigger, quoted);
+  const { run, messageId, text } = await deliveredTodo(context, quoted, payload);
   const result = (run?.result_ref as { todoResult?: ReturnType<typeof todoResult> } | null)?.todoResult;
   if (!run || !result || result.mandateId !== mandate.id || result.runId !== run.id || result.workId !== item.id
     || run.snapshot.workspaceId !== trigger.workspace_id || run.snapshot.delivery !== item.delivery || run.snapshot.role !== item.role
@@ -195,7 +218,11 @@ export async function todoReference(context: ReferenceContext, trigger: TriggerE
     : !op || ops.length !== 1 || !('version' in result) || !result.version
       || !isDeepStrictEqual(todoResult({ ...item, active_worker_run_id: run.id }, { operation: op, verification: { state: 'verified' } }), result)) throw uncertain();
   const sources = effectiveSources(config);
-  const chosen = page ? selectTodo(page, selector) : fromOperation(op!, item, mandate, original, selector, sources);
+  const select = (name: string) => page ? selectTodo(page, name) : fromOperation(op!, item, mandate, original, name, sources);
+  const chosen = select(selector);
+  if (otherSelectors.some(other => other === selector || select(other).objectId === chosen.objectId)) {
+    throw new Error('同一条原待办有多项相同范围的变更，请确认最终要办理哪一项。');
+  }
   const target = chosen.sourceTarget;
   if (!/^[a-f0-9]{64}$/.test(chosen.version)) throw uncertain();
   const registration = await verifiedRegistration(context, target);

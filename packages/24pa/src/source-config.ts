@@ -1,7 +1,15 @@
-import { createHash } from 'node:crypto';
+import { sourceScopeFingerprint } from './repo/source-keys.js';
+
+export { sourceConfigurationFingerprint, sourceIdentityKey, sourceObjectId, sourceScopeFingerprint } from './repo/source-keys.js';
 
 export type SourceDomain = 'calendar' | 'todo';
 export type SourcePlatform = 'feishu' | 'wecom';
+export interface SourceIdentity {
+  platform: SourcePlatform;
+  ownerId: string;
+  /** Real application/tenant or bot identity returned by the same adapter. */
+  authority: string;
+}
 export interface SourceRegistration {
   id: string;
   domain: SourceDomain;
@@ -207,6 +215,16 @@ export function mappedSourceId(config: SourceConfiguration, kind: SourceDomain, 
 }
 
 /** Routing returns one registration; it neither grants access nor falls back after a failure. */
+export function explicitReadSource(config: SourceConfiguration, domain: SourceDomain, args: Record<string, unknown>) {
+  const { sourceId, company, project } = args;
+  if (sourceId === undefined && company === undefined && project === undefined) return undefined;
+  return selectSource(config, domain, {
+    sourceId: sourceId === undefined ? undefined : String(sourceId),
+    company: company === undefined ? undefined : String(company),
+    project: project === undefined ? undefined : String(project),
+  }, false).source;
+}
+
 export function selectSource(config: SourceConfiguration, kind: SourceDomain, selector: SourceSelector = {}, writable = true): SourceSelection {
   let id: string | null = null, reason: SourceSelection['reason'] = 'default';
   if (selector.sourceId !== undefined) {
@@ -229,14 +247,4 @@ export function selectSource(config: SourceConfiguration, kind: SourceDomain, se
   if (writable && source.access !== 'readwrite') throw new SourceError(`来源「${source.name}」仅登记为读取；请确认写入范围。`);
   if (!source.resourceId) throw new SourceError(`来源「${source.name}」缺少资源标识，请先补齐并核验。`);
   return { source, reason };
-}
-
-/** Display names, purposes and query filters do not rebind a frozen write
- * target. Memberships retain all roles, so filtering never needs a new cache. */
-export function sourceScopeFingerprint(source: SourceRegistration): string {
-  return createHash('sha256').update(JSON.stringify([source.id, source.domain, source.platform, source.ownerId, source.resourceKind, source.resourceId, source.access, source.enabled])).digest('hex');
-}
-
-export function sourceConfigurationFingerprint(config: SourceConfiguration): string {
-  return createHash('sha256').update(JSON.stringify(config)).digest('hex');
 }

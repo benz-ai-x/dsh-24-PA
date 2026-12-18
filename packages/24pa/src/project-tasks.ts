@@ -1,8 +1,8 @@
+import { sourceIdentityKey } from './source-config.js';
 import { mayReadBusinessSource, recordBusinessSource, unverifiedBusinessRead } from './business-read-scope.js';
-import { visibleSources } from './ontology-sources.js';
 import type { Repos, TaskRow } from './repo.js';
 import type { SourceMembershipRow } from './repo/source-projection.js';
-import { sourceIdentityKey, type SourceRegistry, type SourceTarget } from './source-registry.js';
+import type { SourceRegistry, SourceTarget } from './source-registry.js';
 import type { SourceTodo } from './source-todo.js';
 import { todoObservation } from './source-todo-version.js';
 import { taskFingerprint } from './task-lifecycle.js';
@@ -11,10 +11,10 @@ import { isoDate } from './util.js';
 interface ProjectTaskContext {
   repos: Repos<'operations' | 'projects' | 'sourceProjection'>;
   registry: SourceRegistry;
-  todos: SourceTodo;
+  todos: Pick<SourceTodo, 'localReference' | 'roles' | 'recordLocalReadScope'>;
 }
 
-export function readableProjectTarget(registry: SourceRegistry, target: SourceTarget, sources: Awaited<ReturnType<typeof visibleSources>>) {
+export function readableProjectTarget(registry: SourceRegistry, target: SourceTarget, sources: Awaited<ReturnType<SourceRegistry['visible']>>) {
   if (!target.resource || !target.identity || sourceIdentityKey(target.identity) !== target.identityKey
     || !registry.isOriginalConnection(target) || !mayReadBusinessSource(target.sourceId, target)) return;
   return sources.find(row => row.domain === 'todo' && row.id === target.sourceId && row.platform === target.platform
@@ -47,7 +47,7 @@ async function checkedTasks({ repos, registry, todos }: ProjectTaskContext, task
   const result = new Map<string, { task: TaskRow; objectId: string; sourceId: string }>();
   if (!tasks.length) return result;
   const refs = await Promise.all(tasks.map(async task => ({ task, ref: await todos.localReference(task) })));
-  const initial = await visibleSources(registry);
+  const initial = await registry.visible();
   const locations = new Map<string, Map<string, SourceMembershipRow>>();
   for (const { ref } of refs) {
     const target = ref?.target;
@@ -58,7 +58,7 @@ async function checkedTasks({ repos, registry, todos }: ProjectTaskContext, task
   const relations = initial.some(source => source.domain === 'todo' && source.filter === 'assigned')
     ? await repos.operations.todoRelations() : [];
   // Revocation while reading a second list also applies to the first list.
-  const sources = await visibleSources(registry);
+  const sources = await registry.visible();
   for (const { task, ref } of refs) {
     const target = ref?.target;
     if (!ref || !target) continue;

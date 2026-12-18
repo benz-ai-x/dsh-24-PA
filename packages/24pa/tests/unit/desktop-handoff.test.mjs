@@ -8,18 +8,16 @@ import { apply } from '../../lib/tools.js';
 import { fixture, join, writeFile } from '../helpers/runtime.mjs';
 import { installToolRuntime, executeTool } from '../helpers/tool-runtime.mjs';
 import { desktopCommit, desktopRead } from '../../lib/desktop-journal.js';
-import { desktopHandoff } from '../../lib/desktop-handoff.js';
 import { extractNote, prepareDrafts } from '../../lib/desktop-intent.js';
 import { localDay } from '../../lib/calendar-time.js';
 import { readLedgerOwner } from '../../lib/repo/ledger.js';
 
-let f, scope, toolContext, nativeRows, active, file;
+let f, scope, toolContext, nativeRows, file;
 const event = { id: 'e', kind: 'event', title: '选题会', date: '2099-12-14', time: '16:00', end: '16:30', target: 'feishu' };
 const todo = { id: 't', kind: 'todo', title: '整理反馈', date: '2099-12-14', time: '17:00', target: 'feishu' };
 const brief = { id: 'b', kind: 'brief', title: '工作晨报', repeat: 'weekdays', time: '08:00', target: 'feishu' };
 beforeEach(async () => {
   f = await fixture({ env: { PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: 'app', PA24_FEISHU_APP_SECRET: 'fixture-secret' } });
-  active = true;
   nativeRows = [];
   const native = { create: async (sessionId, input) => {
     const record = createWeeklyScheduleRecord(ScheduleId('test-native-' + randomUUID()), input.prompt, input.weekly, Date.now(), input.title);
@@ -39,7 +37,7 @@ beforeEach(async () => {
     maxWorkers: 8, enabledWorkers: ['reminders', 'skill', 'digest', 'calendar', 'tasks'], extraBusinessSkills: ['daily-planning'] }));
   const sessionId = await f.rt.openLocalSession(), db = f.rt.dbRef, ledger = await readLedgerOwner(db);
   scope = { db, sessionId, workspaceId: ledger.workspace_id, owner: 'owner', planSessionId: f.rt.accessSessionId,
-    active: () => { if (!active) throw new Error('撤权'); } };
+    active: () => {} };
   toolContext = new Context();
   await installToolRuntime(toolContext);
   apply({ get: () => f.rt, on: () => {}, effect: fn => fn(), tools: { register: value => {
@@ -51,7 +49,7 @@ beforeEach(async () => {
 afterEach(async () => { vi.restoreAllMocks(); await toolContext?.fiber.dispose(); await f?.cleanup(); });
 
 const request = (item, expectedRevision = 1) => ({ id: item.id, workspaceBinding: f.rt.workspaceBinding, requestId: randomUUID(), expectedRevision });
-const act = args => f.rt.desktopWorkspace(args);
+const act = args => f.rt.ownerWorkspace.desktop(args);
 const preview = async input => (await act({ ...input, op: 'preview' })).preview;
 const submit = (input, shown) => act({ ...input, op: 'confirm', confirm: true, fingerprint: shown.fingerprint });
 const calls = async () => (await readFile(file + '.calls.jsonl', 'utf8')).trim().split('\n').map(line => JSON.parse(line).args);
@@ -74,7 +72,7 @@ it('首份晨报原交办启用后换日历或换号，预览不扩展范围、�
   const original = await f.rt.repos.taskPlans.get(planId);
   const calendar = original.task_authorization.readTargets.find(t => t.domain === 'calendar');
   expect(calendar).toBeTruthy();
-  const read = vi.spyOn(f.rt.sourceCalendar,'query');
+  const read = vi.spyOn(f.rt.workspaceSources.calendar,'query');
   const proposals = vi.spyOn(f.rt.applications,'preview').mockResolvedValueOnce({purpose:'trial',missing:[],
     targets:[{...calendar,resource:{...calendar.resource,id:'another-calendar'}}]});
   const revised = await api('preview',{draftVersion,schedule,planId});
@@ -214,14 +212,14 @@ it('无法核验晨报时，预览及确认保留脱敏诊断原文和双语提�
 
 it('日程展示本人设置的默认时长。中英文共用确认凭据，切换语言会翻译错误和回执', async () => {
   const quote = '后天改为明天 16:00 安排 Planning 并同步到飞书';
-  const items = prepareDrafts([], { id: randomUUID(), text: quote }, [{
+  const items = prepareDrafts({ id: randomUUID(), text: quote }, [{
     kind: 'event', quote, title: 'Planning', target: 'feishu', syncQuote:'同步到飞书', time: '16:00',
     day: 'tomorrow', dayQuote: '明天', supersededDays: ['后天'],
   }], '2099-12-13', 30);
   expect(items[0].date).toBe('2099-12-14');
   await desktopCommit(scope, { items, origin: 'chat', requestId: randomUUID(), label: 'Update', expectedRevision: 1 });
   const input = request(items[0], 2), en = { ...input, locale: 'en' };
-  const binding = vi.spyOn(f.rt.sourceRegistry, 'bind');
+  const binding = vi.spyOn(f.rt.workspaceSources.registry, 'bind');
   const shown = await preview(input);
   expect(binding).toHaveBeenCalledTimes(1);
   const english = await preview(en);
@@ -312,9 +310,16 @@ it('会话归属和业务角色变化时，不执行已排队的动作', async (
 it('撤权、旧修订和未确认的请求不提交，旧预览不能覆盖其他窗口的操作', async () => {
   const input = request(todo), shown = await preview(input);
   await expect(act({ ...input, op: 'confirm', fingerprint: shown.fingerprint })).rejects.toThrow();
-  active = false;
-  await expect(desktopHandoff(f.rt, scope, { ...input, op: 'confirm', confirm: true, fingerprint: shown.fingerprint })).rejects.toThrow(/撤权/);
-  active = true;
+  const resolved = await f.ctx.sessionController.resolveAgent(scope.sessionId);
+  const old = resolved.agent;
+  const observation = vi.spyOn(f.ctx.sessionController, 'resolveAgent').mockResolvedValueOnce({
+    agent: { ...old, session: { ...old.session, header: { ...old.session.header, parentSession: 'another-owner' } } },
+  });
+  const callsBefore = await calls();
+  await expect(submit(input, shown)).rejects.toThrow(/原工作区|身份或授权/);
+  expect(await calls()).toEqual(callsBefore);
+  expect(await f.rt.repos.workItems.list()).toEqual([]);
+  observation.mockRestore();
   await desktopCommit(scope, { items: [{ ...todo, done: true }], origin: 'panel', requestId: randomUUID(), label: '完成', expectedRevision: 1 });
   await expect(submit(input, shown)).rejects.toThrow();
   await desktopCommit(scope, { items: [{ ...todo, target: undefined }], origin: 'panel', requestId: randomUUID(), label: '恢复', expectedRevision: 2 });
@@ -333,7 +338,7 @@ it('工作晨报关闭待办后，固定清单在试送、到点和运行中均�
   const authorization = plan.task_authorization;
   expect(authorization.readTargets.some(t => t.domain === 'todo')).toBe(true);
   const original = f.rt.config.enabledWorkers;
-  const binds = vi.spyOn(f.rt.sourceRegistry, 'verify');
+  const binds = vi.spyOn(f.rt.workspaceSources.registry, 'verify');
   f.rt.config.enabledWorkers = original.filter(role => role !== 'tasks');
   const reason = /待办.*能力与维护/;
   await expect(api('send_preview', { planId: id })).rejects.toThrow(reason);

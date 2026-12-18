@@ -3,13 +3,24 @@
 import { updateAssignments } from './update-assignments.js';
 import type { PaDb, PaQueryer } from '../db.js';
 import type { ActionOperationRow } from './work.js';
-import { matchPostgresPublication, matchSqlitePublication, type PublicationRequest } from '../note-publication.js';
 import { hash } from '../util.js';
-import { qwenEditsFor, qwenMaterialType, type MaterialDraft, type MaterialSource, type QwenAccess, type QwenReadObservation } from '../material-draft.js';
+import type { MaterialDraft, MaterialSource } from '../material-draft.js';
+import { qwenEditsFor, qwenMaterialType, type QwenAccess, type QwenReadObservation } from '../qwen-read-evidence.js';
 
 export interface NoteMaterialRow {
   note_id: string; revision: number; draft: MaterialDraft; recognition: MaterialDraft | null;
   source: MaterialSource; edited_by: string; published_revision: number | null; updated_at: Date;
+}
+interface QwenImportClaim { id: string; previewHash: string }
+interface QwenImportRow { preview_hash: string; state: 'claimed' | 'closed' | 'saved'; note_id: string | null }
+export interface PublicationRequest {
+  noteId: string;
+  workItemId: string;
+  contentKey: string;
+  legacyParamsKey: string;
+  republish: boolean;
+  materialRevision?: number;
+  recognitionDigest?: string;
 }
 export interface NoteActionLink {
   note_id: string; candidate_id: string; operation_id: string; version_id: string;
@@ -98,6 +109,17 @@ export interface ReviewDecisionRow {
   doc_sync_error: string | null;
 }
 
+export interface PublicationLedger {
+  versions: { version: number; revision?: number }[];
+  creations: { version: number }[];
+  readVersion(version: number): Promise<NoteVersionRow | null>;
+}
+interface PublicationMatch { id: string; matched?: ActionOperationRow }
+export interface PublicationMatcher {
+  postgres(input: PublicationRequest, attempts: ActionOperationRow[]): PublicationMatch;
+  sqlite(input: PublicationRequest, attempts: ActionOperationRow[], ledger: PublicationLedger): Promise<PublicationMatch>;
+}
+
 export class NoteRepo {
   constructor(private readonly db: PaDb) {}
 
@@ -109,8 +131,8 @@ export class NoteRepo {
     return [note?.origin, material?.source?.kind].some(kind => kind === 'qwennote' || kind === 'meeting-minutes');
   }
 
-  async material(noteId: string): Promise<NoteMaterialRow | null> {
-    return (await this.db.query<NoteMaterialRow>('select * from pa24.note_material where note_id = $1', [noteId])).rows[0] ?? null;
+  async material(noteId: string, tx: PaQueryer = this.db): Promise<NoteMaterialRow | null> {
+    return (await tx.query<NoteMaterialRow>('select * from pa24.note_material where note_id = $1', [noteId])).rows[0] ?? null;
   }
 
   async meetingMaterials(objectId: string): Promise<NoteMaterialRow[]> {
@@ -118,10 +140,40 @@ export class NoteRepo {
       where source->'meeting'->>'objectId' = $1 order by note_id`, [objectId])).rows;
   }
 
-  async initializeMaterial(noteId: string, draft: MaterialDraft, source: MaterialSource, recognition: MaterialDraft | null = null): Promise<NoteMaterialRow> {
-    await this.db.query(`insert into pa24.note_material (note_id, revision, draft, recognition, source, edited_by)
+  async initializeMaterial(noteId: string, draft: MaterialDraft, source: MaterialSource, recognition: MaterialDraft | null = null, tx: PaQueryer = this.db): Promise<NoteMaterialRow> {
+    await tx.query(`insert into pa24.note_material (note_id, revision, draft, recognition, source, edited_by)
       values ($1, 1, $2, $3, $4, 'recognition') on conflict (note_id) do nothing`, [noteId, JSON.stringify(draft), recognition ? JSON.stringify(recognition) : null, JSON.stringify(source)]);
-    return (await this.material(noteId))!;
+    return (await this.material(noteId, tx))!;
+  }
+
+  async claimQwenImport({ id, previewHash }: QwenImportClaim): Promise<QwenImportRow | null> {
+    const inserted = await this.db.query(`insert into pa24.qwen_import_request (id, preview_hash, state)
+      values ($1, $2, 'claimed') on conflict (id) do nothing returning id`, [id, previewHash]);
+    if (inserted.rowCount) return null;
+    return (await this.db.query<QwenImportRow>('select preview_hash, state, note_id from pa24.qwen_import_request where id = $1', [id])).rows[0]!;
+  }
+
+  async closeQwenImport({ id, previewHash }: QwenImportClaim): Promise<void> {
+    await this.db.query(`update pa24.qwen_import_request set state = 'closed' where id = $1 and preview_hash = $2 and state = 'claimed'`, [id, previewHash]);
+  }
+
+  async saveQwenImport({ id, previewHash }: QwenImportClaim, noteId: string, draft: MaterialDraft,
+    source: MaterialSource, access: QwenAccess): Promise<{ material: NoteMaterialRow; reused: boolean }> {
+    return this.db.withTransaction(async tx => {
+      if (!await this.qwenSourceAllowed(source, access, tx)) throw new Error('听记来源或正文读取证据已变化，请重新核对。');
+      const claim = await tx.query(`update pa24.qwen_import_request set state = 'saved', note_id = $3
+        where id = $1 and preview_hash = $2 and state = 'claimed' returning id`, [id, previewHash, noteId]);
+      if (claim.rowCount !== 1) throw new Error('原听记确认已结束，请重新核对。');
+      const material = await this.material(noteId, tx);
+      if (material) {
+        if (!await this.qwenSourceAllowed(material.source, access, tx)) throw new Error('旧草稿的听记凭证已失效，请先核对原资料。');
+        return { material, reused: true };
+      }
+      if (!await this.getNote(noteId, tx)) await this.insertNote({ id: noteId, title: draft.title, origin: 'qwennote' }, tx);
+      const saved = await this.initializeMaterial(noteId, draft, source, null, tx);
+      await this.updateNote(noteId, { status: 'collected' }, tx);
+      return { material: saved, reused: false };
+    });
   }
 
   async saveMaterial(noteId: string, expectedRevision: number, draft: MaterialDraft, editor: string, source?: MaterialSource): Promise<NoteMaterialRow> {
@@ -153,7 +205,7 @@ export class NoteRepo {
   // The call itself invalidates older receipts durably. While the host is
   // still executing it, an overlapping read cannot vouch for the final body.
   private readonly pendingEdits = new Map<string, QwenReadObservation>();
-  private async qwenChangedSince(tool: string, recordingId: string, since: string | Date) {
+  private async qwenChangedSince(tool: string, recordingId: string, since: string | Date, tx: PaQueryer = this.db) {
     const type = qwenMaterialType(tool);
     if (!type) return true;
     const edits = qwenEditsFor(type);
@@ -162,7 +214,7 @@ export class NoteRepo {
     }
     // Changing local tool configuration cannot undo a remote edit. Unknown
     // targets conservatively invalidate the affected body types until reread.
-    return (await this.db.query(`select 1 from pa24.material_read_evidence where tool_name = any($1)
+    return (await tx.query(`select 1 from pa24.material_read_evidence where tool_name = any($1)
       and (recording_id is null or recording_id = $2) and state <> 'failed' and read_at >= $3 limit 1`,
       [edits, recordingId, since])).rowCount > 0;
   }
@@ -215,7 +267,7 @@ export class NoteRepo {
 
   /** The source must have its own observed receipt. Newer observations may
    * invalidate its account or its specific content, never fill missing proof. */
-  async qwenSourceAllowed(source: MaterialSource, access: QwenAccess): Promise<boolean> {
+  async qwenSourceAllowed(source: MaterialSource, access: QwenAccess, tx: PaQueryer = this.db): Promise<boolean> {
     if (source.kind !== 'qwennote' || source.sourceFingerprint !== access.configuration
       || !source.toolName || source.type !== qwenMaterialType(source.toolName) || !access.tools.some(tool => tool.name === source.toolName)
       || !source.recordingId || source.reference !== source.recordingId || !source.accountFingerprint
@@ -223,10 +275,10 @@ export class NoteRepo {
       || !source.originalText || hash(source.originalText) !== source.digest) return false;
     const values = [source.sourceFingerprint, source.toolName, source.sessionId, source.callId, source.readAt];
     if (this.db.kind !== 'sqlite') {
-      return (await this.db.query(`select 1 from pa24.material_read_evidence where configuration = $1 and tool_name = $2
+      return (await tx.query(`select 1 from pa24.material_read_evidence where configuration = $1 and tool_name = $2
         and session_id = $3 and call_id = $4 and read_at = $5 and state = 'succeeded'`, values)).rowCount === 1;
     }
-    const latest = (await this.db.query<{ read_at: Date; state: string; account_fingerprint: string; body_digest: string }>(
+    const latest = (await tx.query<{ read_at: Date; state: string; account_fingerprint: string; body_digest: string }>(
       `select read_at, state, account_fingerprint, body_digest from pa24.material_read_evidence
         where configuration = $1 and tool_name = $2 and recording_id = $6
         and exists (select 1 from pa24.material_read_evidence
@@ -236,7 +288,7 @@ export class NoteRepo {
           where configuration = $1 and account_fingerprint is not null order by read_at desc, rowid desc limit 1)
         order by read_at desc, rowid desc limit 1`, [...values, source.recordingId, source.accountFingerprint, source.bodyDigest])).rows[0];
     return latest?.state === 'succeeded' && latest.account_fingerprint === source.accountFingerprint
-      && latest.body_digest === source.bodyDigest && !await this.qwenChangedSince(source.toolName, source.recordingId, latest.read_at);
+      && latest.body_digest === source.bodyDigest && !await this.qwenChangedSince(source.toolName, source.recordingId, latest.read_at, tx);
   }
 
   async materialCounts(hidden: string[] = []): Promise<Record<string, number>> {
@@ -303,16 +355,16 @@ export class NoteRepo {
     });
   }
 
-  async insertNote(row: { id: string; title: string; origin: string; workItemId?: string | null }): Promise<NoteRow> {
-    const result = await this.db.query<NoteRow>(
+  async insertNote(row: { id: string; title: string; origin: string; workItemId?: string | null }, tx: PaQueryer = this.db): Promise<NoteRow> {
+    const result = await tx.query<NoteRow>(
       `insert into pa24.note (id, title, status, origin, work_item_id) values ($1, $2, 'collecting', $3, $4) returning *`,
       [row.id, row.title, row.origin, row.workItemId ?? null],
     );
     return result.rows[0]!;
   }
 
-  async getNote(id: string): Promise<NoteRow | null> {
-    const result = await this.db.query<NoteRow>('select * from pa24.note where id = $1', [id]);
+  async getNote(id: string, tx: PaQueryer = this.db): Promise<NoteRow | null> {
+    const result = await tx.query<NoteRow>('select * from pa24.note where id = $1', [id]);
     return result.rows[0] ?? null;
   }
 
@@ -397,7 +449,7 @@ export class NoteRepo {
 
   /** Reserve the candidate number once, before any document write. The input
    * identity survives version insertion and a restarted publication attempt. */
-  async beginPublication(input: PublicationRequest): Promise<ActionOperationRow> {
+  async beginPublication(input: PublicationRequest, matcher: PublicationMatcher): Promise<ActionOperationRow> {
     return this.db.withTransaction(async client => {
       await client.query('select id from pa24.note where id = $1 for update', [input.noteId]);
       const attempts = (await client.query<ActionOperationRow>(
@@ -408,8 +460,8 @@ export class NoteRepo {
         : "select version, content->>'materialRevision' as revision from pa24.note_version where note_id = $1 order by version desc",
       [input.noteId])).rows;
       const { id, matched } = this.db.kind === 'postgres'
-        ? matchPostgresPublication(input, attempts)
-        : await matchSqlitePublication(input, attempts, {
+        ? matcher.postgres(input, attempts)
+        : await matcher.sqlite(input, attempts, {
           versions,
           creations: (await client.query<{ version: number }>(
             "select params->>'version' as version from pa24.action_operation where action = 'note.document.create' and params->>'noteId' = $1",

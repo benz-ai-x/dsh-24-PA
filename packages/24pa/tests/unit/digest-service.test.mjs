@@ -32,9 +32,11 @@ describe('F32：DigestService 接口直测', () => {
     expect(service.digestWindowKey('weekly', 'Asia/Shanghai', shanghaiNoon)).toMatch(/^\d{4}-W\d{2}$/);
   });
 
-  it('digestEnable：宿主无原生 Schedule 时显式报错（能力边界）', async () => {
-    const service = new DigestService(makeDeps({ nativeSchedule: () => null }));
-    await expect(service.digestEnable({ kind: 'morning' })).rejects.toThrow('原生 Schedule');
+  it('宿主无原生 Schedule 时建计划显式报错', async () => {
+    const getPlan = vi.fn();
+    const service = new DigestService(makeDeps({ nativeSchedule: () => null, repos: () => ({ digests: { getPlan } }) }));
+    await expect(service.plans.enable({ id: 'legacy-morning', kind: 'morning' })).rejects.toThrow('原生 Schedule');
+    expect(getPlan).not.toHaveBeenCalled();
   });
 
   it('preferenceBufferMinutes：无记忆库时回落默认 0', async () => {
@@ -142,15 +144,19 @@ describe('F40：计划绑定任务 skill', () => {
     repos: () => ({ digests: { getPlan: async () => null, insertPlan: async row => ({ ...row }), comparePlan: async (row, patch) => ({ ...row, ...patch }) } }),
   });
 
-  it('digest_enable：默认映射内置 skill；agent 轨可绑定；自定义正文不能冒充确定性模板', async () => {
+  it('旧自定义计划预览和确认绑定 agent 轨，自定义正文不能冒充确定性模板', async () => {
+    const args = { kind: 'morning', time: '08:00:00', intentKey: 'owner-preview' };
+    const delivery = { channel: 'feishu', target: 'owner' };
     const service = new DigestService(enableDeps(fallback));
-    const ok = await service.digestEnable({ kind: 'morning', time: '08:00:00' });
-    expect(ok.skill).toBe('digest-morning');
-    await expect(service.digestEnable({ kind: 'morning', time: '08:00:00', skill: 'ghost' })).rejects.toThrow(/不存在/);
+    await expect(service.customPlanPreview({ ...args, skill: 'ghost' }, delivery)).rejects.toThrow(/不在目录中/);
     const mountedService = new DigestService(enableDeps(mounted));
-    const custom = await mountedService.digestEnable({ kind: 'morning', time: '08:00:00', skill: 'standup-prep' });
-    expect(custom.skill).toBe('standup-prep'); // F41：agent 轨可绑定
-    await expect(mountedService.digestEnable({ kind: 'morning', time: '08:00:00', skill: 'quiet-report' })).rejects.toThrow(/智能副本/);
+    const custom = { ...args, skill: 'standup-prep' };
+    const preview = await mountedService.customPlanPreview(custom, delivery);
+    expect(preview).toMatchObject({ skill: 'standup-prep', executionMode: 'agent', usesModel: true });
+    await expect(mountedService.customPlanCreate(custom, delivery, preview.fingerprint)).resolves.toMatchObject({
+      plan: { id: preview.planId, skill: 'standup-prep', schedule_id: 'sch-1' },
+    });
+    await expect(mountedService.customPlanPreview({ ...args, skill: 'quiet-report' }, delivery)).rejects.toThrow(/智能副本/);
   });
 
   it('digest_control op=skill：合法名落行，非法名拒绝', async () => {

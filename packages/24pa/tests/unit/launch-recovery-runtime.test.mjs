@@ -125,6 +125,33 @@ describe('启动断点：宿主已收下首条输入，回执没有进账本（�
     expect(await results(f)).toHaveLength(1);
   });
 
+  it('宿主已接纳但提交回执仍写不进账本：回合核对不能先补输入或唤醒，恢复后沿原运行补同一消息', async () => {
+    const { f, workA, workB } = await acceptedUnrecorded();
+    const launches = f.launches(), sent = f.sent.length;
+    await f.rows(FAULT);
+
+    await f.restart();
+    for (const id of [workA, workB]) {
+      expect(await startOf(f, id)).toMatchObject({
+        launch: { status: 'claimed', native_message_id: null },
+        input: { status: 'prepared', native_message_id: null },
+      });
+    }
+    await nothingElse(f, launches, sent);
+
+    await f.rows('drop trigger launch_receipt_fault');
+    await f.restart();
+    for (const id of [workA, workB]) {
+      expect(await startOf(f, id)).toMatchObject({
+        launch: { status: 'accepted', native_message_id: `start-${id}` },
+        input: { status: 'received', native_message_id: `start-${id}` },
+      });
+    }
+    expect(f.launches()).toBe(launches);
+    expect(f.sent.slice(sent).map(row => row.childId).sort()).toEqual([workA, workB].sort());
+    expect(await results(f)).toEqual([]);
+  });
+
   it('进程没有丢，只是回执写不进去：运行不被打断；账本能写了，派发循环的下一次轮询在原运行上补记', async () => {
     const { f, workA, workB } = await acceptedUnrecorded({ dispatchTickMs: 20 });
     const launchesBefore = f.launches(), sentBefore = f.sent.length;
@@ -277,7 +304,7 @@ describe('启动断点：宿主已收下首条输入，回执没有进账本（�
     // The Worker's tools find the work from the session it was started on again, as from the first one — and so do
     // the budget that belongs to its run and the run journal's gate on the model's requests.
     const session = f.agents.get((await executionOf(f, workA)).child_session_id).session;
-    expect(await f.rt.work({ action: 'no-such-action' }, f.agents.get(session.id))).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'no-such-action' });
+    expect(await f.rt.workerActions.run({ action: 'no-such-action' }, f.agents.get(session.id))).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'no-such-action' });
     expect(await f.rt.modelBudgets.owner(session)).toMatchObject({ runId: (await executionOf(f, workA)).active_worker_run_id, workId: workA, sessionId: session.id, kind: 'worker' });
     expect(await (await gateOf(f, session)).request(async () => 'went on')).toBe('went on');
 
@@ -754,7 +781,7 @@ describe('受管业务 Skill 的启动断点', () => {
   async function skillOpened(options = {}) {
     const f = await routingFixture({ router: true, ...options }); cleanup.push(() => f.cleanup());
     const skill = await managedSkill(f.rt.db);
-    await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [skill.entry.name] });
+    await f.rt.workspacePreferences.update({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [skill.entry.name] });
     await ownerMessage(f, 'om_skill', MESSAGE);
     const { call } = await leadTurn(f, 1, 'om_skill');
     ok(await call('pa24_route', { items: [{ quote: A, role: 'calendar', title: '日程查询' }, { quote: SKILL_QUOTE, role: 'skill', title: '到期待办' }] }));
@@ -1253,7 +1280,7 @@ describe('缺省路径：隔离入口关着，交办直接启动', () => {
     expect(await results(f)).toEqual([]);
     // The Worker's tools find the work from the session it was started on again, as from the first one.
     const session = f.agents.get(item.child_session_id).session;
-    expect(await f.rt.work({ action: 'no-such-action' }, f.agents.get(session.id))).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'no-such-action' });
+    expect(await f.rt.workerActions.run({ action: 'no-such-action' }, f.agents.get(session.id))).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'no-such-action' });
 
     // The second start's turn ends with the work done: the item settles on it, and its result goes out once.
     await f.finishWork(work, '日程已经查好。');

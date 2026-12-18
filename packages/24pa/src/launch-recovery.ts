@@ -1,5 +1,9 @@
 import type { SessionEvent } from './host.js';
 import { hostContext } from './host-turn.js';
+import type { WorkCompletion } from './work-completion.js';
+
+/** Proved absence permits checking whether a new start is safe; unreadable history does not. */
+export const neverRan = (evidence: WorkCompletion): boolean => evidence.kind === 'unproven' && evidence.absent === true;
 
 /** What the plugin's own ledger says about one launch intent when a run is recovered. */
 export interface LaunchIntent {

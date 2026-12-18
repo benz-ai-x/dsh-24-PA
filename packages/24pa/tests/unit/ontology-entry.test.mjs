@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from 'vitest';
-import { assertRoutedEntry, checkEntry } from '../../lib/ontology-worker.js';
+import { assertRoutedEntry, checkEntry } from '../../lib/routed-authority.js';
 import { EVENT_E, QUOTE_A, leadTurn, ownerMessage, routingFixture } from '../helpers/routing-runtime.mjs';
 import { managedSkill } from '../helpers/superagent-dispatch.mjs';
 
@@ -10,7 +10,7 @@ async function accepted(mode = 'worker') {
   const f = await routingFixture({ router: true, stubLark: true });
   cleanup.push(() => f.cleanup());
   const skill = mode === 'skill' ? (await managedSkill(f.db, { name: 'calendar-helper', actions: ['calendar_query'] })).entry : null;
-  if (skill) await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'calendar', 'skill'], extraBusinessSkills: [skill.name] });
+  if (skill) await f.rt.workspacePreferences.update({ enabledWorkers: ['memo', 'calendar', 'skill'], extraBusinessSkills: [skill.name] });
   // A second occurrence of the same words must never be substituted for the pinned first one.
   await ownerMessage(f, EVENT_E, `  ${QUOTE_A}，再${QUOTE_A}  `);
   const { call } = await leadTurn(f);

@@ -148,11 +148,11 @@ it.each([{ validFrom: 'bad' }, { validFrom: '2030-01-01', validUntil: '2020-01-0
 it('本地维护与业务只读分开；批量必须给预览，面板绑定拒绝跨工作区', async () => {
   const f = await runtimeFixture();
   try {
-    const path = await f.workspace('memory'); await f.rt.bind(path); const owner = [...f.agents.values()].find(agent => f.rt.roleFor(agent) === 'local-robot');
+    const path = await f.workspace('memory'); await f.rt.bind(path); const owner = [...f.agents.values()].find(agent => f.rt.toolAuthority.roleFor(agent) === 'local-robot');
     const put = { action: 'put', id: 'r', category: 'fact', topic: '主题', content: '正文', source: '本人', status: 'confirmed', confirmation: '请记住正文', reason: '明确维护', expectedRevision: 0 };
     await f.rt.memoryTool(put, owner); expect((await f.rt.memoryTool({ action: 'search', mode: 'facts' }, owner)).matched).toBe(1);
     await expect(f.rt.memoryTool({ action: 'apply', expectedRevision: 1, reason: '批量整理', changes: [{ op: 'deactivate', id: 'r', reason: '停用' }, { op: 'activate', id: 'r', reason: '启用' }] }, owner)).rejects.toThrow('先通过 preview');
-    const access = [...f.agents.values()].find(agent => f.rt.roleFor(agent) === 'feishu-access');
+    const access = [...f.agents.values()].find(agent => f.rt.toolAuthority.roleFor(agent) === 'feishu-access');
     for (const action of ['put', 'delete', 'purge', 'history', 'changesets', 'inspect', 'preview']) await expect(f.rt.memoryTool({ ...put, action }, access)).rejects.toThrow('仅限');
     await expect(f.rt.memoryTool({ action: 'search', mode: 'manage' }, access)).rejects.toThrow('仅限');
     const preview = await f.rt.memoryTool({ action: 'preview', expectedRevision: 1, changes: [{ op: 'deactivate', id: 'r', reason: '停用' }] }, owner);
@@ -171,7 +171,7 @@ it('实际维护入口重复旧确认不会给新正文重新授信，原凭证�
   const f = await runtimeFixture();
   try {
     const path = await f.workspace('confirmation'); await f.rt.bind(path);
-    const owner = [...f.agents.values()].find(agent => f.rt.roleFor(agent) === 'local-robot');
+    const owner = [...f.agents.values()].find(agent => f.rt.toolAuthority.roleFor(agent) === 'local-robot');
     const command = { action: 'put', id: 'colour', category: 'preference', topic: '颜色', content: '我喜欢红色', source: '本地主人指令', status: 'confirmed', confirmation: '记住我喜欢红色', reason: '主人维护' };
     await f.rt.memoryTool({ ...command, expectedRevision: 0 }, owner);
     const original = (await f.rt.memoryTool({ action: 'search', mode: 'facts' }, owner)).records[0].confirmation;
@@ -197,7 +197,7 @@ it('实际维护入口同措辞新引用确认当前内容，同引用或缺失�
   const f = await runtimeFixture();
   try {
     const path = await f.workspace('confirmation-reference'); await f.rt.bind(path);
-    const owner = [...f.agents.values()].find(agent => f.rt.roleFor(agent) === 'local-robot');
+    const owner = [...f.agents.values()].find(agent => f.rt.toolAuthority.roleFor(agent) === 'local-robot');
     const command = { action: 'put', id: 'colour', category: 'preference', topic: '颜色', content: '我喜欢红色', source: '本地主人指令', status: 'confirmed', confirmation: '我确认当前这条偏好，请记住', confirmationReference: 'message-1', reason: '主人维护' };
     await f.rt.memoryTool({ ...command, expectedRevision: 0 }, owner);
     const original = (await f.rt.memoryTool({ action: 'search', mode: 'facts' }, owner)).records[0].confirmation;
@@ -232,7 +232,7 @@ it('实际维护入口撤销旧 schema 1 条目的停用，恢复缺省 active �
   const f = await runtimeFixture();
   try {
     const path = await f.workspace('legacy-undo'); await f.rt.bind(path);
-    const owner = [...f.agents.values()].find(agent => f.rt.roleFor(agent) === 'local-robot');
+    const owner = [...f.agents.values()].find(agent => f.rt.toolAuthority.roleFor(agent) === 'local-robot');
     await f.rt.memoryTool({ action: 'search', mode: 'manage' }, owner);
     const legacy = record('legacy', { confirmation: undefined });
     await writeFile(join(path, '.24pa/memory.json'), JSON.stringify({ schemaVersion: 1, revision: 7, records: [legacy] }));

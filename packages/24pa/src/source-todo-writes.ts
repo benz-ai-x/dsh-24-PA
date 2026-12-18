@@ -1,17 +1,18 @@
+import { formatLocalWallTime } from './calendar-time.js';
 import { Temporal } from '@js-temporal/polyfill';
 import { todoObservation, todoReadbackIssue } from './source-todo-version.js';
 import type { TodoProof, WriteGuard } from './source-write-proof.js';
 import type { PaConfig } from './config.js';
-import { effectiveSources, selectSource, sourceScopeFingerprint, SourcePreparationError } from './source-config.js';
-import { sourceIdentityKey, type SourceRegistry, type SourceTarget } from './source-registry.js';
+import { sourceIdentityKey, sourceObjectId, effectiveSources, selectSource, sourceScopeFingerprint, SourcePreparationError } from './source-config.js';
+import type { SourceRegistry, SourceTarget } from './source-registry.js';
 import type { SourceTodo } from './source-todo.js';
 import { activeTodoPerson, type SourceTodoReader, type TodoPerson } from './source-todo-reader.js';
 import type { Repos, WorkItemRow, ActionOperationRow } from './repo.js';
-import { sourceObjectId, type ObservedSourceItem } from './repo/source-projection.js';
-import { ExternalOperations, isCandidateOperation } from './external-operations.js';
+import type { ObservedSourceItem } from './repo/source-projection.js';
+import type { ExternalOperations } from './external-operations.js';
+import { isCandidateOperation } from './candidate-target.js';
 import { isDeepStrictEqual } from 'node:util';
 import { hash, jsonFingerprint, sortedJson, text } from './util.js';
-import { wecomWallTime } from './wecom.js';
 import { taskFingerprint } from './task-lifecycle.js';
 import { desktopTodoAllowed, isDesktopWork } from './desktop-work.js';
 
@@ -371,22 +372,11 @@ export class SourceTodoWrites {
       this.deps.registry.attemptName(target, item.role));
     if (guard && (staged.row.work_item_id !== item.id || staged.row.params.requestHash !== params.requestHash
       || !isDeepStrictEqual(staged.row.params.versionCheck, params.versionCheck))) throw unknown('原待办操作已由其他请求登记，请核对原回执。');
-    let receipt: Record<string, any>;
-    try {
-      if (!staged.created) receipt = staged.row.receipt!;
-      else {
-        const response = await this.deps.external.perform(id, async () => {
-          if (guard) try {
-            await this.verifyGrantSource(target, kind);
-            await guard.check();
-          } catch (error) {
-            throw Object.assign(error instanceof Error ? error : new Error(String(error)), { outcome: 'failed' });
-          }
-          return this.invoke(id, kind, target, params);
-        });
-        receipt = await this.accept(kind, id, params, response);
-      }
-    } catch (error) { await this.deps.external.fail(id, error); throw error; }
+    const receipt = await this.deps.external.settle(staged, () => this.invoke(id, kind, target, params),
+      response => this.accept(kind, id, params, response), guard && (async () => {
+        await this.verifyGrantSource(target, kind);
+        await guard.check();
+      }));
     await guard?.check();
     return this.reported(staged.row, receipt, guard ? !staged.created : !!previous);
   }
@@ -531,7 +521,7 @@ export class SourceTodoWrites {
     const value = params.values, body: Record<string, any> = kind === 'create' ? {} : { todo_id: params.guid };
     if (value.summary !== undefined) body.title = value.summary;
     if (value.description !== undefined) body.description = value.description;
-    if (value.due?.dueAt || value.due?.dueDate) body.deadline = { type: value.due.dueHasTime ? 'datetime' : 'date', value: value.due.dueHasTime ? wecomWallTime(new Date(value.due.dueAt), params.timeZone) : value.due.dueDate };
+    if (value.due?.dueAt || value.due?.dueDate) body.deadline = { type: value.due.dueHasTime ? 'datetime' : 'date', value: value.due.dueHasTime ? formatLocalWallTime(new Date(value.due.dueAt), params.timeZone) : value.due.dueDate };
     if (kind === 'create') body.follower_ids = value.assigneeIds;
     if (kind === 'assign') body.followers = [...new Set([...(params.before.body.native?.followers ?? []).map((person: any) => person.userid), ...value.assigneeIds])].map(userid => ({ userid }));
     if (kind === 'complete') body.finished_all = params.effect === 'whole';

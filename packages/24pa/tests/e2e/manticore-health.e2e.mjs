@@ -9,6 +9,31 @@ afterAll(async () => fixture?.stop());
 const api = (...args) => fixture.host.api(...args);
 const binding = async () => (await api('snapshot')).workspaceBinding;
 describe('M07 真实 Loader 接入健康', () => {
+  it('存量四入口不查平台，三项主动核验后可读证据，旧实例的七种请求一律拒绝', async () => {
+    const workspaceBinding = await binding();
+    const reads = ['home', 'todos', 'sources', 'calendar'];
+    const verifies = [['calendar.verify', 'personal-calendar'], ['todos.verify', 'wecom-todo'], ['source.check', 'wecom-calendar']];
+    const before = await fixture.calls();
+    await Promise.all(reads.map(endpoint => api(endpoint, { workspaceBinding })));
+    expect(await fixture.calls()).toEqual(before);
+    for (const [type, sourceId] of verifies) {
+      const count = (await fixture.calls()).length;
+      await api('action', { type, workspaceBinding, sourceId });
+      expect((await fixture.calls()).length).toBeGreaterThan(count);
+    }
+    const evidence = await api('sources', { workspaceBinding });
+    expect(evidence.entries.filter(row => verifies.some(([, sourceId]) => row.id === sourceId)))
+      .toHaveLength(verifies.length);
+    expect((await fixture.calls()).some(({ args }) => args.some(value => ['create', 'send', 'patch', 'delete'].includes(value)))).toBe(false);
+
+    await fixture.restart();
+    expect(await binding()).not.toBe(workspaceBinding);
+    const saved = await fixture.calls();
+    for (const endpoint of reads) await expect(api(endpoint, { workspaceBinding })).rejects.toThrow(/工作区/);
+    for (const [type, sourceId] of verifies)
+      await expect(api('action', { type, workspaceBinding, sourceId })).rejects.toThrow(/工作区/);
+    expect(await fixture.calls()).toEqual(saved);
+  });
   it('普通刷新无外部动作，全量只读检查列实际覆盖，未用推送不伪装通过', async () => {
     const initial = await fixture.calls(); await api('health'); await api('health.snapshot', { workspaceBinding: await binding() }); await api('snapshot'); expect(await fixture.calls()).toHaveLength(initial.length);
     const legacy = await api('action', { type: 'connection.check' });

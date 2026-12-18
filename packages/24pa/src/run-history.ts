@@ -1,20 +1,11 @@
 import { redactDiagnostic } from './diagnostic-redaction.js';
 import { Temporal } from '@js-temporal/polyfill';
 import type { Repos, WorkItemRow } from './repo.js';
-import { isPlanReadWork } from './accepted-plan-result.js';
+import type { OutboxRow } from './repo/outbox.js';
 import type { SkillRuns } from './skill-runs.js';
-import { PLAN_READ_TITLE, CALENDAR_READ_TITLE, type HistoryFilter, type HistoryKind } from './repo/run-history.js';
+import type { HistoryFilter, HistoryKind, HistoryManualTrigger, WorkReadBoundary } from './repo/run-history.js';
+import { projectWorkspaceWork, workVisibility } from './work-visibility.js';
 import { isUnsettled, operationTarget, type OperationReceipts } from './operation-receipts.js';
-
-// Answers may cite several sources. Neither the saved text nor free-form fields
-// such as title and progress can be split reliably after one of them is revoked.
-export function planReadMetadata(item: WorkItemRow) {
-  const { id, role, status, origin, revision, active_worker_run_id, execution_mode, acceptance_required,
-    acceptance_status, mandate_state, created_at, updated_at } = item;
-  return { id, role, status, origin, revision, active_worker_run_id, execution_mode, acceptance_required,
-    acceptance_status, mandate_state, created_at, updated_at, title: PLAN_READ_TITLE, delivery: origin,
-    progress: '请在原交办中重新核对采纳项及依据。', result: null };
-}
 
 interface HistoryContext {
   binding: string; timeZone: string; diagnosticRetentionDays?: number;
@@ -22,13 +13,6 @@ interface HistoryContext {
     'routingDecisions' | 'workControls' | 'actionRefusals' | 'workerRuns'>;
 }
 
-export async function hasCalendarReturn(repos: Repos<'outbox'>, item: WorkItemRow) {
-  return item.origin === 'local' && item.role === 'calendar' && repos.outbox.hasCalendarResult(item.id);
-}
-
-export function calendarReadMetadata(item: WorkItemRow) {
-  return { ...planReadMetadata(item), title: CALENDAR_READ_TITLE, progress: '日程已读，内容只回传到原会话。' };
-}
 const kinds: HistoryKind[] = ['runs', 'work', 'events', 'legacy'];
 const statuses: Record<HistoryKind, string[]> = {
   runs: ['pending', 'running', 'waiting', 'stopping', 'completed', 'failed', 'stopped', 'timed_out', 'needs_reconciliation'],
@@ -90,15 +74,38 @@ export function historyFilter(input: Record<string, unknown>, timeZone: string, 
  * Package bytes, credentials, raw model requests and full host paths stay out. */
 export class RunHistory {
   private cleaned: { binding: string; days: number; at: number } | null = null;
-  constructor(private readonly deps: { context(): HistoryContext | null; skills: Pick<SkillRuns, 'inspect'>; receipts?: Pick<OperationReceipts, 'scope'>; secretValues?(): string[] }) {}
+  constructor(private readonly deps: { context(): HistoryContext | null; skills: Pick<SkillRuns, 'inspect'>; receipts?: Pick<OperationReceipts, 'scope'>;
+    secretValues?(): string[]; readBoundary?(): Promise<WorkReadBoundary>;
+    isMorningTestDelivery?(trigger: HistoryManualTrigger, skillId: unknown): boolean }) {}
   private context(binding: unknown): HistoryContext {
     const context = this.deps.context();
     if (!context || binding !== context.binding) throw new Error('工作区已切换或未就绪，请刷新运行记录。');
     return context;
   }
+  async workProjector(repos: Parameters<typeof workVisibility>[0]) {
+    const boundary = await this.deps.readBoundary?.();
+    return (work: WorkItemRow) => workVisibility(repos, work, boundary);
+  }
+  async protection(repos: HistoryContext['repos'], work: WorkItemRow) {
+    return workVisibility(repos, work, await this.deps.readBoundary?.());
+  }
+  async projectPanel(repos: HistoryContext['repos'], work: WorkItemRow[], outbox: OutboxRow[] = []) {
+    return projectWorkspaceWork(repos, work, outbox, await this.deps.readBoundary?.());
+  }
+  private async read(context: HistoryContext, filter: HistoryFilter, boundary?: WorkReadBoundary) {
+    const { rows, manualTriggers, ...page } = await context.repos.runHistory.list(filter, boundary);
+    if (manualTriggers.size) for (const row of rows) {
+      const trigger = manualTriggers.get(row.id);
+      if (trigger && this.deps.isMorningTestDelivery?.(trigger, trigger.skillId)) {
+        row.test_delivery = true;
+        row.trigger_id = trigger.id;
+      }
+    }
+    return { ...page, rows };
+  }
   async list(input: Record<string, unknown>) {
     const context = this.context(input.workspaceBinding), filter = historyFilter(input, context.timeZone);
-    return { ...await context.repos.runHistory.list(filter), filter, timeZone: context.timeZone, workspaceBinding: context.binding };
+    return { ...await this.read(context, filter, await this.deps.readBoundary?.()), filter, timeZone: context.timeZone, workspaceBinding: context.binding };
   }
   async summary(input: Record<string, unknown>) {
     const context = this.context(input.workspaceBinding);
@@ -107,10 +114,10 @@ export class RunHistory {
   async work(input: Record<string, unknown>) {
     const context = this.context(input.workspaceBinding), work = await context.repos.workItems.get(String(input.workId));
     if (!work) throw new Error('助理交办不存在。');
-    const runs = await context.repos.runHistory.list(historyFilter({ kind: 'runs', range: 'all', workId: work.id, offset: input.offset }, context.timeZone));
-    // Decisions, changes and refusals can contain quotes, targets or entire earlier work snapshots.
-    const calendarRead = await hasCalendarReturn(context.repos, work);
-    if (calendarRead || await isPlanReadWork(context.repos, work)) return { work: calendarRead ? calendarReadMetadata(work) : planReadMetadata(work), runs,
+    const boundary = await this.deps.readBoundary?.();
+    const runs = await this.read(context, historyFilter({ kind: 'runs', range: 'all', workId: work.id, offset: input.offset }, context.timeZone), boundary);
+    const restriction = await workVisibility(context.repos, work, boundary);
+    if (restriction && restriction.kind !== 'revoked') return { work: restriction.project(work), runs,
       decisions: [], mandate: null, unsettled: [], changes: [], refusals: [], workspaceBinding: context.binding };
     // With the business actions the item was refused and why (#350): nothing ran, so there is no operation row of
     // them. And every decision made about the item (#352): whether the owner withdrew its authorization is read
@@ -119,8 +126,20 @@ export class RunHistory {
     const eligible = work.decision_id || await this.deps.receipts?.scope(work);
     const unsettled = eligible ? (await context.repos.operations.forWork(work.id)).filter(isUnsettled)
       .map(row => ({ operationId: row.id, action: row.action, status: row.status, target: operationTarget(row), checked: row.receipt?._check ?? null })) : undefined;
-    return { work, runs, decisions: await context.repos.routingDecisions.aboutWork(work.id), mandate: await context.repos.workMandates.forWork(work.id), unsettled,
-      changes: await context.repos.workControls.history(work.id), refusals: await context.repos.actionRefusals.forWork(work.id), workspaceBinding: context.binding };
+    const [decisions, mandate, changes, refusals] = await Promise.all([
+      context.repos.routingDecisions.aboutWork(work.id), context.repos.workMandates.forWork(work.id),
+      context.repos.workControls.history(work.id), context.repos.actionRefusals.forWork(work.id),
+    ]);
+    if (!restriction) return { work, runs, decisions, mandate, unsettled, changes, refusals, workspaceBinding: context.binding };
+    return { work: restriction.project(work), runs, changes: [],
+      decisions: decisions.map(({ id, kind, reason_code, created_at }) => ({ id, kind, reason_code, created_at, route_note: null })),
+      mandate: mandate && { id: mandate.id, work_item_id: mandate.work_item_id, decision_id: mandate.decision_id,
+        snapshot: { access: mandate.snapshot?.access, source: { kind: mandate.snapshot?.source?.kind },
+          capabilities: Array.isArray(mandate.snapshot?.capabilities)
+            ? mandate.snapshot.capabilities.filter(Boolean).map(({ name, kind, effect }) => ({ name, kind, effect })) : [] } },
+      unsettled: unsettled?.map(({ operationId, action, status }) => ({ operationId, action, status, target: '原目标需重新核对', checked: null })),
+      refusals: refusals.map(({ id, action, code, work_item_id, created_at }) => ({ id, action, code, work_item_id, created_at })),
+      workspaceBinding: context.binding };
   }
   private redact(value: unknown): string {
     const secrets = (this.deps.secretValues?.() ?? []).filter(Boolean).sort((a, b) => b.length - a.length);
@@ -135,7 +154,7 @@ export class RunHistory {
   }
   async export(input: Record<string, unknown>) {
     const context = this.context(input.workspaceBinding), filter = historyFilter(input, context.timeZone);
-    const all = await context.repos.runHistory.list({ ...filter, offset: 0, limit: 2147483647 });
+    const all = await this.read(context, { ...filter, offset: 0, limit: 2147483647 }, await this.deps.readBoundary?.());
     return { filename: `24pa-${filter.kind}-${new Date().toISOString().slice(0, 10)}.json`,
       content: this.redact({ kind: filter.kind, filter, timeZone: context.timeZone, observedAt: new Date().toISOString(), total: all.rows.length, rows: all.rows }),
       total: all.rows.length, workspaceBinding: context.binding };
@@ -163,7 +182,7 @@ export class RunHistory {
       attempts: detail.attempts.map(attempt => ({ number: attempt.number, startedAt: attempt.startedAt, endedAt: attempt.endedAt, retry: attempt.retry })),
       calls: detail.calls.map(call => ({ tool: call.tool, status: call.status })),
       native: detail.native.map(row => ({ kind: row.kind, ended: !!row.end_data, recovery: row.recovery_data?.kind ?? null, status: row.end_data?.status ?? null })),
-      retentionDays, traces: await context.repos.runDiagnostics.list(detail.run.id, retentionDays),
+      retentionDays, traces: 'restricted' in detail ? [] : await context.repos.runDiagnostics.list(detail.run.id, retentionDays),
       notices: detail.deliveries.map(notice => ({ kind: notice.kind, status: notice.deliveryStatus,
         components: notice.deliveries.map(delivery => ({ component: delivery.component, status: delivery.outbox.status, attempts: delivery.outbox.attempts })) })) };
     return { filename: `24pa-diagnostic-${detail.run.id}.json`, content: this.redact(data), workspaceBinding: context.binding,

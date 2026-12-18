@@ -64,6 +64,12 @@ export async function enqueueOutbox(db: PaQueryer, row: NewOutbox): Promise<{ cr
   return { created: true, row: result.rows[0]! };
 }
 
+export async function enqueueOutboxGroup(tx: PaQueryer, rows: readonly NewOutbox[]): Promise<OutboxRow[]> {
+  const result: OutboxRow[] = [];
+  for (const row of rows) result.push((await enqueueOutbox(tx, row)).row);
+  return result;
+}
+
 export function calendarResultFor(workId: 'r.id' | 'r.work_item_id' | '$1') {
   return `exists (select 1 from pa24.worker_run cr join pa24.outbox co on co.dedup_key = cr.outbox_key
     where cr.work_item_id = ${workId} and co.association->>'calendarCallId' is not null)`;
@@ -84,7 +90,7 @@ export class OutboxRepo {
     return enqueueOutbox(this.db, row);
   }
   async enqueueGroup(rows: NewOutbox[]): Promise<OutboxRow[]> {
-    return this.db.withTransaction(async tx => { const result: OutboxRow[] = []; for (const row of rows) result.push((await enqueueOutbox(tx, row)).row); return result; });
+    return this.db.withTransaction(tx => enqueueOutboxGroup(tx, rows));
   }
 
   async recoverInterrupted(): Promise<void> {
@@ -151,11 +157,6 @@ export class OutboxRepo {
     return ['pending', 'sending'].includes(result.status) ? 'pending' : 'failed';
   }
 
-  async byInbox(eventId: string): Promise<OutboxRow[]> {
-    const rows = (await this.db.query<OutboxRow>(`select * from pa24.outbox where channel = 'weixin'
-      and binding_generation = (select binding_generation from pa24.inbox where event_id = $1) order by id`, [eventId])).rows;
-    return rows.filter(row => row.association?.inboxEventId === eventId);
-  }
   async weixinRows(generation: string, offset = 0): Promise<OutboxRow[]> {
     return (await this.db.query<OutboxRow>('select * from pa24.outbox where binding_generation = $1 order by id desc limit 50 offset $2', [generation, offset])).rows;
   }

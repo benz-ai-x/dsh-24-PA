@@ -9,6 +9,7 @@ import { startPgCluster } from '../helpers/pg.mjs';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { startMockLlm } from '../helpers/mock-llm.mjs';
+import { minutesApprovalProvider } from '../helpers/minutes-approval.mjs';
 const sqlite = process.env.PA24_E2E_STORAGE === 'sqlite';
 let db, llm, root, host, hostRoot, cluster, workspace, env, binding, noteId, revision, versionId, candidateId, operationId, firstRunId, firstWorkId;
 const appId = 'test-app';
@@ -37,7 +38,13 @@ beforeAll(async () => {
   const state = join(root,'lark-state.json'); await writeFile(state,JSON.stringify({ appId, ownerOpenId: owner }));
   await writeFile(join(bin,'lark-cli'), `#!${process.execPath}\nawait import(${JSON.stringify(resolve('tests/helpers/stub-lark-cli.mjs'))});\n`); await chmod(join(bin,'lark-cli'),0o755);
   env = { PA24_WORKSPACE:workspace, PA24_TRANSPORT:'fake', PA24_TEST_DSN:cluster?.dsn, PA24_TEST_APP: appId, PA24_TEST_SECRET:'test-secret', PA24_LARK_STUB_STATE:state, PATH:bin+':'+process.env.PATH };
-  host = await bootHost({env}); hostRoot = host.root; const snapshot = await host.waitUntil(s => s.workspace && s.transport?.connected, {label:'资料工作区就绪'}); binding = snapshot.workspaceBinding;
+  const extraPlugins = [];
+  if (sqlite) {
+    const control = join(root, 'minutes-approval'), record = join(root, 'minutes-questions.jsonl');
+    await writeFile(control, 'approve');
+    extraPlugins.push(await minutesApprovalProvider(join(root, 'approval-plugin'), control, record));
+  }
+  host = await bootHost({ env, extraPlugins }); hostRoot = host.root; const snapshot = await host.waitUntil(s => s.workspace && s.transport?.connected, {label:'资料工作区就绪'}); binding = snapshot.workspaceBinding;
   if (sqlite) db = new SqliteDb(join(workspace, 'data', 'pa24.db'));
 },600000);
 afterAll(async () => { await host?.stop(); await llm?.close(); await db?.close(); await cluster?.stop(); if(root) await rm(root,{recursive:true,force:true}); });
@@ -169,7 +176,7 @@ describe('M05 实际 Loader 的资料公开操作与持久恢复', () => {
     const sessionId = await start();
     const prompt = async (steps, text) => {
       const before = llm.log.length;
-      await writeFile(scriptPath, JSON.stringify({ steps: [...steps, { text: '测试回合结束' }] }));
+      await writeFile(scriptPath, JSON.stringify({ steps: [...steps, { text: '测试回合结束' }], minutesSave: [{ includes: instruction, save: true }] }));
       await host.remote('session/prompt', { request: { requestId: crypto.randomUUID(), sessionId, mode: 'queue', content: [{ type: 'text', text }] } });
       return until(() => llm.log.slice(before).find(row => row.step?.text === '测试回合结束'), '听记工具返回');
     };

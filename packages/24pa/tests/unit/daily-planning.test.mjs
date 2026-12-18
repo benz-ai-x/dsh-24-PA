@@ -46,6 +46,9 @@ it('夏令时缺失时刻拒绝，重复时刻取较早时间；全天与跨日�
   const { localInstant } = await import('../../lib/calendar-time.js');
   expect(() => localInstant('2026-03-08', '02:30:00', 'America/New_York')).toThrow(/不存在/);
   expect(localInstant('2026-11-01', '01:30:00', 'America/New_York').toISOString()).toBe('2026-11-01T05:30:00.000Z');
+  expect(localInstant('2026-12-18', '00:05:00', 'Asia/Tokyo').toISOString()).toBe('2026-12-17T15:05:00.000Z');
+  expect(() => localInstant('2026-02-30', '12:00:00', 'Asia/Tokyo')).toThrow(RangeError);
+  expect(() => localInstant('2026-12-18', '12:00:00', 'Unknown/Zone')).toThrow(RangeError);
   const f = fixture(); f.events.push({ summary: '全天', start_time: new Date('2026-10-19T00:00:00Z'), end_time: new Date('2026-10-21T00:00:00Z'), is_all_day: true });
   const result = await f.service.planPreview({ date: '2026-10-20' });
   expect(result.busy).toEqual([{ summary: '全天', start: '2026-10-19T16:00:00.000Z', end: '2026-10-20T16:00:00.000Z' }]);

@@ -35,6 +35,7 @@
   "dependencies": {
     "@deepseek-ai/dsh-atomic-write": "0.3.0-rc.1",
     "@deepseek-ai/dsh-skill": "0.3.0-rc.1",
+    "@deepseek-ai/dsh-util-time": "0.3.0-rc.1",
     "@js-temporal/polyfill": "0.5.1",
     "@larksuiteoapi/node-sdk": "1.74.0",
     "pg": "8.23.1",

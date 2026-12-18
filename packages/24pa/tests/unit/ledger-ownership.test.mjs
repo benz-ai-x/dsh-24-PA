@@ -21,14 +21,14 @@ afterAll(async () => { await pg?.stop(); });
 async function savePrivateMemo(rt, agents) {
   const lead = agents.get(await rt.openLocalSession());
   const task = await rt.delegate({ worker: 'memo', title: 'A 的备忘', instruction: '保存 A 的个人材料' }, lead);
-  await rt.work({ action: 'memo_save', topic: 'A_PRIVATE_MARKER', content: '只属于工作区 A 的个人资料' }, { id: task.workId });
-  await rt.control({ action: 'stop', workId: task.workId }, lead);
+  await rt.workerActions.run({ action: 'memo_save', topic: 'A_PRIVATE_MARKER', content: '只属于工作区 A 的个人资料' }, { id: task.workId });
+  await rt.workControls.tool({ action: 'stop', workId: task.workId }, lead);
 }
 async function findMemo(rt, agents) {
   const lead = agents.get(await rt.openLocalSession());
   const task = await rt.delegate({ worker: 'memo', title: '查询资料', instruction: '检索本工作区的资料' }, lead);
-  const found = await rt.work({ action: 'memo_find', query: 'A_PRIVATE_MARKER' }, { id: task.workId });
-  await rt.control({ action: 'stop', workId: task.workId }, lead);
+  const found = await rt.workerActions.run({ action: 'memo_find', query: 'A_PRIVATE_MARKER' }, { id: task.workId });
+  await rt.workControls.tool({ action: 'stop', workId: task.workId }, lead);
   return found;
 }
 
@@ -229,14 +229,14 @@ describe('账本接纳：公开工作区绑定及备忘路径', () => {
     const f = await fixture({ env: { PA24_PG_DSN: pg?.dsn } }); cleanups.push(f.cleanup);
     const path = await f.workspace('owner-enrollment', { storage });
     await f.rt.bind(path);
-    await f.rt.updateWorkspaceConfig({ ownerOpenId: 'owner-first' });
+    await f.rt.workspacePreferences.update({ ownerOpenId: 'owner-first' });
     const file = join(path, 'AGENTS.md'), enrolled = await readFile(file, 'utf8');
     for (const ownerOpenId of ['owner-second', '']) {
-      await expect(f.rt.updateWorkspaceConfig({ ownerOpenId })).rejects.toThrow(/主人|归属/);
+      await expect(f.rt.workspacePreferences.update({ ownerOpenId })).rejects.toThrow(/主人|归属/);
       expect(await readFile(file, 'utf8')).toBe(enrolled);
     }
     await writeFile(file, enrolled.replace('owner-first', 'owner-second'));
-    await expect(f.rt.reloadWorkspace()).rejects.toThrow(/主人|归属/);
+    await expect(f.rt.workspacePreferences.reload()).rejects.toThrow(/主人|归属/);
     expect(f.rt.config.ownerOpenId).toBe('owner-first');
     await expect(f.rt.bind(path)).rejects.toThrow(/账本.*归属/);
     await writeFile(file, enrolled);

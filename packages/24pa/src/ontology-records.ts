@@ -1,7 +1,6 @@
+import { sourceObjectId } from './source-config.js';
 import type { ObjectRef } from './ontology-types.js';
 import { type LedgerContext, projection, required } from './ontology-projection.js';
-import { visibleSources } from './ontology-sources.js';
-import { sourceObjectId } from './repo/source-projection.js';
 import { readExecution } from './ontology-execution.js';
 
 async function identityRecords(ctx: LedgerContext, p: ReturnType<typeof projection>) {
@@ -38,7 +37,7 @@ async function identityRecords(ctx: LedgerContext, p: ReturnType<typeof projecti
 
 async function platformRecord(ctx: LedgerContext, p: ReturnType<typeof projection>) {
   const { ref, view, link, record } = p;
-  const sources = await visibleSources(ctx.registry);
+  const sources = await ctx.registry.visible();
   if (ref.kind === 'identity') {
     const found = sources.filter(row => row.identityKey === ref.id && (!ref.platform || row.platform === ref.platform));
     const first = required(found[0]);

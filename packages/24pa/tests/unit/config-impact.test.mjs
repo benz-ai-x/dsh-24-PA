@@ -11,7 +11,7 @@ beforeEach(async () => {
   await f.rt.bind(workspace); binding = f.rt.workspaceBinding;
 });
 afterEach(async () => { vi.restoreAllMocks(); await f.cleanup(); });
-const preview = (config = {}, keys = []) => f.rt.inspectWorkspace(() => f.rt.configurationImpact(config, keys, binding));
+const preview = (config = {}, keys = []) => f.rt.inspectWorkspace(() => f.rt.workspacePreferences.impact(config, keys, binding));
 const source = () => readFile(join(workspace, 'AGENTS.md'), 'utf8');
 
 describe('保存前影响读取与实际写入边界', () => {
@@ -36,39 +36,39 @@ describe('保存前影响读取与实际写入边界', () => {
     const shown = await preview({ sources });
     expect(shown).toMatchObject({ pendingSavedChanges: true, kinds: { identity: true, targets: false } });
     expect(shown.impacts.outbox).toBe(0);
-    await f.rt.updateWorkspaceConfig({ sources }, binding, sourceHash, undefined, shown.version);
+    await f.rt.workspacePreferences.update({ sources }, binding, sourceHash, undefined, shown.version);
     expect(f.rt.config.larkProfile).toBe('pending-profile');
     expect(f.rt.secretStatusSnapshot().feishuAppSecret.set).toBe(true);
-    expect((await f.rt.configurationEvidence(binding)).state).toBe('applied');
+    expect((await f.rt.workspacePreferences.evidence(binding)).state).toBe('applied');
   });
   it('说明后新增未决投递会在写入前拒绝，重新读取仍保留实际身份阻断', async () => {
     const patch = { larkProfile: 'other' }, before = await source(), shown = await preview(patch);
     await f.rt.repos.outbox.enqueue({ dedupKey: 'f52-unsettled', channel: 'local', target: 'owner', kind: 'text', content: { text: 'fixture' } });
-    await expect(f.rt.updateWorkspaceConfig(patch, binding, undefined, undefined, shown.version)).rejects.toThrow(/影响已变化/);
+    await expect(f.rt.workspacePreferences.update(patch, binding, undefined, undefined, shown.version)).rejects.toThrow(/影响已变化/);
     expect(await source()).toBe(before);
     const refreshed = await preview(patch); expect(refreshed.impacts.outbox).toBe(1);
-    await expect(f.rt.updateWorkspaceConfig(patch, binding, undefined, undefined, refreshed.version)).rejects.toThrow(/原待发/);
+    await expect(f.rt.workspacePreferences.update(patch, binding, undefined, undefined, refreshed.version)).rejects.toThrow(/原待发/);
     expect(await source()).toBe(before);
   });
   it('配置和密钥的并发修改使旧说明失效，不覆盖另一份已保存值', async () => {
     const patch = { notifyChannel: 'wecom' }, shown = await preview(patch);
-    await f.rt.updateWorkspaceConfig({ maxWorkers: 4 }, binding);
+    await f.rt.workspacePreferences.update({ maxWorkers: 4 }, binding);
     const before = await source();
-    await expect(f.rt.updateWorkspaceConfig(patch, binding, undefined, undefined, shown.version)).rejects.toThrow(/尚未写入/);
+    await expect(f.rt.workspacePreferences.update(patch, binding, undefined, undefined, shown.version)).rejects.toThrow(/尚未写入/);
     expect(await source()).toBe(before);
     const secret = await preview({}, ['pgDsn']);
     await writeSecretStore(workspace, { pgDsn: 'concurrent-dsn', volcTtsKey: 'preserved-voice-key' });
-    await expect(f.rt.updateWorkspaceSecrets({ pgDsn: 'old-draft' }, binding, secret.version)).rejects.toThrow(/尚未写入/);
+    await expect(f.rt.workspacePreferences.updateSecrets({ pgDsn: 'old-draft' }, binding, secret.version)).rejects.toThrow(/尚未写入/);
     expect(await readSecretStore(workspace)).toEqual({ pgDsn: 'concurrent-dsn', volcTtsKey: 'preserved-voice-key' });
   });
   it('SQLite 下可准备/替换/清除 PG 凭据；环境覆盖和未改语音值保留，预览不泄露秘密', async () => {
     const before = await source();
-    await f.rt.updateWorkspaceSecrets({ volcTtsKey: 'voice-retained' }, binding);
+    await f.rt.workspacePreferences.updateSecrets({ volcTtsKey: 'voice-retained' }, binding);
     for (const value of ['pg-prepared', 'pg-replaced', '']) {
       const shown = await preview({}, ['pgDsn']);
       expect(shown).toMatchObject({ storage: 'sqlite', kinds: { postgres: true } });
       expect(JSON.stringify(shown)).not.toMatch(/fixture-env-dsn|pg-prepared|pg-replaced|voice-retained/);
-      await f.rt.updateWorkspaceSecrets({ pgDsn: value }, binding, shown.version);
+      await f.rt.workspacePreferences.updateSecrets({ pgDsn: value }, binding, shown.version);
       expect((await readSecretStore(workspace)).pgDsn).toBe(value || undefined);
       expect((await readSecretStore(workspace)).volcTtsKey).toBe('voice-retained');
       expect(f.rt.secretStatusSnapshot().pgDsn).toEqual({ set: true, source: 'env' });
@@ -80,17 +80,17 @@ describe('保存前影响读取与实际写入边界', () => {
     const shown = await preview({ maxWorkers: 3 });
     await f.rt.bind(await f.workspace('other'));
     await expect(preview({ maxWorkers: 3 })).rejects.toThrow(/工作区已切换/);
-    await expect(f.rt.updateWorkspaceConfig({ maxWorkers: 3 }, binding, undefined, undefined, shown.version)).rejects.toThrow(/工作区已切换/);
+    await expect(f.rt.workspacePreferences.update({ maxWorkers: 3 }, binding, undefined, undefined, shown.version)).rejects.toThrow(/工作区已切换/);
     expect(f.rt.config.maxWorkers).toBe(2);
   });
   it('密钥写盘后应用失败，明确已保存未生效且不回显刚输入的值', async () => {
     vi.spyOn(f.rt, 'prepareTransport').mockRejectedValue(new Error('connect failed: newly-entered-secret'));
     const shown = await preview({}, ['feishuAppSecret']);
-    const error = await f.rt.updateWorkspaceSecrets({ feishuAppSecret: 'newly-entered-secret' }, binding, shown.version).catch(error => error);
+    const error = await f.rt.workspacePreferences.updateSecrets({ feishuAppSecret: 'newly-entered-secret' }, binding, shown.version).catch(error => error);
     expect(error.evidence.state).toBe('saved_not_applied');
     expect(error.message).not.toContain('newly-entered-secret');
     expect((await readSecretStore(workspace)).feishuAppSecret).toBe('newly-entered-secret');
     expect(f.rt.secretStatusSnapshot().feishuAppSecret.set).toBe(false);
-    expect((await f.rt.configurationEvidence(binding)).state).toBe('saved_not_applied');
+    expect((await f.rt.workspacePreferences.evidence(binding)).state).toBe('saved_not_applied');
   });
 });

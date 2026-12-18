@@ -1,15 +1,13 @@
-import { effectiveSources, selectSource, sourceScopeFingerprint, type LegacySourceConfiguration, type SourceRegistration } from './source-config.js';
-import type { SourceRegistry, SourceTarget } from './source-registry.js';
-import type { SourceProjectionRepo, SourceMembershipRow, SourceObservation, ObservedSourceItem, SourceRoles } from './repo/source-projection.js';
+import { sourceObjectId, effectiveSources, explicitReadSource, sourceScopeFingerprint, type LegacySourceConfiguration, type SourceRegistration } from './source-config.js';
+import { readSourceObservation, type SourceReadDeps, type SourceTarget } from './source-registry.js';
+import type { SourceMembershipRow, ObservedSourceItem, SourceRoles } from './repo/source-projection.js';
 import type { TaskRow, ActionOperationRow } from './repo.js';
-import { sourceObjectId } from './repo/source-projection.js';
 import { activeTodoPerson } from './source-todo-reader.js';
 import { buildTodoPage, type TodoPage } from './todo-page.js';
 import { projectObservation, readableProjectTarget } from './project-tasks.js';
-import { visibleSources } from './ontology-sources.js';
 import { localDay } from './calendar-time.js';
 import { isDeepStrictEqual } from 'node:util';
-import { businessObservation, capturingBusinessReads, currentBusinessRows, mayReadBusinessSource, recordBusinessSource, sameBusinessSource, unverifiedBusinessRead } from './business-read-scope.js';
+import { capturingBusinessReads, mayReadBusinessSource, recordBusinessSource, sameBusinessSource, unverifiedBusinessRead } from './business-read-scope.js';
 
 export type TodoRole = 'all' | 'responsible' | 'following' | 'assigned' | 'creator';
 
@@ -35,17 +33,13 @@ export function todoQueryFilters(args: Record<string, unknown>) {
 }
 
 const query = { from: null, to: null };
-interface SourceTodoDeps {
+interface SourceTodoDeps extends SourceReadDeps {
   config(): LegacySourceConfiguration & { timeZone: string; storage?: 'sqlite' | 'postgres' };
-  registry: SourceRegistry;
-  projection(): SourceProjectionRepo;
-  read(target: SourceTarget): Promise<SourceObservation>;
   object(target: SourceTarget, guid: string): Promise<ObservedSourceItem>;
   localTasks(): Promise<TaskRow[]>;
   operation(id: string): Promise<ActionOperationRow | null>;
   relations(): Promise<ActionOperationRow[]>;
   projectTasks?(id: string): Promise<TaskRow[]>;
-  gate<T>(key: string, work: () => Promise<T>): Promise<T>;
 }
 function unknownRole(roles: SourceRoles, role: TodoRole): boolean {
   return role !== 'all' && (roles.unknown ? roles.unknown.includes(role) : !roles.complete);
@@ -101,11 +95,8 @@ export class SourceTodo {
 
   private selected(args: Record<string, unknown>, invalid: string[]): SourceRegistration[] {
     const config = effectiveSources(this.deps.config());
-    let entries = config.entries.filter(row => row.domain === 'todo');
-    if (args.sourceId !== undefined || args.company !== undefined || args.project !== undefined) entries = [selectSource(config, 'todo', {
-      ...(args.sourceId !== undefined ? { sourceId: String(args.sourceId) } : {}),
-      ...(args.company !== undefined ? { company: String(args.company) } : {}), ...(args.project !== undefined ? { project: String(args.project) } : {}),
-    }, false).source];
+    const selected = explicitReadSource(config, 'todo', args);
+    let entries = selected ? [selected] : config.entries.filter(row => row.domain === 'todo');
     if (args.channel !== undefined) {
       if (invalid.includes('channel')) throw new TodoQueryValidationError('待办平台筛选无效；可用 feishu / wecom。');
       entries = entries.filter(row => row.platform === args.channel);
@@ -130,38 +121,20 @@ export class SourceTodo {
       const ref = localRefs.get(task.id);
       return ref?.target ? [[ref.objectId, { task, target: ref.target }] as const] : [];
     })) : null;
-    const readable = project && !refresh ? await visibleSources(this.deps.registry) : [];
+    const readable = project && !refresh ? await this.deps.registry.visible() : [];
     const objects = new Map<string, { row: SourceMembershipRow; locations: any[]; match: boolean; stale: boolean }>();
     const sources = [];
-    const reads = capture || capturingBusinessReads() || (project && refresh) ? new Map<string, NonNullable<ReturnType<typeof businessObservation>>>() : undefined;
+    const collectReads = !!(capture || capturingBusinessReads() || project && refresh);
+    const reads = new Map<string, NonNullable<Awaited<ReturnType<typeof readSourceObservation>>['live']>>();
     for (const source of selected) {
       const stored = snapshot.entries.find(row => row.id === source.id);
-      const scope = { sourceId: source.id, registrationRevision: stored?.revision ?? 0, scopeHash: sourceScopeFingerprint(source) };
-      let failure: string | null = null, refreshed = false;
-      if (refresh && source.enabled) try {
-        await this.deps.gate(`source-todo:${source.id}`, async () => {
-          const target = await this.deps.registry.bind('todo', { sourceId: source.id }, 'read', false, 'observation');
-          if (target.registrationRevision !== scope.registrationRevision || target.scopeHash !== scope.scopeHash) throw new Error('查询期间来源已改变，请重试。');
-          const read = await this.deps.read(target);
-          await this.deps.projection().observe(target, read);
-          if (reads) {
-            const live = businessObservation(target, read);
-            if (live) reads.set(source.id, live);
-            else failure = read.reason ?? '待办读取失败，未采用旧缓存。';
-          }
-        }); refreshed = true;
-      } catch (error) { failure = (error as Error).message; }
-      if (source.enabled && (!refreshed || failure)) unverifiedBusinessRead();
-      const cache = await this.deps.projection().cached(scope, query), observation = cache.observation;
-      const current = effectiveSources(this.deps.config()).entries.find(row => row.id === source.id);
-      if (!current || sourceScopeFingerprint(current) !== scope.scopeHash) throw new Error('查询期间来源配置已改变，请重新查询。');
+      const { state: coverage, refreshed, failure, live, observation, visible: candidates, details } =
+        await readSourceObservation(this.deps, source, stored, query, { refresh, capture:collectReads,
+          currentOnly:collectReads && (refresh || capturingBusinessReads()) });
+      if (live) reads.set(source.id, live);
       const filter = role ?? source.filter as TodoRole;
       let unknownRoles = 0, matching = 0;
-      // An interactive reply can only include objects read under this call's identity.
-      // A failed or partial scan leaves historical memberships for the local history panel.
-      const observed = reads && (refresh || capturingBusinessReads()) ? currentBusinessRows(cache.items, reads.get(source.id)) : undefined;
-      const verified = reads?.get(source.id)?.target;
-      const candidates = observed?.visible ?? cache.items;
+      const verified = live?.target;
       const visible = !project ? candidates : candidates.filter(row => {
         const original = project.get(row.object_id);
         if (!original || !observation || observation.state === 'failed') return false;
@@ -175,9 +148,7 @@ export class SourceTodo {
         if (unknownRole(roles, filter)) unknownRoles++;
         return { ...row, roles };
       });
-      let state = !source.enabled ? 'disabled' : failure ? 'failed' : !refreshed && stored?.evidence?.state === 'failed' ? 'failed'
-        : !refreshed && stored?.evidence?.state !== 'verified' ? 'unverified' : observation?.state ?? 'unverified';
-      if (observed && state === 'complete' && !observed.complete) state = 'partial';
+      let state = coverage;
       if (state === 'complete' && unknownRoles) state = 'partial';
       if (state === 'complete' && status === 'canceled') state = 'partial';
       const fresh = refreshed && state === 'complete';
@@ -192,12 +163,11 @@ export class SourceTodo {
         if (existing) { existing.locations.push(location); existing.match ||= matches; existing.stale &&= stale; if (row.observed_at > existing.row.observed_at) existing.row = row; }
         else objects.set(row.object_id, { row, locations: [location], match: matches, stale });
       }
-      sources.push({ sourceId: source.id, name: source.name, platform: source.platform, filter, state, fresh, matching, unknownRoles,
-        checkedAt: observation?.observed_at.toISOString() ?? null, lastCompleteAt: observation?.last_complete_at?.toISOString() ?? null,
+      sources.push({ ...details, filter, state, fresh, matching, unknownRoles,
         reason: !source.enabled ? '来源已停用，本次不读取或计入待办' : failure ?? observation?.reason ?? (status === 'canceled' ? '原生列表不提供完整已删除待办范围，不能报告已删除总数' : unknownRoles ? `${unknownRoles} 项待办的所选角色尚未核实，可能遗漏匹配结果` : stored?.evidence?.state === 'failed' ? stored.evidence.message : state === 'unverified' ? '尚未核验此来源' : null) });
     }
     if (project && objects.size) {
-      const current = await visibleSources(this.deps.registry);
+      const current = await this.deps.registry.visible();
       for (const [objectId, { locations }] of objects) {
         const original = project.get(objectId)!;
         const source = readableProjectTarget(this.deps.registry, original.target, current);
@@ -245,15 +215,13 @@ export class SourceTodo {
       tasks: paginate ? all.slice(offset, offset + limit) : all,
       message: !selected.length ? '没有已登记的待办来源，请在参数配置登记；不能据此判断没有待办。' : fresh ? `已核验 ${enabled.length} 个来源，匹配 ${all.length} 项待办。`
         : `当前可展示 ${all.length} 项待办；请查看来源范围和核验时间，未完整核验时不能据此判断全部完成。` };
-    if (capture && reads) await capture(buildTodoPage(result, reads, objects, this.deps.config().timeZone, args, paginate));
+    if (capture) await capture(buildTodoPage(result, reads, objects, this.deps.config().timeZone, args, paginate));
     return result;
   }
 
   async resolve(args: Record<string, unknown>): Promise<{ target: SourceTarget; guid: string; item: ObservedSourceItem }> {
     const config = effectiveSources(this.deps.config());
-    const explicit = args.sourceId === undefined && args.company === undefined && args.project === undefined ? null : selectSource(config, 'todo', {
-      ...(args.sourceId !== undefined ? { sourceId: String(args.sourceId) } : {}), ...(args.company !== undefined ? { company: String(args.company) } : {}), ...(args.project !== undefined ? { project: String(args.project) } : {}),
-    }, false).source;
+    const explicit = explicitReadSource(config, 'todo', args);
     const key = String(args.taskId ?? args.guid ?? '');
     const local = (await this.deps.localTasks()).find(task => task.id === key);
     if (local && args.guid !== undefined && args.guid !== local.task_guid && args.guid !== local.id) throw new Error('指定 GUID 与本地待办原对象不符。');

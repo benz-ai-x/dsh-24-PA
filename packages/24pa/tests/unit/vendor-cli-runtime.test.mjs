@@ -64,10 +64,10 @@ describe('官方连接器宿主线上的 CLI 供给', () => {
     expect(item.message).toContain(`lark-cli：官方连接器提供（@deepseek-ai/dsh-feishu@0.2.3-alpha.2，${executables.lark}）`);
     expect(item.message).toContain(`wecom-cli：官方连接器提供（@deepseek-ai/dsh-wecom@0.2.3-alpha.2，${executables.wecom}）`);
     expect(readinessItem(rt, 'host').message).toContain('官方连接器 @deepseek-ai/dsh-feishu@0.2.3-alpha.2、@deepseek-ai/dsh-wecom@0.2.3-alpha.2');
-    const access = await rt.checkAccess();
+    const access = await rt.connectionDiagnostics.verifyFeishu();
     expect(access.cli).toMatchObject({ state: 'ok', source: 'official', path: executables.lark, connector: '@deepseek-ai/dsh-feishu@0.2.3-alpha.2' });
     expect(access.auth.state).toBe('ok');
-    expect((await rt.wecomCheck()).cli).toMatchObject({ state: 'ok', source: 'official' });
+    expect((await rt.connectionDiagnostics.verifyWecom()).cli).toMatchObject({ state: 'ok', source: 'official' });
   });
 
   it('没装连接器时飞书接入不启动，readiness 与接入检查给出安装命令', async () => {
@@ -88,11 +88,11 @@ describe('官方连接器宿主线上的 CLI 供给', () => {
     expect(item.message).not.toMatch(/wecom-cli：当前配置不会调用它；[^；]*dsh plugin/);
     expect(readinessItem(rt, 'host').message).toContain('官方连接器 未安装');
     // The access check reports the cause without starting a process, and the cause is its only next step.
-    const access = await rt.checkAccess();
+    const access = await rt.connectionDiagnostics.verifyFeishu();
     expect(access.cli.state).toBe('error');
     expect(access.nextSteps).toEqual([access.cli.message]);
     expect(access.cli.message).toContain('dsh plugin --profile pa24-test add @deepseek-ai/dsh-feishu');
-    const wecom = await rt.wecomCheck();
+    const wecom = await rt.connectionDiagnostics.verifyWecom();
     expect(wecom.cli.state).toBe('error');
     expect(wecom.nextSteps[0]).toContain('dsh plugin --profile pa24-test add @deepseek-ai/dsh-wecom');
     // A WeCom push is refused too; what the delivery layer reads from the refusal is a failure: nothing ran.
@@ -115,7 +115,7 @@ describe('官方连接器宿主线上的 CLI 供给', () => {
     // WeCom is neither configured nor installed, and this workspace does not call it.
     expect(item.message).toContain('wecom-cli：当前配置不会调用它；');
     expect(item.state).toBe('ok');
-    expect((await rt.checkAccess()).cli).toMatchObject({ state: 'ok', source: 'config', path: standalone });
+    expect((await rt.connectionDiagnostics.verifyFeishu()).cli).toMatchObject({ state: 'ok', source: 'config', path: standalone });
   });
 
   it('插件行留着的裸名或相对路径在连接器宿主上被拒绝，不会绕过连接器去 PATH 或当前目录找', async () => {
@@ -145,7 +145,7 @@ describe('官方连接器宿主线上的 CLI 供给', () => {
     expect(readinessItem(rt, 'vendor-cli').state).toBe('error');
     expect(readinessItem(rt, 'vendor-cli').message).toBe(`${said}；wecom-cli：官方连接器提供（@deepseek-ai/dsh-wecom@0.2.3-alpha.2，${executables.wecom}）`);
     // The access check says the same sentence, the way back to the connector included.
-    const access = await rt.checkAccess();
+    const access = await rt.connectionDiagnostics.verifyFeishu();
     expect(access.cli).toMatchObject({ state: 'error', message: said });
     expect(access.nextSteps).toEqual([said]);
   });
@@ -167,14 +167,14 @@ describe('官方连接器宿主线上的 CLI 供给', () => {
     const item = readinessItem(rt, 'vendor-cli');
     expect(item.state).toBe('error');
     expect(item.message).toBe(`lark-cli：官方连接器提供（@deepseek-ai/dsh-feishu@0.2.3-alpha.2，${executables.lark}）；${said}`);
-    const check = await rt.wecomCheck();
+    const check = await rt.connectionDiagnostics.verifyWecom();
     expect(check.cli).toEqual({ state: 'error', message: said });
     const refused = await rt.wecomChannels.wecomOwnerUserid().catch(error => error);
     expect(refused).toBeInstanceOf(CliUnavailableError);
     expect(refused.message).toBe(said);
     expect(refused.outcome).toBe('failed');
     // A source on a platform whose CLI cannot run is refused before any platform call, with the same sentence.
-    const listed = await rt.checkSource({ sourceId: 'legacy-todo-wecom', workspaceBinding: rt.workspaceBinding });
+    const listed = await rt.sourceVerification.source({ sourceId: 'legacy-todo-wecom', workspaceBinding: rt.workspaceBinding });
     expect(listed.entries.find(row => row.id === 'legacy-todo-wecom').evidence).toMatchObject({ state: 'failed', message: said });
   });
 
@@ -184,7 +184,7 @@ describe('官方连接器宿主线上的 CLI 供给', () => {
     const { make, path } = await connectorLine({ connect: false, config: { sources } });
     const rt = make(); await rt.bind(path);
     for (const [id, connector] of [['personal-calendar', 'dsh-feishu'], ['wecom-todo', 'dsh-wecom']]) {
-      const listed = await rt.checkSource({ sourceId: id, workspaceBinding: rt.workspaceBinding });
+      const listed = await rt.sourceVerification.source({ sourceId: id, workspaceBinding: rt.workspaceBinding });
       const evidence = listed.entries.find(row => row.id === id).evidence;
       expect(evidence.state).toBe('failed');
       expect(evidence.message).toContain(`dsh plugin --profile pa24-test add @deepseek-ai/${connector}`);
@@ -224,7 +224,7 @@ describe('官方连接器宿主线上的 CLI 供给', () => {
   it('企微推送：没有 wecom-cli 时每次都报安装命令，不被解析失败的退避盖住', async () => {
     const { make, path } = await connectorLine({ connect: false, config: { mode: 'demo', notifyChannel: 'wecom' } });
     const rt = make(); await rt.bind(path);
-    const check = await rt.wecomCheck();
+    const check = await rt.connectionDiagnostics.verifyWecom();
     expect(check.cli.state).toBe('error');
     expect(check.cli.message).toContain('dsh plugin --profile pa24-test add @deepseek-ai/dsh-wecom');
     const refused = await rt.wecomChannels.wecomOwnerUserid().catch(error => error);
@@ -299,7 +299,7 @@ describe('没有官方连接器的宿主线', () => {
       expect(item.state).toBe('ok');
       expect(item.message).toContain('lark-cli：PATH 上的可执行文件（lark-cli）');
       expect(item.message).toContain('wecom-cli：当前配置不会调用它；PATH 上找不到 wecom-cli');
-      const access = await rt.checkAccess();
+      const access = await rt.connectionDiagnostics.verifyFeishu();
       expect(access.cli).toMatchObject({ state: 'ok', source: 'path', path: 'lark-cli' });
       expect(access.auth.state).toBe('ok');
       // That line has no connectors to report.

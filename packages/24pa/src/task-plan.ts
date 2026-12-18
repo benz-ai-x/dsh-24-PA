@@ -32,6 +32,22 @@ export interface TaskPlanAuthorization {
   targets: Array<{ target: SourceTarget; capability: SourceCapability }>;
   delivery: TaskPlanDestination | null;
 }
+
+export type PlanDecisionReason = 'preauthorized' | 'plan_changed' | 'inactive' | 'legacy_window' | 'expired' | 'superseded' | 'overlap' | 'cancelled' | 'future' | 'blocked';
+export interface PlanAuthorizationRef {
+  hash: string; checkedAt: string; changeId: string | null; revision: number | null;
+}
+export interface PlanDecision {
+  id: string; policyVersion: 1; workspaceId: string | null; origin: 'schedule.occurred' | 'manual.requested';
+  decidedAt: string; kind: 'accepted' | 'rejected' | 'skipped' | 'expired'; reasonCode: PlanDecisionReason;
+  planRevision: number; configurationHash: string; authorization: PlanAuthorizationRef | null;
+  verifiedAt: string | null; workItemId: string | null; runId: string | null; fromRunId: string | null;
+}
+export interface PlanOccurrenceSnapshot {
+  configuration?: TaskPlanConfiguration; authorization?: TaskPlanAuthorization | null;
+  nativeInput?: { encoding: string; jsonBase64: string }; sessionId?: string; scheduleId?: string;
+  messageId?: string; triggeredAt?: string; requestHash?: string; decision?: PlanDecision;
+}
 export type TaskPlanBlockKind = 'skill' | 'dependency' | 'authorization' | 'failures' | 'manual';
 export interface TaskPlanBlock { plan_id: string; key: string; kind: TaskPlanBlockKind; reason: string; created_at: Date }
 

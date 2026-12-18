@@ -4,7 +4,7 @@ import type { MeetingContext } from './meeting-material.js';
 import type { Repos } from './repo.js';
 import type { DiscussionDecision, DiscussionQuote, DiscussionSelection } from './repo/project-discussion.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
-import { discussionMaterial, readQuote, selectQuote } from './project-material.js';
+import { checkDiscussionEvidence, discussionMaterial, readQuote, selectQuote } from './project-material.js';
 import { hash } from './util.js';
 
 type Args = Record<string, unknown>;
@@ -209,7 +209,7 @@ export class ProjectConversation {
             intent.expires <= Date.now() || intent.previewHash !== hash(JSON.stringify(preview))) throw changed();
           const decision = await repo.save({ selection: intent.selection, revision: preview.revision, revoked: intent.revoke,
             requestId: id, requestHash: hash(JSON.stringify([id, message.text, intent.previewHash])), sessionId: ctx.sessionId,
-            messageId: message.id, owner: ctx.owner, workspaceId: ctx.workspaceId });
+            messageId: message.id, owner: ctx.owner, workspaceId: ctx.workspaceId }, checkDiscussionEvidence);
           this.pending.delete(id);
           return { state: 'recorded', revision: decision.revision, operation: preview.operation };
         });

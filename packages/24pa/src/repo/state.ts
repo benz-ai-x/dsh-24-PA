@@ -75,10 +75,4 @@ export class WorkspaceStateRepo {
     const result = await this.db.query<WorkspaceStateRow>('select * from pa24.workspace_state where path = $1', [path]);
     return result.rows[0] ?? null;
   }
-
-  /** Most recently touched workspace path, for host restart rebinding (F28). */
-  async latestPath(): Promise<string | null> {
-    const result = await this.db.query<{ path: string }>('select path from pa24.workspace_state order by updated_at desc limit 1');
-    return result.rows[0]?.path ?? null;
-  }
 }

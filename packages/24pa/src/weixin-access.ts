@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import type { DshContext } from './host.js';
 import type { OutboxRepo, OutboxRow, DeliveryAssociation } from './repo/outbox.js';
-import { weixinIdentity, type WeixinBindingRow, type WeixinRepo } from './repo/weixin.js';
+import type { WeixinBindingRow, WeixinRepo } from './repo/weixin.js';
+import { sameWeixinIdentity, weixinIdentity, weixinTextDelivery, type WeixinIdentity } from './weixin-binding.js';
 import { WeixinCredentialVault, WeixinCredentialError } from './weixin-credentials.js';
-import { createWeixinRequest, splitWeixinText, sameWeixinIdentity, weixinApiBase, weixinEnvelope, weixinSendReceipt, weixinUpdates,
-  WEIXIN_API_BASE, WeixinProtocolError, type WeixinIdentity, type WeixinRequest, type WeixinRequestFn } from './weixin-protocol.js';
+import { createWeixinRequest, weixinApiBase, weixinEnvelope, weixinSendReceipt, weixinUpdates,
+  WEIXIN_API_BASE, WeixinProtocolError, type WeixinRequest, type WeixinRequestFn } from './weixin-protocol.js';
 import { WeixinSessionMismatchError, WeixinSessions } from './weixin-session.js';
 import { DeliveryHeld, checkDeliveryHold, finishDeliveryCheck, type DeliveryHold, type PreparedDeliveryCheck } from './outbox-delivery.js';
 import QRCode from 'qrcode';
@@ -90,6 +91,16 @@ export class WeixinAccess {
     const row = await ctx.repo.get(known.generation); this.register([row]);
     if (!this.current(ctx) || row.state !== 'active' || !row.enabled) throw new Error('微信绑定已停止或退休；不能从旧入口办理业务。');
     return row;
+  }
+  async matchActiveRecipient(sessionId: string, expected: WeixinIdentity | null | undefined, workspaceId?: string): Promise<WeixinBindingRow | null> {
+    const row = await this.assertActive(sessionId);
+    return expected && (workspaceId === undefined || row.workspace_id === workspaceId)
+      && sameWeixinIdentity(weixinIdentity(row), expected) ? row : null;
+  }
+  async keepsRecipient(workspaceId: string | null, sessionId: string, target?: WeixinIdentity | null): Promise<boolean> {
+    const known = this.remote(sessionId), active = workspaceId && await this.context().repo.active(workspaceId);
+    return !!known && !!active && active.enabled && !!target && sameWeixinIdentity(target, weixinIdentity(active))
+      && sameWeixinIdentity(target, weixinIdentity(known));
   }
   /** Captures only the fixed identity, never credentials or a reply token. WeChat has been a plan's target since the
    * owner ruled the real-platform experiment established (#281, 2026-11-29). What this asks for is an entry that is
@@ -292,9 +303,7 @@ export class WeixinAccess {
   async enqueue(key: string, target: WeixinIdentity, association: DeliveryAssociation, text: string): Promise<void> {
     const ctx = this.context(), binding = await ctx.repo.get(target.generation);
     if (binding.workspace_id !== ctx.workspaceId || !sameWeixinIdentity(weixinIdentity(binding), target)) throw new Error('微信结果目标不属于原绑定。');
-    const segments = splitWeixinText(text || '本次处理没有可披露的文字结果，请在电脑端核对。');
-    await ctx.outbox.enqueueGroup(segments.map((part, index) => ({ dedupKey: `${key}:segment:${index}`, channel: 'weixin', target: target.ownerId,
-      kind: 'text', content: { text: part }, deliveryTarget: target, association, segmentGroup: key, segmentIndex: index })));
+    await ctx.outbox.enqueueGroup(weixinTextDelivery(key, target, association, text || '本次处理没有可披露的文字结果，请在电脑端核对。'));
   }
   async beforeSend(row: OutboxRow): Promise<DeliveryHold | null> {
     if (row.channel !== 'weixin') return null;
@@ -302,7 +311,7 @@ export class WeixinAccess {
     if (!target || row.binding_generation !== target.generation) return { status: 'failed', error: '微信投递缺少原身份。' };
     const binding = await ctx.repo.get(target.generation);
     if (this.quiescing || !this.current(ctx) || binding.workspace_id !== ctx.workspaceId || binding.state !== 'active' || !binding.enabled ||
-        binding.account_id !== target.accountId || binding.owner_id !== target.ownerId || binding.session_id !== target.sessionId) {
+        !sameWeixinIdentity(weixinIdentity(binding), target)) {
       return { status: 'pending', error: '原微信绑定已停止或改变，保留原投递目标。', retryInMs: 60_000 };
     }
     return null;

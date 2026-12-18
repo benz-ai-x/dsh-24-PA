@@ -13,17 +13,18 @@ import { DEFAULT_CONFIG } from '../../lib/config.js';
 import { bootHost } from './host.mjs';
 import { startMockLlm } from './mock-llm.mjs';
 
-// A replay or Worker must not re-run either tool-free read. The second
-// request must be independent of the first answer.
-export function checkTodoIntent(llm, quote, verifyAssignments = true) {
-  const calls = llm.requests.filter(row => row.todoIntent || row.todoAssignments);
-  const stages = verifyAssignments ? ['todoIntent', 'todoAssignments'] : ['todoIntent'];
+// Count the shared interpretation and the separate performer review for
+// this original message across routing, the Worker and restart replay.
+export function checkTodoIntent(llm, quote, verifyAssignments = true, message = quote) {
+  assert.equal(llm.requests.filter(row => row.todoIntent).length, 0);
+  const calls = llm.requests.filter(row => (row.readIntent || row.todoAssignments) && JSON.parse(row.lastUserText).message === message);
+  const stages = verifyAssignments ? ['readIntent', 'todoAssignments'] : ['readIntent'];
   assert.equal(calls.length, stages.length);
   for (const [index, stage] of stages.entries()) {
     const call = calls[index];
     assert.equal(call[stage], true);
     assert.deepEqual(call.tools, []);
-    assert.deepEqual(JSON.parse(call.lastUserText), { message: quote, item: quote });
+    assert.deepEqual(JSON.parse(call.lastUserText), stage === 'readIntent' ? { message } : { message, item: quote });
   }
 }
 
@@ -59,7 +60,7 @@ export const event = (id, calendarId, summary, start, end) => ({ event_id: id, c
  *  process again on everything the last one left — profile, workspace, model and stub platform — with `patch`
  *  added to its environment, as a restart after a crash does; a test kills the running one first. */
 export function routingBoot(cleanup) {
-  return async function boot({ entry, script, config = {}, text = OWNER_TEXT, beforeReply, events = [], env: extraEnv = {}, extraPlugins = [] }) {
+  return async function boot({ entry, script, config = {}, text = OWNER_TEXT, beforeReply, events = [], env: extraEnv = {}, extraPlugins = [], beforeBoot }) {
     const root = await mkdtemp(join(tmpdir(), 'pa24-routing-')); cleanup.push(() => rm(root, { recursive: true, force: true }));
     const workspace = join(root, 'workspace'), scriptPath = join(root, 'script.json'), bin = join(root, 'bin'), larkState = join(root, 'lark.json');
     await mkdir(workspace); await mkdir(bin);
@@ -98,7 +99,7 @@ export function routingBoot(cleanup) {
         await new Promise(resolve => setTimeout(resolve, 500));
       }
     };
-    let host = await bootHost({ env: baseEnv, extraPlugins });
+    let host = await bootHost({ env: baseEnv, extraPlugins, beforeBoot });
     const hosts = [host], hostRoot = host.root;
     cleanup.push(async () => { for (const one of hosts) await one.stop(); await rm(hostRoot, { recursive: true, force: true }); });
     const binding = (await ready(host)).workspaceBinding;
@@ -152,7 +153,7 @@ export function routingBoot(cleanup) {
     const releaseLark = () => writeFile(`${larkState}.release`, 'released');
     return { get host() { return host; }, llm, get ledger() { return sqlite; }, legacyCopy, rows, count, inject, say, larkNext, releaseLark, scriptPath, binding, larkCalls, calendarOf, platformEvents, hostRoot, larkState, wecomState,
       relaunch: async patch => {
-        host = await bootHost({ env: { ...baseEnv, ...patch }, root: hostRoot, extraPlugins }); hosts.push(host);
+        host = await bootHost({ env: { ...baseEnv, ...patch }, root: hostRoot, extraPlugins, beforeBoot }); hosts.push(host);
         await ready(host);
         return host;
       } };

@@ -1,11 +1,10 @@
+import { sourceObjectId } from './source-config.js';
 import { absoluteInstant } from './calendar-time.js';
 import { sha256Hex, type NoteCandidate } from './handwriting.js';
 import { materialFingerprint, parseMaterialDraft, type MaterialSource } from './material-draft.js';
 import { documentText, parseNoteDocument, type DocumentNode } from './note-document.js';
 import type { NoteDocumentReader } from './note-trust.js';
-import { visibleSources } from './ontology-sources.js';
 import type { MinutesRow, NoteMaterialRow, Repos } from './repo.js';
-import { sourceObjectId } from './repo/source-projection.js';
 import type { SourceRegistry } from './source-registry.js';
 
 export interface MeetingReference {
@@ -145,7 +144,7 @@ export async function verifyMinutesDocument(repos: Repos<'memos' | 'minutes'>, o
 /** Resolve only the owner's chosen location in the authorized local ledger.
  * An event ID in a minutes row, by itself, never selects a source. */
 async function calendarEvidence(ctx: MeetingContext, objectId: string, sourceId: string) {
-  const source = (await visibleSources(ctx.registry)).find(row => row.domain === 'calendar' && row.id === sourceId);
+  const source = (await ctx.registry.visible()).find(row => row.domain === 'calendar' && row.id === sourceId);
   if (!source || !ctx.workspaceId || !ctx.owner) throw new Error(missingEvent);
   const matches = (await ctx.repos.sourceProjection.locations(objectId)).filter(row => row.source_id === source.id);
   const row = matches[0];

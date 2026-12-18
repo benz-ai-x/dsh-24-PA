@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { BackupService } from './backup-service.js';
+import { backupRecoveryChecks } from './backup-recovery-checks.js';
 import type { PaConfig } from './config.js';
 import type { PaDb } from './db.js';
 import type { DshAgent, DshContext } from './host.js';
@@ -72,7 +73,7 @@ export class WorkspaceMaintenance {
       sourceRoots: Object.values(sources).filter((path): path is string => !!path),
       credentialReferences: [config.pgDsnEnv, config.appIdEnv, config.appSecretEnv, config.tts.volcKeyEnv],
       repo: repos.backups, watermarks: () => repos.maintenance.watermarks() };
-  });
+  }, backupRecoveryChecks);
 
   tool(args: Record<string, unknown>, agent: DshAgent): Promise<unknown> {
     return this.deps.lease(async () => {

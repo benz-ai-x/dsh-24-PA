@@ -11,7 +11,7 @@ import { runWecomCli } from '../../lib/wecom.js';
 import { makeBaseDeps } from '../helpers/channel-deps.mjs';
 
 const source = { id: 'wecom-todos', name: '企微待办', domain: 'todo', platform: 'wecom', purpose: 'personal', ownerId: 'wou_test_owner', resourceKind: 'authorized_scope', resourceId: 'authorized', filter: 'all', access: 'readwrite', enabled: true };
-const config = { ...DEFAULT_CONFIG, todoChannel: 'wecom', sources: { version: 1, entries: [source], defaults: { todo: source.id, calendar: null }, mappings: [], meetingDurationMinutes: null } };
+const config = { ...DEFAULT_CONFIG, mode: 'feishu', todoChannel: 'wecom', sources: { version: 1, entries: [source], defaults: { todo: source.id, calendar: null }, mappings: [], meetingDurationMinutes: null } };
 const target = { sourceId: source.id, platform: 'wecom', domain: 'todo', identity: { platform: 'wecom', ownerId: source.ownerId, authority: 'bot:bot-stub-1' }, resource: { kind: source.resourceKind, id: source.resourceId } };
 const stub = fileURLToPath(new URL('../helpers/stub-wecom-cli.mjs', import.meta.url));
 const lark = async () => { throw new Error('不应调用飞书'); };
@@ -35,7 +35,7 @@ afterEach(async () => { if (root) await rm(root, { recursive: true, force: true 
 
 describe('#258 企微待办 CLI 契约', () => {
   it('来源检查、接入检查与业务分页均传独立枚举，已完成待办不会漏读', async () => {
-    const access = await new SourceAccess({ config: () => config, lark, wecom }).check(source);
+    const access = await new SourceAccess({ config: () => config, lark, wecom }).probe(source);
     expect(access.state).toBe('verified');
     const check = await channels().wecomCheck();
     expect(check.services.find(row => row.id === 'todo').state).toBe('ok');

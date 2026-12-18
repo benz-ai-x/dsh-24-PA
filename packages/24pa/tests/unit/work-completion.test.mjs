@@ -178,6 +178,41 @@ describeStorage(`original work completion / %s`, storage => {
     expect(f.nativeInputs.size).toBe(1); expect(open).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    ['SessionPersistenceNotFoundError', true],
+    ['SessionPersistenceCorruptionError', undefined],
+    ['SessionFormatUnsupportedError', undefined],
+  ])('cold read %s distinguishes missing history from unreadable history and closes the handle', async (name, absent) => {
+    await setup(); const id = await delegate(), item = await work(id);
+    f.agents.delete(id);
+    const close = vi.fn();
+    const read = vi.fn().mockRejectedValue(Object.assign(new Error('history read failed'), { name }));
+    const open = vi.spyOn(f.ctx.get('sessionPersistence'), 'open').mockResolvedValue({ read, close });
+    const evidence = await new WorkCompletionHistory(f.ctx).read(item);
+    expect(evidence.kind).toBe('unproven');
+    expect(evidence.absent).toBe(absent);
+    expect(open).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledWith(id, 'read');
+    expect(read).toHaveBeenCalledWith(0);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it('cold history ignores an inherited execution marker but detects conflicting IDs in its own events', async () => {
+    await setup(); const id = await delegate(), item = await work(id);
+    const native = f.nativeInputs.get('start-' + id);
+    const session = end(id, { notify: false });
+    f.agents.delete(id);
+    const splice = { type: 'agent/inbox/spliced', data: { target: 'queue', start: 0, inserted: [{ ...native, id: 'other-id' }] } };
+    const handle = { header: { ...session.header, id }, inheritedEventCount: 1,
+      read: async () => ({ events: [splice, ...session.ownEvents()] }), close: vi.fn() };
+    vi.spyOn(f.ctx.get('sessionPersistence'), 'open').mockResolvedValue(handle);
+    const history = new WorkCompletionHistory(f.ctx);
+    await expect(history.read(item)).resolves.toMatchObject({ kind: 'complete', output: 'original result' });
+    handle.inheritedEventCount = 0;
+    await expect(history.read(item)).resolves.toMatchObject({ kind: 'unproven', reason: expect.stringContaining('多个宿主输入') });
+    expect(handle.close).toHaveBeenCalledTimes(2);
+  });
+
   it('a start input the older host recorded as a user message still settles from persisted history', async () => {
     await setup({ startInputSource: 'user' }); const id = await delegate(), session = end(id, { notify: false });
     await f.ctx.sessions.flush(session);
@@ -446,8 +481,8 @@ describeStorage(`original work completion / %s`, storage => {
   it('stop defeats a queued settlement; continuation only accepts the new execution identity', async () => {
     await setup(); const id = await delegate(), remove = await fault('outbox'); end(id);
     await vi.waitFor(async () => expect((await work(id)).progress).toContain('自动重试'));
-    await f.rt.control({ action: 'stop', workId: id }, f.parent); await remove();
-    await f.rt.control({ action: 'continue', workId: id }, f.parent);
+    await f.rt.workControls.tool({ action: 'stop', workId: id }, f.parent); await remove();
+    await f.rt.workControls.tool({ action: 'continue', workId: id }, f.parent);
     const child = f.agents.get(id).session;
     f.rt.onSessionEvent(child, child.ownEvents().at(-1));
     await new Promise(resolve => setTimeout(resolve, 600));
@@ -474,7 +509,7 @@ describeStorage(`original work completion / %s`, storage => {
     await setup(); const id = await delegate(), entered = deferred(), release = deferred();
     const original = f.ctx.sessions.flush;
     vi.spyOn(f.ctx.sessions, 'flush').mockImplementationOnce(async session => { entered.resolve(); await release.promise; return original(session); });
-    end(id); await entered.promise; await f.rt.control({ action: 'stop', workId: id }, f.parent);
+    end(id); await entered.promise; await f.rt.workControls.tool({ action: 'stop', workId: id }, f.parent);
     const b = await f.workspace('b'); let switched = false;
     const switching = f.rt.bind(b).then(() => { switched = true; });
     await new Promise(resolve => setTimeout(resolve, 30)); expect(switched).toBe(false);

@@ -27,7 +27,7 @@ it('电脑端停用微信、核对关闭首条后，重新启用只把原本等�
     // The public factory must exist even when the Host already has this exact session.
     const unexpected = async () => { throw new Error('原会话已就绪'); };
     Object.assign(f.agents, { create: unexpected, resume: unexpected });
-    const desktop = (action, input = {}) => rt.weixinDesktop({ workspaceBinding: rt.workspaceBinding, generation, ...input }, action);
+    const desktop = (action, input = {}) => rt.weixinEntry.panel({ workspaceBinding: rt.workspaceBinding, generation, ...input }, action);
     const change = async op => {
       const { previewId } = await desktop('preview', { op });
       return desktop('apply', { previewId, confirm: true });

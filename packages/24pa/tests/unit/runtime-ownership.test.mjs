@@ -30,8 +30,8 @@ describe('公开 runtime 执行归属与恢复', () => {
     const local = f.agents.get(await f.rt.openLocalSession());
     const work = await f.rt.repos.workItems.insert({ ...row('worker'), parent_session_id: local.id });
     f.rt.roles.get('memo').actions.memo_save = async () => { entered.resolve(); await resume.promise; await f.rt.repos.outbox.enqueue({ dedupKey: 'receipt-A', channel: 'local', target: local.id, kind: 'text', content: { text: 'A receipt' } }); };
-    const action = f.rt.work({ action: 'memo_save' }, { id: work.id }); await entered.promise;
-    await f.rt.control({ action: 'stop', workId: work.id }, local);
+    const action = f.rt.workerActions.run({ action: 'memo_save' }, { id: work.id }); await entered.promise;
+    await f.rt.workControls.tool({ action: 'stop', workId: work.id }, local);
     let switched = false; const switching = f.rt.bind(b).then(() => { switched = true; });
     await new Promise(resolve => setImmediate(resolve)); expect(switched).toBe(false);
     resume.resolve(); await action; await switching;
@@ -54,14 +54,14 @@ describe('公开 runtime 执行归属与恢复', () => {
     const f = await setup({}, { env: { PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: 'app', PA24_FEISHU_APP_SECRET: 'secret' } });
     const local = f.agents.get(await f.rt.openLocalSession()), entered = deferred(), resume = deferred();
     vi.spyOn(FakeFeishuTransport.prototype, 'start').mockImplementation(async () => { entered.resolve(); await resume.promise; });
-    const loading = f.rt.updateWorkspaceConfig({ mode: 'feishu', ownerOpenId: 'other', folderToken: 'folder', tasklistId: 'list' }); await entered.promise;
+    const loading = f.rt.workspacePreferences.update({ mode: 'feishu', ownerOpenId: 'other', folderToken: 'folder', tasklistId: 'list' }); await entered.promise;
     await expect(f.rt.delegate({ worker: 'memo', title: '新事项', instruction: '保存' }, local)).rejects.toThrow(/切换/);
     resume.resolve(); await loading; expect(f.rt.config.ownerOpenId).toBe('other');
   });
   it('无显式目录冷启动发现上次工作区；手工绑定立即启动纯 queued 队列', async () => {
     const f = await setup(); await f.rt.repos.workItems.insert({ ...row('queued', 'queued'), parent_session_id: await f.rt.openLocalSession() }); await f.rt.stop();
     const fresh = f.make(); await fresh.start(); expect(fresh.workspace.statePath).toBe(f.a); expect((await fresh.repos.workItems.get('queued')).status).toBe('running');
-    await fresh.control({ action: 'stop', workId: 'queued' }, f.agents.get(await fresh.openLocalSession())); await fresh.stop();
+    await fresh.workControls.tool({ action: 'stop', workId: 'queued' }, f.agents.get(await fresh.openLocalSession())); await fresh.stop();
     const manual = f.make(); await manual.bind(f.a); await manual.repos.workItems.insert({ ...row('later', 'queued'), parent_session_id: await manual.openLocalSession() }); await manual.stop();
     const last = f.make(); await last.bind(f.a); expect((await last.repos.workItems.get('later')).status).toBe('running');
   });
@@ -75,7 +75,7 @@ describe('公开 runtime 执行归属与恢复', () => {
   it('最后一个事项刚停止，停机仍等待原生 Worker 退休', async () => {
     const f = await setup(); const local = f.agents.get(await f.rt.openLocalSession());
     const task = await f.rt.delegate({ worker: 'memo', title: '保存', instruction: '保存' }, local);
-    await f.rt.control({ action: 'stop', workId: task.workId }, local);
+    await f.rt.workControls.tool({ action: 'stop', workId: task.workId }, local);
     const entered = deferred(), release = deferred(); f.ctx.subagents.drainDescendants = async function(parents) {
       expect(this).toBe(f.ctx.subagents); expect(parents.map(a => a.id)).toContain(local.id); entered.resolve(); await release.promise;
     };
@@ -108,8 +108,8 @@ describe('公开 runtime 执行归属与恢复', () => {
   it('旧已中止回合不能结束续办代次，实际消费续办输入后才完成', async () => {
     const f = await setup(); const local = f.agents.get(await f.rt.openLocalSession());
     const task = await f.rt.delegate({ worker: 'memo', title: '保存', instruction: '记下材料' }, local); const child = f.agents.get(task.workId);
-    await f.rt.control({ action: 'stop', workId: task.workId }, local); const drained = deferred(); child.whenIdle = () => drained.promise;
-    const continuation = f.rt.control({ action: 'continue', workId: task.workId }, local); await new Promise(resolve => setImmediate(resolve)); expect((await f.rt.repos.workItems.get(task.workId)).status).toBe('stopped');
+    await f.rt.workControls.tool({ action: 'stop', workId: task.workId }, local); const drained = deferred(); child.whenIdle = () => drained.promise;
+    const continuation = f.rt.workControls.tool({ action: 'continue', workId: task.workId }, local); await new Promise(resolve => setImmediate(resolve)); expect((await f.rt.repos.workItems.get(task.workId)).status).toBe('stopped');
     drained.resolve(); await continuation;
     let events = end(1, 'start-' + task.workId, null, '', { kind: 'aborted' }, f.nativeInputs.get('start-' + task.workId)); child.session.ownEvents = () => events;
     f.rt.onSessionEvent(child.session, events.at(-1)); await new Promise(resolve => setImmediate(resolve)); expect((await f.rt.repos.workItems.get(task.workId)).status).toBe('running');
@@ -147,9 +147,9 @@ describe('公开 runtime 执行归属与恢复', () => {
     await f.rt.getTransport().inject({ eventId: 'input', kind: 'message', appId: 'app', senderOpenId: 'owner', chatType: 'p2p', text: '补充', parentMessageId: 'original' });
     await vi.waitFor(async () => expect((await f.rt.repos.workItems.get(task.workId)).status).toBe('needs_reconciliation'));
     expect((await f.rt.maintenance.tool({ action: 'archive_check' }, local)).runningWork.some(row => row.id === task.workId)).toBe(true);
-    await expect(f.rt.control({ action: 'continue', workId: task.workId }, local)).rejects.toThrow(/核对/);
+    await expect(f.rt.workControls.tool({ action: 'continue', workId: task.workId }, local)).rejects.toThrow(/核对/);
     const start = vi.spyOn(f.ctx.subagents, 'startActivation');
-    if (action === 'stop') await f.rt.control({ action: 'stop', workId: task.workId }, local);
+    if (action === 'stop') await f.rt.workControls.tool({ action: 'stop', workId: task.workId }, local);
     else {
       await f.rt.repos.workItems.insert({ ...row('queue-one', 'queued'), parent_session_id: local.id });
       await f.rt.repos.workItems.insert({ ...row('queue-two', 'queued'), parent_session_id: local.id });
@@ -230,7 +230,7 @@ describe('公开 runtime 执行归属与恢复', () => {
     expect(start.mock.calls[0][0].prompt.length).toBeGreaterThan(0);
     await f.rt.repos.workItems.update(task.workId, { parent_session_id: 'wrong-parent' });
     const interrupt = vi.spyOn(f.ctx.subagents, 'interrupt');
-    await expect(f.rt.control({ action: 'stop', workId: task.workId }, local)).rejects.toThrow(/父子/);
+    await expect(f.rt.workControls.tool({ action: 'stop', workId: task.workId }, local)).rejects.toThrow(/父子/);
     expect(interrupt).not.toHaveBeenCalled();
   });
 });

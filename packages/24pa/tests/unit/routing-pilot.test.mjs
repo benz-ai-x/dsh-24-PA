@@ -25,7 +25,7 @@ async function pilot(message, config = sources, answer = { intent: 'clarify' }) 
   const { workspaceId } = await f.catalog();
   f.options.env.PA24_ROUTER_WORKSPACES = workspaceId;
   await f.restart();
-  expect(f.rt.routerEntrySection()).toContain(PILOT_ROUTER_ENTRY_TEXT);
+  expect(f.rt.toolAuthority.routerEntrySection()).toContain(PILOT_ROUTER_ENTRY_TEXT);
   const stream = scriptedCalendarModel(f, answer);
   await ownerMessage(f, EVENT_E, message);
   const { call } = await leadTurn(f);
@@ -48,15 +48,15 @@ it('试点只授予一次创建日程。原话、目标与动作固定，不能�
   ]);
   const worker = f.agents.get(result.workId);
   for (const action of ['calendar_update', 'calendar_cancel', 'calendar_reminders', 'meeting_schedule'])
-    expect(await f.rt.work({ action, eventId: 'foreign' }, worker)).toMatchObject({ status: 'rejected', businessExecuted: false });
+    expect(await f.rt.workerActions.run({ action, eventId: 'foreign' }, worker)).toMatchObject({ status: 'rejected', businessExecuted: false });
   expect(await f.larkCalls()).toHaveLength(0);
   const request = { action: 'calendar_create', summary: '项目讨论', start: mandate.capabilities.find(grant => grant.name === 'calendar_create').instruction.start, reminderMinutes: [30] };
   for (const change of [{ summary: '另一个主题' }, { start: '2000-01-01T00:00:00Z' }, { reminderMinutes: [0] }, { rrule: 'FREQ=DAILY' }])
-    await expect(f.rt.work({ ...request, ...change }, worker)).rejects.toThrow();
+    await expect(f.rt.workerActions.run({ ...request, ...change }, worker)).rejects.toThrow();
   expect(await f.larkCalls()).toHaveLength(0);
-  const first = await f.rt.work(request, worker);
+  const first = await f.rt.workerActions.run(request, worker);
   expect(first).toMatchObject({ operationId: 'granted:' + result.mandateId + ':calendar_create', observation: { reminderMinutes: [30] } });
-  await expect(f.rt.work({ ...request, summary: '另一个主题' }, worker)).rejects.toThrow(/原日程操作/);
+  await expect(f.rt.workerActions.run({ ...request, summary: '另一个主题' }, worker)).rejects.toThrow(/原日程操作/);
   expect(await f.platformEvents()).toHaveLength(1);
   expect((await f.larkCalls()).filter(({ args }) => args[1] === 'events' && args[2] === 'create')).toHaveLength(1);
 });
@@ -244,21 +244,25 @@ it.each(['周会', '碰头会', '星河路演彩排'])('按本人原话新建「
   expect(snapshot.capabilities.filter(grant => grant.effect === 'write')).toMatchObject([{
     instruction: { summary, creation: creation(summary), durationMinutes: 45, defaultDuration: true }, targets: [{ sourceId: 'personal' }],
   }]);
-  const write = await f.rt.work({ action: 'calendar_create' }, f.agents.get(first.workId));
+  const write = await f.rt.workerActions.run({ action: 'calendar_create' }, f.agents.get(first.workId));
   expect(write.verification?.state).toBe('verified');
   expect(await f.platformEvents()).toMatchObject([{ summary, calendar_id: 'cal_private' }]);
   expect(stream).toHaveBeenCalledTimes(1);
   const [input] = stream.mock.calls[0];
   expect(input.tools).toBeUndefined();
-  expect(input.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: JSON.stringify({ message: quote, item: quote }) }] }]);
+  expect(input.system).toContain('PA24_READ_INTENT_V1');
+  expect(input.messages).toEqual([{ role: 'user', content: [{ type: 'text', text: JSON.stringify({ message: quote }) }] }]);
 });
 
+const gathering = '明天下午三点安排碰头会';
+const batchWith = extra => ({ items:[{ kind:'calendar_write', quote:gathering,
+  write:{ action:'calendar_create', summary:'碰头会', selector:'', mapping:'', time:'明天下午三点', ...extra } }] });
 it.each([
-  ['明天下午三点安排碰头会', 'invalid JSON'],
+  [gathering, 'invalid JSON'],
   ['明天下午三点安排碰头会', creation('周会')],
   ['明天下午三点安排碰头会', creation('头会')],
-  ['明天下午三点安排碰头会', { ...creation('碰头会'), sourceId: 'team' }],
-  ['明天下午三点安排碰头会', { ...creation('碰头会'), durationMinutes: 120 }],
+  [gathering, batchWith({ sourceId:'team' })],
+  [gathering, batchWith({ durationMinutes:120 })],
   ['明天下午三点安排碰头会', creation('碰头会', '团队日历')],
   ['明天下午三点安排团队日历碰头会', creation('团队日历碰头会', '团队日历')],
   ['在团队日历明天下午三点安排碰头会', creation('碰头会')],

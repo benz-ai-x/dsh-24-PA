@@ -4,8 +4,10 @@ import type { CalendarReference } from './calendar-reference.js';
 import type { CalendarInstruction } from './calendar-instruction.js';
 import { localDay, absoluteInstant } from './calendar-time.js';
 import type { PaDb, PaQueryer } from './db.js';
-import { assertSourceRead, matchesOperationSource } from './ontology-sources.js';
+import { assertSourceRead } from './ontology-sources.js';
+import { matchesOperationSource } from './source-write-proof.js';
 import { meetingWords, projectMeetingOperationId, projectMeetingWorkId } from './project-meeting-worker.js';
+import type { OwnerWorkAdmission } from './owner-workspace.js';
 import type { Repos, WorkItemRow } from './repo.js';
 import type { MeetingRecord } from './repo/project-meeting.js';
 import type { SourceEvidence, SourceRegistry, SourceTarget } from './source-registry.js';
@@ -18,8 +20,24 @@ type Context = {
   review(projectId: string): Promise<{ name: string; goal: string | null; latest: unknown[]; tasks: unknown; discussionsIncomplete: boolean; nextStep: string }>;
   ownerInput?(): Promise<WorkOwnerInput | null>;
   active(): void;
+  verify(): Promise<unknown>;
   admit(row: MeetingRecord, input: WorkOwnerInput, commit: (tx: PaQueryer) => Promise<void>): Promise<WorkItemRow>;
 };
+/** The verified meeting revision and the prepared local Worker are one SQLite write. */
+export async function admitProjectMeeting(db: PaDb, works: Repos<'workItems'>['workItems'], admission: OwnerWorkAdmission,
+  row: MeetingRecord, proof: WorkOwnerInput, commit: (tx: PaQueryer) => Promise<void>) {
+  const prepared = await admission.prepare({
+    id: projectMeetingWorkId(row.confirmationId), worker: 'calendar', title: '项目讨论日程',
+    instruction: '本人已确认这次项目讨论。仅调用一次 pa24_work，参数为 ' + JSON.stringify({ action: row.instruction.action })
+      + '。系统已固定日历和参数，不要另选来源、邀请他人或创建其他日程。按真实回执分别报告平台接收和回读结果。',
+  }, proof);
+  return admission.admit(() => db.withTransaction(async tx => {
+    prepared.active();
+    await commit(tx);
+    return works.insert(prepared.row, tx);
+  }));
+}
+
 const changed = () => new Error('这份安排或原日历已变化，请刷新查看最新记录，核对后再继续。');
 const unavailable = () => new Error('原日程还没有可核验的结果，请查看原办理记录，不要重复新建。');
 function checkScope(ctx: Context, row: MeetingRecord | null): asserts row is MeetingRecord {
@@ -241,9 +259,12 @@ async function settle(ctx: Context, input: Input, dismiss: boolean) {
     await ctx.repos.projectMeetings.settle({ meetingId: row.meetingId, revision: row.revision, confirmationId: row.confirmationId,
       confirmedBy: current ? 'chat' : 'panel', proofId, workId }, tx);
   };
-  if (dismiss) await ctx.db.withTransaction(commit);
-  else {
+  if (dismiss) {
+    await ctx.verify();
+    await ctx.db.withTransaction(commit);
+  } else {
     if (ctx.authority !== row.authority || ctx.timeZone !== row.instruction.timeZone || !ctx.enabled) throw changed();
+    await ctx.verify();
     if (row.reference) await cited(ctx, row);
     await verifyWrite(ctx, row.target, row.instruction.action);
     await originalTarget(ctx, row.target);

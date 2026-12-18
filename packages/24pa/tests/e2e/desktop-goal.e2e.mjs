@@ -129,8 +129,14 @@ it('S61 同一本地本人会话先问环境、选择接入、修改晨报、两
     await say('原来的接入进度怎么样？',{ action:'desktop_list' });
     expect((await read()).revision).toBe(1);
     const account = await change('goal_preview',{ text:'帮我接入飞书和企微',requestId:randomUUID(),expectedRevision:1 });
-    await say('确认并准备', {action:'desktop_goal',previewId:account.requestId});
-    expect(model.requirements).toHaveLength(decisions+1);
+    expect(await say('Go ahead with what is shown.', {action:'desktop_goal',previewId:account.requestId})).toContain('Confirm and prepare');
+    const awaitingClick = await read();
+    expect(awaitingClick.revision).toBe(1);
+    expect(awaitingClick.items).toEqual(latest.steps);
+    expect(awaitingClick.goalPreview).toEqual(account);
+    await expect(change('goal_save',{ ...account, text:'修改后的其他文字', expectedRevision:1, confirm:true })).rejects.toThrow();
+    await change('goal_save',{ ...account, expectedRevision:1, confirm:true });
+    expect(model.requirements).toHaveLength(decisions+2);
     expect(model.requirements.every(row => !row.tools.length && !row.toolResults.length)).toBe(true);
     const confirmed = await read();
     expect(confirmed.items).toEqual([...latest.steps,...account.steps]);

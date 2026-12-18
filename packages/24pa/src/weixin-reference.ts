@@ -1,16 +1,37 @@
 import { isDeepStrictEqual } from 'node:util';
-import { checkWeixinEntry } from './ontology-worker.js';
+import { checkWeixinEntry } from './routed-authority.js';
 import type { Repos } from './repo/index.js';
 import type { OutboxRow } from './repo/outbox.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';
-import { weixinEventId } from './repo/weixin.js';
 import type { WorkItemRow } from './repo/work.js';
 import type { WorkMandate } from './repo/work-mandate.js';
-import { splitWeixinText, weixinNativeId, type WeixinIdentity } from './weixin-protocol.js';
+import { splitWeixinText, weixinEventId, weixinNativeId, type WeixinIdentity } from './weixin-binding.js';
 
 /** Only explicit work numbers in the owner's current text. An item number
  * in a task list or a platform message number is not a work number. */
 export const weixinWorkIds = (text: string) => [...new Set(text.match(/(?<![A-Za-z0-9_-])pa24-work-[A-Za-z0-9_-]+/gu))];
+
+export const isWeixinStopCommand = (text: string) => /^(?:请)?(?:停止|停下|终止)(?:交办|事项)?\s*[:：]?\s*pa24-work-[a-zA-Z0-9_-]+[。!！]?$/u.test(text.trim());
+
+export function weixinRevocationTarget(text: string): string | undefined {
+  const [id, ...others] = weixinWorkIds(text);
+  if (!id || others.length) return;
+  const command = text.replace(id, '#').replace(/\s+/gu, '');
+  return /^(?:请)?撤回(?:授权#|#(?:的)?授权)[。！!]?$/u.test(command) ? id : undefined;
+}
+
+type InterpretNumberedReply = (system: string, input: string) => Promise<string>;
+
+const NUMBERED_REPLY_INTENT = 'PA24_WEIXIN_NUMBERED_REPLY_V1. Return JSON with kind (supplement or ordinary) and quote (the complete message). Choose supplement only when the owner adds to, corrects or explicitly continues the exact work item identified by workId. Choose ordinary for independent requests, progress or status questions, control requests, mentions, quoted speech or ambiguity. Do not invent a work ID or authorize any action.';
+
+export async function numberedReplyIntent(interpret: InterpretNumberedReply, message: string,
+  work: Pick<WorkItemRow, 'id' | 'title' | 'role'>): Promise<'supplement' | 'ordinary' | 'unconfirmed'> {
+  try {
+    const value = JSON.parse(await interpret(NUMBERED_REPLY_INTENT, JSON.stringify({ message, workId: work.id, title: work.title, role: work.role })));
+    if (value?.quote === message && (value.kind === 'supplement' || value.kind === 'ordinary')) return value.kind;
+  } catch { /* Missing, interrupted or invalid model output cannot select an item. */ }
+  return 'unconfirmed';
+}
 
 export class WeixinReference {
   constructor(private readonly repos: Repos, private readonly workspaceId: string, readonly identity: WeixinIdentity) {}

@@ -66,18 +66,6 @@ export class ReminderRepo {
     return result.rows;
   }
 
-  /** Cancel not-yet-sent occurrences of one rule (source-change path, P19).
-   *  unclaimedOnly (F28): leave rows whose defer window already elapsed —
-   *  they are mid-claim by a dispatcher and cancel through the guarded path. */
-  async cancelPendingOccurrences(ruleId: string, unclaimedOnly = false): Promise<number> {
-    const guard = unclaimedOnly ? ' and (deferred_until is null or deferred_until > now())' : '';
-    const result = await this.db.query(
-      `update pa24.reminder_occurrence set status = 'canceled', updated_at = now() where rule_id = $1 and status = 'pending'${guard}`,
-      [ruleId],
-    );
-    return result.rowCount ?? 0;
-  }
-
   /** Sent/pending occurrence counts for one rule (correction decision, P19). */
   async occurrenceCounts(ruleId: string): Promise<{ sent: number; pending: number; canceled: number } | null> {
     const result = await this.db.query<{ sent: string; pending: string; canceled: string }>(
@@ -169,39 +157,6 @@ export class ReminderRepo {
       retired += 1;
     }
     return retired;
-  }
-
-  /** Idempotent occurrence materialization (unique PK per rule+instant). */
-  async insertOccurrence(row: { id: string; ruleId: string; dueAt: Date; originOccurrenceId?: string }): Promise<boolean> {
-    const result = await this.db.query(
-      `insert into pa24.reminder_occurrence (id, rule_id, due_at, origin_occurrence_id)
-       values ($1,$2,$3,$4) on conflict (id) do nothing`,
-      [row.id, row.ruleId, row.dueAt, row.originOccurrenceId ?? null],
-    );
-    return (result.rowCount ?? 0) > 0;
-  }
-
-  /**
-   * Update an occurrence. When `fromStatus` is given the update is guarded on
-   * that status: terminal/control transitions (sent/skipped/snoozed/canceled)
-   * only apply from pending, so an in-flight dispatch can never overwrite a
-   * cancel/skip that landed first, and vice versa.
-   */
-  async updateOccurrence(
-    id: string,
-    patch: Partial<Pick<ReminderOccurrenceRow, 'status' | 'deferred_until' | 'outbox_dedup_key' | 'last_error'>>,
-    fromStatus?: string,
-  ): Promise<void> {
-    const { sets, values } = updateAssignments(id, patch);
-    if (fromStatus) {
-      values.push(fromStatus);
-      await this.db.query(
-        `update pa24.reminder_occurrence set ${sets.join(', ')} where id = $1 and status = $${values.length}::text`,
-        values,
-      );
-      return;
-    }
-    await this.db.query(`update pa24.reminder_occurrence set ${sets.join(', ')} where id = $1`, values);
   }
 
   async nextPendingOccurrence(ruleId: string): Promise<ReminderOccurrenceRow | null> {

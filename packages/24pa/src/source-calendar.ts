@@ -1,18 +1,13 @@
-import { effectiveSources, selectSource, sourceScopeFingerprint, type LegacySourceConfiguration, type SourceRegistration } from './source-config.js';
-import type { SourceRegistry, SourceTarget } from './source-registry.js';
-import type { SourceProjectionRepo, SourceMembershipRow, SourceObservationQuery, SourceObservation, ObservedSourceItem } from './repo/source-projection.js';
+import { effectiveSources, explicitReadSource, selectSource, sourceScopeFingerprint, type SourceRegistration } from './source-config.js';
+import { readSourceObservation, type SourceReadDeps, type SourceTarget } from './source-registry.js';
+import type { SourceMembershipRow, ObservedSourceItem } from './repo/source-projection.js';
+import type { WorkerActionGuard } from './roles.js';
 import { parseZonedRange } from './util.js';
 import { checkExecution } from './execution-cancellation.js';
-import { businessObservation, capturingBusinessReads, currentBusinessRows, unverifiedBusinessRead } from './business-read-scope.js';
 
 type CalendarRole = 'all' | 'involved' | 'organizer' | 'participant';
-interface SourceCalendarDeps {
-  config(): LegacySourceConfiguration;
-  registry: SourceRegistry;
-  projection(): SourceProjectionRepo;
-  read(target: SourceTarget, query: SourceObservationQuery): Promise<SourceObservation>;
+interface SourceCalendarDeps extends SourceReadDeps {
   object?(target: SourceTarget, eventId: string): Promise<ObservedSourceItem>;
-  gate<T>(key: string, work: () => Promise<T>): Promise<T>;
 }
 
 function roleMatches(row: SourceMembershipRow, role: CalendarRole): boolean {
@@ -32,6 +27,14 @@ export class SourceCalendar {
       state: 'partial', reason: '仅核验单个日程，未核验完整窗口', observedAt: new Date(), items: [item] });
     return item;
   }
+
+  /** The Worker gateway fixes the source and checks its grant before dispatch.
+   * Recheck before returning an observation that may have arrived after revocation. */
+  readonly workQuery = async (args: Record<string, unknown>, _item: unknown, guard?: WorkerActionGuard) => {
+    const page = await this.query(args);
+    await guard?.check();
+    return page;
+  };
 
   /** Preserve the original location for follow-up plans. IDs shared by two
    * platforms or copies require an explicit source before any plan is bound. */
@@ -56,15 +59,8 @@ export class SourceCalendar {
 
   private selected(args: Record<string, unknown>): SourceRegistration[] {
     const config = effectiveSources(this.deps.config());
-    let entries = config.entries.filter(row => row.domain === 'calendar');
-    if (args.sourceId !== undefined || args.company !== undefined || args.project !== undefined) {
-      const { source } = selectSource(config, 'calendar', {
-        ...(args.sourceId !== undefined ? { sourceId: String(args.sourceId) } : {}),
-        ...(args.company !== undefined ? { company: String(args.company) } : {}),
-        ...(args.project !== undefined ? { project: String(args.project) } : {}),
-      }, false);
-      entries = [source];
-    }
+    const selected = explicitReadSource(config, 'calendar', args);
+    let entries = selected ? [selected] : config.entries.filter(row => row.domain === 'calendar');
     if (args.calendarId !== undefined) {
       entries = entries.filter(row => row.resourceId === args.calendarId || (args.calendarId === 'wecom' && row.platform === 'wecom' && row.resourceKind === 'authorized_scope'));
       if (!entries.length) throw new Error('所选日历未登记，请通过来源配置核对；不会查询任意未登记资源。');
@@ -92,43 +88,12 @@ export class SourceCalendar {
     const objects = new Map<string, { row: SourceMembershipRow; locations: ReturnType<SourceCalendar['location']>[]; stale: boolean }>();
     const sources = [];
     for (const source of selected) {
-      checkExecution();
       const stored = snapshot.entries.find(row => row.id === source.id);
-      const scope = { sourceId: source.id, registrationRevision: stored?.revision ?? 0, scopeHash: sourceScopeFingerprint(source) };
-      const captured = capturingBusinessReads();
-      let live: ReturnType<typeof businessObservation>;
-      let failure: string | null = null, refreshed = false;
-      if (refresh && source.enabled) {
-        try {
-          await this.deps.gate(`source-calendar:${source.id}`, async () => {
-            const target = await this.deps.registry.bind('calendar', { sourceId: source.id }, 'read', false, 'observation');
-            checkExecution();
-            if (target.registrationRevision !== scope.registrationRevision || target.scopeHash !== scope.scopeHash) throw new Error('查询期间来源已改变，请重新查询。');
-            const read = await this.deps.read(target, query);
-            await this.deps.projection().observe(target, read);
-            if (captured) {
-              live = businessObservation(target, read);
-              if (!live) failure = read.reason ?? '日程读取失败，未采用旧缓存。';
-            }
-          });
-          refreshed = true;
-        } catch (error) { failure = (error as Error).message; }
-      }
-      if (source.enabled && (!refreshed || failure)) unverifiedBusinessRead();
-      const cache = await this.deps.projection().cached(scope, query);
-      checkExecution();
-      const observation = cache.observation;
-      const current = effectiveSources(this.deps.config()).entries.find(row => row.id === source.id);
-      if (!current || sourceScopeFingerprint(current) !== scope.scopeHash) throw new Error('查询期间来源配置已改变，请重新查询。');
+      const { state: coverage, refreshed, failure, observation, visible, details } =
+        await readSourceObservation(this.deps, source, stored, query, { refresh, check:checkExecution });
       const filter = role ?? source.filter as CalendarRole;
-      const rows = captured ? currentBusinessRows(cache.items, live) : undefined;
-      const visible = rows?.visible ?? cache.items;
       const unknownRoles = visible.filter(row => !row.roles.complete).length;
-      let state = !source.enabled ? 'disabled' : failure ? 'failed'
-        : !refreshed && stored?.evidence?.state === 'failed' ? 'failed'
-        : !refreshed && stored?.evidence?.state !== 'verified' ? 'unverified'
-        : observation?.state ?? 'unverified';
-      if (rows && state === 'complete' && !rows.complete) state = 'partial';
+      let state = coverage;
       if (state === 'complete' && filter !== 'all' && unknownRoles > 0) state = 'partial';
       const fresh = refreshed && state === 'complete';
       let matching = 0;
@@ -142,8 +107,7 @@ export class SourceCalendar {
           if (row.observed_at > existing.row.observed_at) existing.row = row;
         } else objects.set(row.object_id, { row, locations: [location], stale });
       }
-      sources.push({ sourceId: source.id, name: source.name, platform: source.platform, filter, state, fresh, matching, unknownRoles,
-        checkedAt: observation?.observed_at.toISOString() ?? null, lastCompleteAt: observation?.last_complete_at?.toISOString() ?? null,
+      sources.push({ ...details, filter, state, fresh, matching, unknownRoles,
         reason: !source.enabled ? '来源已停用，本次不读取或计入日程' : failure ?? (state === 'failed' && !refreshed ? stored?.evidence?.message : null) ?? observation?.reason
           ?? (unknownRoles > 0 ? `有 ${unknownRoles} 个对象的参与关系未完整核验${filter === 'all' ? '；当前按全部授权可见对象展示' : '，角色筛选可能遗漏结果'}` : state === 'unverified' ? '尚未核验本时间窗口' : null) });
     }

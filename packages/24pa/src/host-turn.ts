@@ -1,4 +1,4 @@
-import type { ContentBlock, PromptRequest, DshContext, DshSession, SessionEvent, SessionHeader } from './host.js';
+import type { ContentBlock, PromptRequest, DshContext, DshSession, RunInput, SessionEvent, SessionHeader } from './host.js';
 
 export class ResumePromptRejected extends Error {}
 
@@ -36,66 +36,120 @@ export function isDelegatedInputSource(source: { kind?: string; senderSessionId?
   return input === 'start' && source?.kind === 'user';
 }
 
+interface DelegatedInput {
+  content?: ContentBlock[];
+  source?: { kind?: string; senderSessionId?: string };
+}
+
+/** Match the persisted native marker together with the session entitled to relay it. */
+export const executionMarker = (executionId: string): string => `[24PA execution: ${executionId}]`;
+
+/** The caller records the execution intent before sending this block as part of the native input. */
+export function workExecutionContent(executionId: string | null | undefined): ContentBlock {
+  if (!executionId) throw new Error('事项缺少持久执行关联。');
+  return { type: 'text', text: executionMarker(executionId) };
+}
+
+export function isWorkExecutionInput(message: DelegatedInput, executionId: string,
+  scope: { input: 'start' | 'followup'; parentSessionId: string }): boolean {
+  return !!message.content?.some(block => block.type === 'text' && block.text === executionMarker(executionId))
+    && isDelegatedInputSource(message.source, scope.input, scope.parentSessionId);
+}
+
+/** A recovery wake sent by the parent carries only the native identifier of an input the host already holds. */
+export const recoverInputMarker = (id: string) => `[24PA recover input: ${id}]`;
+
+export function recoverInputId(message: DelegatedInput, parentSessionId: string): string | null {
+  const body = agentRelayBody(message, parentSessionId);
+  const text = body?.length === 1 && body[0]?.type === 'text' ? body[0].text : undefined;
+  return typeof text === 'string' ? /^\[24PA recover input: ([^\]\r\n]+)\]$/.exec(text)?.[1] ?? null : null;
+}
+
 /** A message the host's context renderers emit into the queue (workspace instructions, runtime context). */
 export function hostContext(message: { source?: { kind?: string } }): boolean {
   return ['agent-instructions', 'runtime-context'].includes(message.source?.kind ?? '');
 }
 
-/** Explicit cancellation is different from a crash or an authorization gate.
- * Keep queue cancellation by identity, allowing an atomic replacement or an
- * internal recovery move to retain the same original input. */
-export function canceledInputIds(session: DshSession, recoveryInputId: (message: any) => string | null = () => null, preserveInputsOnParentAbort: boolean | ((turn: number) => boolean) = false): Set<string> {
-  const canceled = new Set<string>(), explicitlyCanceled = new Set<string>();
-  const recovering = new Set<string>(), queues = new Map<string, any[]>();
-  let turn: number | undefined;
-  for (const event of session.ownEvents()) {
-    if (event.type === 'turn/start') { turn = event.data.turn; explicitlyCanceled.clear(); recovering.clear(); }
-    if (event.type === 'agent/inbox/spliced') {
-      const { target, start, removedCount = 0, inserted = [], outcome } = event.data;
-      const queue = queues.get(target) ?? [], removed = queue.splice(start, removedCount, ...inserted);
-      queues.set(target, queue);
-      if (outcome !== 'canceled' && turn !== undefined) for (const message of removed) {
-        const id = recoveryInputId(message); if (id) recovering.add(id);
-      }
-      if (outcome === 'canceled' && !inserted.length) for (const message of removed) if (!recovering.has(message.id)) {
+/** Replay one session snapshot. Queue acceptance, cancellation, and model adoption
+ * are independent facts. This projection lives only for the caller's operation. */
+export function inputEvidence(events: readonly SessionEvent[], options: {
+  recoveryInputId?: (message: any) => string | null;
+  preserveInputsOnParentAbort?: boolean | ((turn: number) => boolean);
+  includeAdoption?: boolean;
+} = {}) {
+  const { recoveryInputId = () => null, preserveInputsOnParentAbort = false, includeAdoption = true } = options;
+  const canceled = new Set<string>(), explicit = new Set<string>(), recovering = new Set<string>();
+  const userMessages = new Set<string>(), endedOrStarted = new Set<number>(), modelInput = new Set<number>();
+  const turnInputs = new Map<number, Set<string>>();
+  visitInputs(events, {
+    consumed(turn, message) {
+      if (typeof message?.id !== 'string') return;
+      let ids = turnInputs.get(turn);
+      if (!ids) turnInputs.set(turn, ids = new Set());
+      ids.add(message.id);
+    },
+    removed(message, outcome, replacing, open) {
+      if (outcome !== 'canceled' && open !== undefined) {
+        const id = recoveryInputId(message);
+        if (id) recovering.add(id);
+      } else if (outcome === 'canceled' && !replacing && !recovering.has(message.id)) {
         const id = recoveryInputId(message) ?? message.id;
-        canceled.add(id); explicitlyCanceled.add(id);
+        canceled.add(id);
+        explicit.add(id);
       }
-    }
-    if (event.type === 'turn/end') {
-      const reason = event.data.reason;
-      const consumed = new Set([...consumedTurn(session, event.data.turn).messageIds, ...recovering]);
-      const preserved = reason?.reason?.kind === 'disposed' || (reason?.reason?.kind === 'parent'
-        && (typeof preserveInputsOnParentAbort === 'function' ? preserveInputsOnParentAbort(event.data.turn) : preserveInputsOnParentAbort));
-      if (reason?.kind === 'aborted' && preserved) {
-        for (const id of consumed) if (!explicitlyCanceled.has(id)) canceled.delete(id);
-      } else if (reason?.kind === 'aborted' && ['user', 'parent', 'legacy'].includes(reason.reason?.kind)) {
-        for (const id of consumed) canceled.add(id);
+    },
+    event({ type, data }, open) {
+      if (type === 'turn/start') {
+        explicit.clear();
+        recovering.clear();
       }
-      turn = undefined; recovering.clear(); explicitlyCanceled.clear();
-    }
+      if (includeAdoption) {
+        if (type === 'user/message') userMessages.add(data.id);
+        if (open !== undefined && (type === 'user/message' || type === 'assistant/message' || type === 'assistant/attempt')) modelInput.add(open);
+        if (type === 'step/start' || type === 'turn/end') endedOrStarted.add(data.turn);
+      }
+      if (type !== 'turn/end') return;
+      const cause = data.reason?.reason?.kind;
+      if (data.reason?.kind === 'aborted' && ['disposed', 'user', 'parent', 'legacy'].includes(cause)) {
+        const preserved = cause === 'disposed' || (cause === 'parent' && (typeof preserveInputsOnParentAbort === 'function'
+          ? preserveInputsOnParentAbort(data.turn) : preserveInputsOnParentAbort));
+        for (const ids of [turnInputs.get(data.turn), recovering]) {
+          for (const id of ids ?? []) {
+            if (!preserved) canceled.add(id);
+            else if (!explicit.has(id)) canceled.delete(id);
+          }
+        }
+      }
+      // Cancellation-only callers keep no consumed inputs from finished turns.
+      if (!includeAdoption) turnInputs.delete(data.turn);
+      recovering.clear();
+      explicit.clear();
+    },
+  });
+  const taken = new Set<string>();
+  if (includeAdoption) for (const [turn, ids] of turnInputs) {
+    if (endedOrStarted.has(turn) && modelInput.has(turn)) for (const id of ids) if (userMessages.has(id)) taken.add(id);
   }
-  return canceled;
+  return { canceled, taken };
+}
+
+/** Explicit cancellation includes turn aborts and queue removals. An atomic replacement can keep an input. */
+export function canceledInputIds(session: DshSession, recoveryInputId?: (message: any) => string | null, preserveInputsOnParentAbort?: boolean | ((turn: number) => boolean)): Set<string> {
+  return inputEvidence(session.ownEvents(), { recoveryInputId, preserveInputsOnParentAbort, includeAdoption: false }).canceled;
 }
 
 /** The host remembers even a request it has already taken. Reusing that id would acknowledge it
  * without starting a turn. A request still queued, on the other hand, needs only its reply tracking. */
 export function leadRequests(session: DshSession): Map<string, 'queued' | 'taken' | 'canceled'> {
   const requests = new Map<string, 'queued' | 'taken' | 'canceled'>();
-  const queues = new Map<string, any[]>();
   const remember = (message: any, state: 'queued' | 'taken' | 'canceled') => {
     const id = message.source?.rpcId;
     if (typeof id === 'string') requests.set(id, state);
   };
-  for (const event of session.ownEvents()) {
-    if (event.type === 'user/message') remember(event.data, 'taken');
-    if (event.type !== 'agent/inbox/spliced') continue;
-    const { target, start, removedCount = 0, inserted = [], outcome } = event.data;
-    const queue = queues.get(target) ?? [];
-    const removed = queue.splice(start, removedCount, ...inserted);
-    for (const message of removed) remember(message, outcome === 'canceled' ? 'canceled' : 'taken');
-    queues.set(target, queue);
-  }
+  const queues = visitInputs(session.ownEvents(), {
+    event(event) { if (event.type === 'user/message') remember(event.data, 'taken'); },
+    removed(message, outcome) { remember(message, outcome === 'canceled' ? 'canceled' : 'taken'); },
+  });
   for (const queue of queues.values()) for (const message of queue) remember(message, 'queued');
   return requests;
 }
@@ -139,22 +193,48 @@ export async function readHostSession(ctx: DshContext, sessionId: string): Promi
       const events = live.ownEvents().slice();
       return { id: live.id, header: live.header, ownEvents: () => events };
     } catch (error) {
-      // Closing a write handle drains it, even while the session stays live. Only a retired session falls back to the store.
-      const closed = error instanceof Error && error.name === 'SessionHandleClosedError';
-      const retired = error instanceof Error && ctx.sessions.get?.(sessionId) !== live
-        && error.message === `session "${sessionId}" is not live in this store`;
-      if (!closed && !retired) throw error;
+      if (!canReadDrainedSession(ctx, live, sessionId, error)) throw error;
     }
   }
-  const store = ctx.get('sessionPersistence') as { open(id: string, mode: 'read'): Promise<{ header: SessionHeader & { id: string }; inheritedEventCount: number; read(start: number): Promise<{ events: SessionEvent[] }>; close(): Promise<void> }> } | null;
-  if (!store?.open) throw new Error('宿主未提供可核验的持久会话历史。');
-  let handle: Awaited<ReturnType<typeof store.open>> | undefined;
+  return readColdHostSession(ctx, sessionId, '宿主未提供可核验的持久会话历史。');
+}
+
+/** Closing a write handle drains it even while the session is still registered as live. */
+export function canReadDrainedSession(ctx: DshContext, live: DshSession, id: string, error: unknown): boolean {
+  return error instanceof Error && (error.name === 'SessionHandleClosedError'
+    || (error.message === `session "${id}" is not live in this store` && ctx.sessions.get?.(id) !== live));
+}
+
+type ReadHandle = { header: SessionHeader & { id: string }; inheritedEventCount: number;
+  read(start: number): Promise<{ events: SessionEvent[] }>; close(): Promise<void> };
+
+/** Read only this session's events. Keep store availability, read errors and close failures distinct. */
+export async function readPersistedSession(ctx: DshContext, id: string): Promise<{ session: DshSession } | { error: unknown } | null> {
+  const store = ctx.get('sessionPersistence') as { open?(id: string, mode: 'read'): Promise<ReadHandle> } | null;
+  if (!store?.open) return null;
+  let handle: ReadHandle | undefined;
   try {
-    handle = await store.open(sessionId, 'read');
+    handle = await store.open(id, 'read');
     const { events } = await handle.read(0), own = events.slice(handle.inheritedEventCount);
-    return { id: handle.header.id, header: handle.header, ownEvents: () => own };
-  } catch (error) { if ((error as Error).name === 'SessionPersistenceNotFoundError') return null; throw error; }
+    return { session: { id: handle.header.id, header: handle.header, ownEvents: () => own } };
+  } catch (error) { return { error }; }
   finally { await handle?.close(); }
+}
+
+export async function readColdHostSession(ctx: DshContext, id: string, unavailable: string): Promise<DshSession | null> {
+  const persisted = await readPersistedSession(ctx, id);
+  if (!persisted) throw new Error(unavailable);
+  if ('session' in persisted) return persisted.session;
+  if ((persisted.error as Error)?.name === 'SessionPersistenceNotFoundError') return null;
+  throw persisted.error;
+}
+
+/** The receipt is the inbox insertion. Callers reading older execution evidence can also inspect user/message. */
+export function* admittedInputs(events: readonly SessionEvent[], includeUserMessages = false): Generator<RunInput> {
+  for (const event of events) {
+    if (event.type === 'agent/inbox/spliced') yield* event.data.inserted ?? [];
+    if (includeUserMessages && event.type === 'user/message') yield event.data as RunInput;
+  }
 }
 
 /** A claimed inbox item can be rejected before it reaches the model history. */
@@ -173,7 +253,7 @@ export function turnHasModelInput(session: DshSession, turn: number): boolean {
  * user/message is additional evidence for injected/steered model-visible input. */
 export function consumedTurn(session: DshSession, turn: number): { messageIds: Set<string>; requestIds: Set<string> } {
   const messageIds = new Set<string>(), requestIds = new Set<string>();
-  visitInputs(session, { consumed(open, message) {
+  visitInputs(session.ownEvents(), { consumed(open, message) {
     if (open !== turn) return;
     if (typeof message?.id === 'string') messageIds.add(message.id);
     if (typeof message?.source?.rpcId === 'string') requestIds.add(message.source.rpcId);
@@ -187,7 +267,7 @@ export function requestHistory(session: DshSession, requestId: string) {
   const turns = new Set<number>(), ids = new Set<string>();
   let missingId = false;
   const matches = (message: any) => message?.source?.kind === 'user' && message.source.rpcId === requestId;
-  const queues = visitInputs(session, {
+  const queues = visitInputs(session.ownEvents(), {
     admitted(message) {
       if (!matches(message)) return;
       if (typeof message.id === 'string' && message.id.trim()) ids.add(message.id);
@@ -198,21 +278,25 @@ export function requestHistory(session: DshSession, requestId: string) {
   return { turns, ids, missingId, queued: [...queues.values()].some(queue => queue.some(matches)) };
 }
 
-function visitInputs(session: DshSession, visitor: {
+function visitInputs(events: readonly SessionEvent[], visitor: {
+  event?(event: SessionEvent, turn?: number): void;
   admitted?(message: any): void;
-  consumed(turn: number, message: any): void;
+  removed?(message: any, outcome: unknown, replacing: boolean, turn?: number): void;
+  consumed?(turn: number, message: any): void;
   through?: number;
 }) {
   const queues = new Map<string, any[]>();
   let open: number | undefined;
-  const consume = (message: any) => { if (open !== undefined) visitor.consumed(open, message); };
-  for (const event of session.ownEvents()) {
+  const consume = (message: any) => { if (open !== undefined) visitor.consumed?.(open, message); };
+  for (const event of events) {
     if (event.type === 'turn/start') open = event.data.turn;
+    visitor.event?.(event, open);
     if (event.type === 'agent/inbox/spliced') {
       const { target, start, removedCount = 0, inserted = [], outcome } = event.data;
       const queue = queues.get(target) ?? [];
       const removed = queue.splice(start, removedCount, ...inserted);
       queues.set(target, queue);
+      if (visitor.removed) for (const message of removed) visitor.removed(message, outcome, inserted.length > 0, open);
       if (visitor.admitted) inserted.forEach(visitor.admitted);
       if (outcome !== 'canceled' && !inserted.length) removed.forEach(consume);
     }

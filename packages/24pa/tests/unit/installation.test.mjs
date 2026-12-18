@@ -64,7 +64,7 @@ it('同一进程从缺件、补装、等待加载到启用，预检和接入页�
   await rt.startWorkspace(rt.snapshot().setupToken);
   const binding = rt.snapshot().workspaceBinding;
   await expect(rt.installationStatus.read(null)).rejects.toThrow(/切换/);
-  expect((await rt.applicationLinks(binding)).components).toEqual(loaded.components);
+  expect((await rt.applicationAccess.list(binding)).components).toEqual(loaded.components);
   await chmod(executable, 0o644);
   expect((await read()).components.wecom).toMatchObject({ state: 'broken', cli: 'missing' });
   entries = [];

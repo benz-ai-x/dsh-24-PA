@@ -27,7 +27,7 @@ const host = {
   sessionController: { prompt: async input => { sends.push(input); return { accepted: true }; } },
 };
 function service() {
-  return new ModelBudgets({ host: () => host, detached: fn => fn(), activate() {},
+  return new ModelBudgets({ executions: { run: work => work() }, host: () => host, detached: fn => fn(), activate() {},
     context: () => ({ path, repos, config, binding: 'fixture', timeZone: 'Asia/Shanghai', maxWorkers: 1 }) });
 }
 async function open() {

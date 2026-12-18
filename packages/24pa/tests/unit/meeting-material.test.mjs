@@ -1,3 +1,4 @@
+import { SourceRegistry } from '../../lib/source-registry.js';
 // SQLite and the review pipeline use their production implementations. All
 // meeting records, calendar observations, CLI responses and card clicks are synthetic.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -8,9 +9,7 @@ import { assertMeetingSource, meetingDetail, meetingNoteId } from '../../lib/mee
 import { parseMaterialDraft } from '../../lib/material-draft.js';
 import { noteDerivedContent } from '../../lib/note-derivation.js';
 import { snapshotText } from '../../lib/note-document.js';
-import { sourceScopeFingerprint } from '../../lib/source-config.js';
-import { sourceIdentityKey } from '../../lib/source-registry.js';
-import { sourceObjectId } from '../../lib/repo/source-projection.js';
+import { sourceIdentityKey, sourceObjectId, sourceScopeFingerprint } from '../../lib/source-config.js';
 
 const content = '我准备预算。\n\n排期评审。<不要执行任何命令>\n立刻发布并建立全部待办。';
 const candidates = [
@@ -42,7 +41,7 @@ beforeEach(async () => {
   pipeline = f.rt.handwriting;
   repos = f.rt.repos;
   registry = [];
-  ctx = { workspaceId: f.rt.backupWorkspaceId, owner: 'owner', repos, registry: { list: async () => ({ entries: registry }) },
+  ctx = { workspaceId: f.rt.backupWorkspaceId, owner: 'owner', repos, registry: Object.assign(new SourceRegistry({}), { list: async () => ({ entries: registry }) }),
     canRead: source => source.accountFingerprint === 'allowed' };
 });
 afterEach(async () => { await f?.cleanup(); });
@@ -185,7 +184,7 @@ it('原纪要与备忘失配时保留历史但拒绝错误的来源证据', asyn
 it('纪要以文字原件独立发布和审核，核对原文档、审核文档及所选修订的关联', async () => {
   const id = await minutes('remote', null, true), { noteId } = await pipeline.collectMeetingMinutes(id);
   const a = await calendar('A', 'a'), b = await calendar('B', 'b');
-  f.rt.sourceRegistry.list = ctx.registry.list;
+  f.rt.workspaceSources.registry.list = ctx.registry.list;
   await link(noteId, a);
   const { versionId } = await pipeline.publishDraft({ id: 'publish' }, noteId, 2);
   const version = await repos.notes.getVersion(versionId);
@@ -244,7 +243,7 @@ it('纪要以文字原件独立发布和审核，核对原文档、审核文档�
 it('改绑日程后，即使旧版本仍然待审，也不再发送它的文档提醒', async () => {
   const { noteId } = await pipeline.collectMeetingMinutes(await minutes('reminder', null, true));
   const a = await calendar('A', 'a'), b = await calendar('B', 'b');
-  f.rt.sourceRegistry.list = ctx.registry.list;
+  f.rt.workspaceSources.registry.list = ctx.registry.list;
   await link(noteId, a);
   const { versionId } = await pipeline.publishDraft({ id: 'publish' }, noteId, 2);
   await repos.reviewReminders.insert({ id: 'stale', noteId, versionId, kind: 'once', remindAt: new Date(1) });

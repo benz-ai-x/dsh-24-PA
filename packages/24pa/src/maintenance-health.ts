@@ -1,7 +1,7 @@
-import type { AccessDiagnostics } from './feishu.js';
+import { inspectAccess, type AccessDiagnostics } from './feishu.js';
 import type { WecomDiagnostics } from './wecom-channels.js';
-import { WECOM_MODE_COVERAGE, type ConnectionHealth, type HealthScope } from './connection-health.js';
-import type { HealthEvidence, HealthState } from './repo/health.js';
+import { hashConnectionVersion, WECOM_MODE_COVERAGE, type ConnectionHealth, type ConnectionVersionInput, type HealthScope } from './connection-health.js';
+import type { HealthEvidence, HealthIdentityRow, HealthRepo, HealthState } from './repo/health.js';
 import type { Repos } from './repo/index.js';
 import type { PaDb } from './db.js';
 import { QWENNOTE_TOOL_PREFIX, type PaConfig } from './config.js';
@@ -13,12 +13,14 @@ import { usesWecomCli } from './source-config.js';
 import { appEvidence } from './application-links.js';
 import { readAccess } from './read-access.js';
 import { qwennoteChannelState } from './local-tool-access.js';
-import { readiness, type ReadinessInput, type ReadinessItem } from './readiness.js';
+import { readiness, resolveVersions, type ReadinessInput, type ReadinessItem } from './readiness.js';
 import type { InstallationStatus } from './installation.js';
 import type { MemoryStore } from './memory.js';
 import type { SkillManagement } from './skill-management.js';
 import type { TtsReadiness } from './tts.js';
 import type { WorkspaceExecution } from './workspace-execution.js';
+import type { SecretKey } from './secrets.js';
+import type { CliLocation, CliUnavailableError } from './cli-source.js';
 
 type Components = Awaited<ReturnType<InstallationStatus['components']>>;
 type LocalEvidence = Omit<HealthEvidence, 'scope' | 'checkedAt' | 'configVersion'>;
@@ -289,5 +291,104 @@ async function qwennoteTokenCache(): Promise<{ exists: boolean; updatedAt: Date 
     return { exists: true, updatedAt: latest };
   } catch {
     return { exists: false, updatedAt: null };
+  }
+}
+
+
+interface ConnectionDiagnosticsDeps {
+  executions: Pick<WorkspaceExecution, 'run'>;
+  transition<T>(change: () => Promise<T>): Promise<T>;
+  context(): { workspace: { statePath: string } | null; config: PaConfig | null; sourceHash: string };
+  repo(): HealthRepo;
+  health(): Pick<ConnectionHealth, 'check'>;
+  assertBinding(binding: unknown): void;
+  versionInput(): ConnectionVersionInput;
+  findLark(): CliLocation | CliUnavailableError;
+  secret(key: SecretKey): string;
+  feishuBindingMatches(appId: string, tenantKey: string): Promise<boolean>;
+  wecom(): Promise<WecomDiagnostics>;
+  status(): { transport: unknown; wecom: WecomDiagnostics | null };
+  visionRoute(): ReturnType<MaintenanceHealth['visionRoute']>;
+  changed(): void;
+  accepted(row: HealthIdentityRow): void;
+}
+
+export class ConnectionDiagnostics {
+  private checking: Promise<AccessDiagnostics> | null = null;
+  private result: AccessDiagnostics | null = null;
+
+  get diagnostics() { return this.result; }
+  forgetFeishu(): void { this.result = null; }
+
+  constructor(private readonly deps: ConnectionDiagnosticsDeps) {}
+
+  version(): string { return hashConnectionVersion(this.deps.versionInput(), resolveVersions()); }
+
+  read() {
+    return { ...this.deps.status(), diagnostics: this.result, visionRoute: this.deps.visionRoute() };
+  }
+
+  async acceptWecomIdentity(input: Record<string, unknown>): Promise<unknown> {
+    return this.deps.transition(async () => {
+      this.deps.assertBinding(input.workspaceBinding);
+      if (input.confirm !== true || input.configVersion !== this.version()) throw new Error('需核对当前配置与身份后明确确认。');
+      const impacts = await this.deps.repo().impacts();
+      if (impacts.work || impacts.outbox || impacts.reviews) throw new Error(`仍有交办 ${impacts.work} 项、待发/未知 ${impacts.outbox} 条、待审 ${impacts.reviews} 份，请先核对原归属；未切换机器人绑定。`);
+      const identity = input.identity as { ownerId?: unknown; authority?: unknown };
+      if (!identity || typeof identity.ownerId !== 'string' || typeof identity.authority !== 'string') throw new Error('缺少核验得到的真人与机器人标识。');
+      const row = await this.deps.repo().acceptIdentity('wecom', { ownerId: identity.ownerId, authority: identity.authority });
+      this.deps.accepted(row);
+      return { identity: row, message: '已确认新的企微绑定；旧来源和计划未迁移，请按原归属逐项重新登记与核验。' };
+    });
+  }
+
+  async verifyFeishu(): Promise<AccessDiagnostics> {
+    return this.deps.executions.run(async () => {
+      const result = await this.probeFeishu();
+      await this.deps.health().check(['feishu'], { feishu: result });
+      return result;
+    });
+  }
+
+  async probeFeishu(): Promise<AccessDiagnostics> {
+    return this.deps.executions.run(async () => {
+      if (this.checking) return this.checking;
+      const { workspace, config, sourceHash } = this.deps.context();
+      if (!workspace || !config) throw new Error('尚未绑定工作区。');
+      // The check starts from the lookup's own answer: the same sentence as readiness when the lark-cli cannot run.
+      const cli: CliLocation | CliUnavailableError = this.deps.findLark();
+      // F36: 报错脱敏覆盖密钥库来源的真实值（env 值 safeError 自行读）。
+      const extraSecrets = [this.deps.secret('feishuAppId'), this.deps.secret('feishuAppSecret')].filter(Boolean);
+      const run = (this.checking = inspectAccess(config, cli, { path: workspace.statePath, sourceHash }, extraSecrets, this.deps.secret('feishuAppId'),
+        this.deps.feishuBindingMatches)
+        .then(async result => {
+          if (this.deps.context().workspace === workspace) {
+            this.result = result;
+            this.deps.changed();
+            if (typeof result.auth.openId === 'string' && typeof result.auth.appId === 'string') {
+              const identity = { ownerId: result.auth.openId, authority: `app:${result.auth.appId}:tenant:${result.auth.tenantKey ?? 'unverified'}` };
+              const observed = await this.deps.repo().observeIdentity('feishu', identity);
+              // Feishu's expected binding is explicitly held in configuration.
+              // A matching configured identity may be accepted; a foreign
+              // profile never silently rewrites the configured owner or app.
+              if (observed.changed && result.auth.state === 'ok') await this.deps.repo().acceptIdentity('feishu', identity);
+            }
+          }
+          return result;
+        })
+        .finally(() => {
+          this.checking = null;
+        }));
+      return run;
+    });
+  }
+
+  verifyWecom(): Promise<WecomDiagnostics> {
+    return this.deps.executions.run(async () => {
+      const result = await this.deps.wecom();
+      await this.deps.health().check(['wecom'], { wecom: result });
+      this.deps.changed();
+      return result;
+    });
   }
 }

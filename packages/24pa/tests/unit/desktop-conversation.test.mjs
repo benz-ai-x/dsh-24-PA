@@ -13,15 +13,17 @@ import { workspaceLedgerIdentity } from '../../lib/ledger-identity.js';
 import { SqliteDb } from '../../lib/sqlite.js';
 
 let root, scope, desk;
-const respond = output => { desk = new DesktopConversation(understandWith(async () => JSON.stringify(output))); };
+const respond = output => { desk = new DesktopConversation((text, options) => text === '按这个来'
+  ? understand(text, options) : understandWith(async () => JSON.stringify(output))(text, options)); };
 const say = (text, args, id = randomUUID()) => desk.run(scope, args, { id, text });
 const speak = async (key, id) => {
   const result = await say(...journey[key], id);
   if (key !== 'prepare' || result.repeated) return result;
-  return say('确认并准备', { action:'desktop_goal', previewId:result.previewId });
+  return saveGoal(result);
 };
 const panel = (state, op, args = {}) => desk.run(scope, { op, expectedRevision: state.revision, requestId: randomUUID(), ...args });
 const read = () => desk.read(scope);
+const saveGoal = async preview => panel(await read(), 'goal_save', { ...(preview.goalPreview ?? preview), confirm:true });
 const meetings = state => state.items.filter(i => i.kind === 'event');
 const notes = state => state.items.filter(i => i.kind === 'note');
 const list = () => say('为什么要授权飞书？不连企微会怎样？', { action: 'desktop_list' });
@@ -92,7 +94,10 @@ it('混合交办由结构化范围和本人业务片段共同预览。草稿变�
   await expect(panel(initial, 'goal_save', { ...first.goalPreview, confirm:true })).rejects.toThrow(/变化/);
   await expect(say('确认并准备', { action:'desktop_goal', previewId:newer.previewId }, 'revision')).rejects.toThrow(/变化/);
   expect((await read()).items).toEqual([]);
-  const { state } = await confirm(newer.previewId);
+  const prompted = await confirm(newer.previewId);
+  expect(prompted).toMatchObject({ goalPreview:newer.goalPreview, needsConfirmation:true, external:false });
+  expect(prompted.state.items).toEqual([]);
+  const { state } = await saveGoal(prompted);
   expect(state.items).toEqual(newer.steps);
   expect(state.history).toHaveLength(1);
   await panel(state, 'undo', { stepId:state.undo.id, confirm:true });
@@ -145,7 +150,9 @@ it('混合交办按各自原话校验，拒绝同步不阻止独立查询和本�
   const preview = await say(text,args);
   expect(preview.steps.map(step => step.kind)).toEqual(['goal','note']);
   expect((await read()).items).toHaveLength(0);
-  const saved = await say('确认并准备',{action:'desktop_goal',previewId:preview.previewId});
+  const proposal = await say('按这个来',{action:'desktop_goal',previewId:preview.previewId});
+  expect(proposal.state.items).toEqual([]);
+  const saved = await saveGoal(proposal);
   expect(saved.state.items).toEqual(preview.steps);
   expect(saved.state.items.some(item => item.target)).toBe(false);
   respond({...request, negated:['不要记录买米'], drafts:[{...request.drafts[0],quote:'不要记录买米'}]});
@@ -607,7 +614,9 @@ it('工作区预览在原生会话继续，模型参数不能确认，换身份�
   await say('我再想想', { ...goal, previewId:d.requestId, confirm:true });
   expect((await read()).items).toEqual([]);
   const confirmation = { ...goal, previewId:d.requestId };
-  const confirmed = await say('确认并准备', confirmation, 'same-proof');
+  const suggestion = await say('确认并准备', confirmation, 'same-proof');
+  expect(suggestion.state.items).toEqual([]);
+  const confirmed = await saveGoal(suggestion);
   expect(confirmed.state.items).toEqual(d.steps);
   expect((await say('确认并准备', confirmation, 'same-proof')).repeated).toBe(true);
   await expect(save(d)).rejects.toThrow();
@@ -640,10 +649,13 @@ it('同一输入重复预览复用结果，取消后重新核对，旧确认不�
   const next = await panel(initial,'goal_preview',args);
   expect(next.requestId).not.toBe(first.requestId);
   await expect(panel(initial,'goal_save',{...first,confirm:true})).rejects.toThrow();
-  await expect(say('确认并准备',{action:'desktop_goal'})).rejects.toThrow();
-  await say('确认并准备',{action:'desktop_goal',previewId:next.requestId});
+  const suggestion = await say('按这个来',{action:'desktop_goal'},'same-preview-agreement');
+  expect(suggestion.goalPreview.requestId).toBe(next.requestId);
+  expect(await say('按这个来',{action:'desktop_goal',previewId:next.requestId},'same-preview-agreement')).toEqual(suggestion);
+  expect((await read()).items).toEqual([]);
+  await saveGoal(suggestion);
   expect((await read()).items).toEqual(next.steps);
-  expect(calls).toBe(2);
+  expect(calls).toBe(3);
 });
 
 it('修改时模型失败，旧范围失效。重试与独立读取共用同一条本人输入', async () => {
@@ -671,7 +683,7 @@ it.each([
   ['明天开会，后天那次取消', 'tomorrow', '明天', '后天', '2026-12-16'],
 ])('日期改口依照结构化的最终选择，后续会议承接日期而独立待办无截止 %s', (quote, day, dayQuote, old, expected) => {
   const message = { id: randomUUID(), text: quote + '，然后讨论，再记个待办买米' };
-  const items = prepareDrafts([], message, [
+  const items = prepareDrafts(message, [
     { kind: 'event', title: '开会', quote, day, dayQuote, supersededDays: [old] },
     { kind: 'event', title: '讨论', quote: '然后讨论' },
     { kind: 'todo', title: '买米', quote: '再记个待办买米' },
@@ -686,7 +698,7 @@ it.each([
   ['America/New_York', '2026-11-01T04:15:00Z', '2026-11-02'],
 ])('跨午夜或夏令时变更以工作区当地日期核对改口 %s %s', (zone, instant, expected) => {
   const quote = '后天改为明天 23:45 开会';
-  const [event] = prepareDrafts([], { id: randomUUID(), text: quote }, [
+  const [event] = prepareDrafts({ id: randomUUID(), text: quote }, [
     { kind: 'event', title: '开会', quote, day: 'tomorrow', dayQuote: '明天', supersededDays: ['后天'], time: '23:45' },
   ], localDay(zone, new Date(instant)), 45);
   expect(event.date).toBe(expected);
@@ -695,19 +707,19 @@ it.each([
 
 it('核对本地日期与最终选中的日期原话，待办标题中的日期不生成截止日', () => {
   const quote = '12月17日改到12月16日开会';
-  const event = day => prepareDrafts([], { id: randomUUID(), text: quote }, [
+  const event = day => prepareDrafts({ id: randomUUID(), text: quote }, [
     { kind: 'event', title: '开会', quote, day, dayQuote: '12月16日', supersededDays: ['12月17日'] },
   ], '2026-12-15');
   for (const patch of [{ day: '2026-12-17' },
     { day: '2026-02-16', dayQuote: '2月16日', supersededDays: ['12月17日'] }]) {
-    expect(() => prepareDrafts([], { id: randomUUID(), text: quote }, [
+    expect(() => prepareDrafts({ id: randomUUID(), text: quote }, [
       { kind: 'event', title: '开会', quote, ...patch },
     ], '2026-12-15')).toThrow(/最终采用/);
   }
   expect(() => event('2026-12-17')).toThrow(/最终采用/);
   expect(event('2026-12-16')[0].date).toBe('2026-12-16');
   const title = '整理2026-12-12会议记录', text = '记个待办：' + title;
-  expect(prepareDrafts([], { id: randomUUID(), text }, [
+  expect(prepareDrafts({ id: randomUUID(), text }, [
     { kind: 'todo', title, quote: text },
   ], '2026-12-15')[0].date).toBeUndefined();
 });
@@ -883,7 +895,7 @@ it.each([true,false])('多项混合改稿须核对原项，保留其余内容和
   const revise = say(edit,prepare);
   if (named) {
     const revised = await revise;
-    const saved = await say('确认并准备',{action:'desktop_goal',previewId:revised.previewId});
+    const saved = await saveGoal(revised);
     expect(saved.state.items.map(item => item.title)).toEqual(['飞书','买油','报销']);
     expect(saved.state.items[2]).toEqual(before.steps[2]);
   } else {

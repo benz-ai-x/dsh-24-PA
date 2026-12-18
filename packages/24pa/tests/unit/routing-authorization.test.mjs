@@ -83,9 +83,9 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
       return role.actions.calendar_query(args, item, runtime, guard);
     });
     f.rt.roles.register({ ...role, actions: { ...role.actions, calendar_query: extension } });
-    await f.rt.work({ action: 'calendar_query', ...WINDOW, sourceId: PERSONAL.id }, worker);
+    await f.rt.workerActions.run({ action: 'calendar_query', ...WINDOW, sourceId: PERSONAL.id }, worker);
     expect(extension).not.toHaveBeenCalled();
-    const result = await f.rt.work({ action: 'calendar_query', ...WINDOW }, worker);
+    const result = await f.rt.workerActions.run({ action: 'calendar_query', ...WINDOW }, worker);
     expect(extension).toHaveBeenCalledTimes(1);
     expect(summaries(result)).toEqual(['团队周会']);
     expect(await reads(f)).toEqual(['cal_team']);
@@ -93,7 +93,7 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
 
   it('执行者发起未指定来源的查询：只读获准的来源，答复含其日程；另一来源读 0 次', async () => {
     const { f, worker } = await queryItem({ targets: { calendar: 'cal-team' } });
-    const answer = await f.rt.work({ action: 'calendar_query', ...WINDOW }, worker);
+    const answer = await f.rt.workerActions.run({ action: 'calendar_query', ...WINDOW }, worker);
     expect(await reads(f)).toEqual(['cal_team']);
     expect(answer.sources.map(source => source.sourceId)).toEqual(['cal-team']);
     expect(answer.fresh).toBe(true);
@@ -103,10 +103,10 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
   it('附带采纳核对的独立查询仍按指定日历运行，不能读取规划或写日程', async () => {
     const { f, worker } = await accepted({ message: '今天最重要的三件事完成了吗？另外' + A,
       items: [QUERY], decision: { targets: { calendar: 'cal-team' } } });
-    expect(summaries(await f.rt.work({ action: 'calendar_query', ...WINDOW }, worker))).toEqual(['团队周会']);
+    expect(summaries(await f.rt.workerActions.run({ action: 'calendar_query', ...WINDOW }, worker))).toEqual(['团队周会']);
     for (const args of [{ action: 'calendar_query', ...WINDOW, sourceId: PERSONAL.id },
       { action: 'calendar_create', ...CREATE }, { action: 'planning_context' }]) {
-      expect(await f.rt.work(args, worker)).toMatchObject({ status: 'rejected', businessExecuted: false });
+      expect(await f.rt.workerActions.run(args, worker)).toMatchObject({ status: 'rejected', businessExecuted: false });
     }
     expect(await reads(f)).toEqual(['cal_team']);
     expect(await writes(f)).toEqual([]);
@@ -140,7 +140,7 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
     await ownerMessage(f, EVENT_E, '今天最重要的三件事完成了吗？另外' + quote);
     const workId = await acceptMixedLookup(f, quote, tool, LINE_A);
     await until(() => f.launches() === 1, 'calendar worker');
-    const ask = sourceId => f.rt.work({ action: 'calendar_query', ...WINDOW, sourceId }, f.agents.get(workId));
+    const ask = sourceId => f.rt.workerActions.run({ action: 'calendar_query', ...WINDOW, sourceId }, f.agents.get(workId));
     expect(await ask(PERSONAL.id)).toMatchObject({ status: 'rejected', businessExecuted: false });
     expect(summaries(await ask())).toEqual(['团队周会']);
     expect(await reads(f)).toEqual(['cal_team']);
@@ -268,14 +268,14 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
 
   it('指明了获准的来源：照原请求放行', async () => {
     const { f, worker } = await queryItem({ targets: { calendar: 'cal-team' } });
-    const answer = await f.rt.work({ action: 'calendar_query', ...WINDOW, sourceId: 'cal-team' }, worker);
+    const answer = await f.rt.workerActions.run({ action: 'calendar_query', ...WINDOW, sourceId: 'cal-team' }, worker);
     expect(summaries(answer)).toEqual(['团队周会']);
     expect(await reads(f)).toEqual(['cal_team']);
   });
 
   it('指明了另一个登记的来源：拒绝并记录，处理器不运行', async () => {
     const { f, workId, worker } = await queryItem({ targets: { calendar: 'cal-team' } });
-    const answer = await f.rt.work({ action: 'calendar_query', ...WINDOW, sourceId: 'cal-personal' }, worker);
+    const answer = await f.rt.workerActions.run({ action: 'calendar_query', ...WINDOW, sourceId: 'cal-personal' }, worker);
     expect(answer).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'calendar_query' });
     expect(answer.reason).toContain('个人日历');
     expect(answer.reason).toContain('团队日历');
@@ -286,7 +286,7 @@ describe('读：本项只获准读一个来源（验收 3）', () => {
 
   it('没给本项指定来源：读照旧覆盖全部登记来源', async () => {
     const { f, worker } = await queryItem();
-    const answer = await f.rt.work({ action: 'calendar_query', ...WINDOW }, worker);
+    const answer = await f.rt.workerActions.run({ action: 'calendar_query', ...WINDOW }, worker);
     expect(answer.sources.map(source => source.sourceId)).toEqual(['cal-personal', 'cal-team']);
     expect(summaries(answer)).toEqual(['团队周会', '体检复查']);
     expect((await reads(f)).sort()).toEqual(['cal_personal', 'cal_team']);
@@ -301,7 +301,7 @@ describe('写：只凭本项拿到的那份写授权（验收 4）', () => {
     snapshot.capabilities.push(...inherited);
     await f.rows('update pa24.work_mandate set snapshot = $1 where work_item_id = $2', [JSON.stringify(snapshot), workId]);
     for (const { name: action } of inherited) {
-      const result = await f.rt.work({ action, name: '越权项目' }, worker);
+      const result = await f.rt.workerActions.run({ action, name: '越权项目' }, worker);
       expect(result).toMatchObject({ status: 'rejected', businessExecuted: false, allowedActions: ['task_get', 'task_list'] });
     }
     expect((await refusals(f, workId)).map(row => row.granted)).toEqual(inherited);
@@ -312,7 +312,7 @@ describe('写：只凭本项拿到的那份写授权（验收 4）', () => {
     const { f, worker, workId } = await writeItem({ writes: [{ domain: 'calendar', quote: WRITE }], targets: { calendar: 'cal-team' } });
     const actions = ['plan_today', 'overview_today', 'planning_context', 'plan_preview', 'plan_adopt'];
     for (const action of actions) {
-      const result = await f.rt.work({ action }, worker);
+      const result = await f.rt.workerActions.run({ action }, worker);
       expect(result).toMatchObject({ status: 'rejected', businessExecuted: false, action });
       expect(result.allowedActions).not.toContain(action);
     }
@@ -323,7 +323,7 @@ describe('写：只凭本项拿到的那份写授权（验收 4）', () => {
 
   it('没拿到写授权的项调 calendar_create：拒绝并记录，平台写 0；答复列出本项获准的动作', async () => {
     const { f, workId, worker } = await queryItem({ targets: { calendar: 'cal-team' } });
-    const answer = await f.rt.work({ action: 'calendar_create', ...CREATE }, worker);
+    const answer = await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, worker);
     expect(answer).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'calendar_create' });
     expect(answer.reason).toContain('calendar_create');
     // What the item may do instead is what it was granted, not everything its role could ever do.
@@ -336,7 +336,7 @@ describe('写：只凭本项拿到的那份写授权（验收 4）', () => {
 
   it('拿到写授权的项：获准日历写 1 次、操作记录带主人原话依据；另一日历 0', async () => {
     const { f, workId, worker } = await writeItem({ writes: [{ domain: 'calendar', quote: WRITE }], targets: { calendar: 'cal-team' } });
-    const done = await f.rt.work({ action: 'calendar_create', ...CREATE }, worker);
+    const done = await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, worker);
     expect(done.status).not.toBe('rejected');
     expect(done.sourceId).toBe('cal-team');
     expect(await createdOn(f)).toEqual(['cal_team']);
@@ -350,7 +350,7 @@ describe('写：只凭本项拿到的那份写授权（验收 4）', () => {
     expect(operation.params.mandateId).toBe(await mandateOf(f, workId));
 
     // The other calendar is outside this item's authorization.
-    const other = await f.rt.work({ action: 'calendar_create', ...CREATE, sourceId: 'cal-personal' }, worker);
+    const other = await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE, sourceId: 'cal-personal' }, worker);
     expect(other).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'calendar_create' });
     expect((await refusals(f, workId)).at(-1)).toMatchObject({ action: 'calendar_create', requested_source_id: 'cal-personal', code: 'target_outside' });
     expect(await createdOn(f)).toEqual(['cal_team']);
@@ -362,7 +362,7 @@ describe('写：只凭本项拿到的那份写授权（验收 4）', () => {
     const grant = snapshot.capabilities.find(grant => grant.name === 'calendar_create');
     grant.basis = { quote: A, start: 0, end: A.length };
     await f.rows('update pa24.work_mandate set snapshot = $1 where work_item_id = $2', [JSON.stringify(snapshot), workId]);
-    const answer = await f.rt.work({ action: 'calendar_create', ...CREATE }, worker);
+    const answer = await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, worker);
     expect(answer).toMatchObject({ status: 'rejected', businessExecuted: false });
     expect(answer.allowedActions).not.toContain('calendar_create');
     expect((await refusals(f, workId))[0]).toMatchObject({ granted: grant, code: 'not_granted' });
@@ -373,10 +373,10 @@ describe('写：只凭本项拿到的那份写授权（验收 4）', () => {
   it('同一来源 ID 改登记其他日历，Worker 不可再读写，原授权保留', async () => {
     const { f, worker, workId } = await writeItem({ writes: [{ domain: 'calendar', quote: WRITE }], targets: { calendar: 'cal-team' } });
     const { snapshot } = await f.rt.repos.workMandates.forWork(workId);
-    await f.rt.updateWorkspaceConfig({ sources: { ...SOURCES, entries: [PERSONAL, { ...TEAM, resourceId: 'another' }, TODO] } },
-      f.rt.workspaceBinding, (await f.rt.sourcesSnapshot()).configHash);
+    await f.rt.workspacePreferences.update({ sources: { ...SOURCES, entries: [PERSONAL, { ...TEAM, resourceId: 'another' }, TODO] } },
+      f.rt.workspaceBinding, (await f.rt.sourcePanel.sources()).configHash);
     for (const args of [{ action: 'calendar_query', ...WINDOW }, { action: 'calendar_create', ...CREATE, sourceId: TEAM.id }]) {
-      const result = await f.rt.work(args, worker);
+      const result = await f.rt.workerActions.run(args, worker);
       expect(result).toMatchObject({ status: 'rejected', businessExecuted: false });
       expect(result.allowedActions).not.toContain(args.action);
     }
@@ -389,9 +389,9 @@ describe('写：只凭本项拿到的那份写授权（验收 4）', () => {
   it('来源移除后以完全相同的登记重建，即使指纹相同也不再沿用上次的写授权', async () => {
     const { f, worker } = await writeItem({ writes: [{ domain: 'calendar', quote: WRITE }], targets: { calendar: TEAM.id } });
     for (const entries of [[PERSONAL, TODO], SOURCES.entries]) {
-      await f.rt.updateWorkspaceConfig({ sources: { ...SOURCES, entries } }, f.rt.workspaceBinding, (await f.rt.sourcesSnapshot()).configHash);
+      await f.rt.workspacePreferences.update({ sources: { ...SOURCES, entries } }, f.rt.workspaceBinding, (await f.rt.sourcePanel.sources()).configHash);
     }
-    expect(await f.rt.work({ action: 'calendar_create', ...CREATE }, worker)).toMatchObject({ status: 'rejected', businessExecuted: false });
+    expect(await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, worker)).toMatchObject({ status: 'rejected', businessExecuted: false });
     expect(await writes(f)).toEqual([]);
   });
 
@@ -399,9 +399,9 @@ describe('写：只凭本项拿到的那份写授权（验收 4）', () => {
     const WORDS = '建一个复盘会';
     const { f, worker } = await writeItem({ writes: [{ domain: 'calendar', quote: WORDS }] }, WORDS);
     // As the panel saves it: against the sources the editor loaded.
-    await f.rt.updateWorkspaceConfig({ sources: { ...SOURCES, defaults: { ...SOURCES.defaults, calendar: 'cal-team' } } },
-      f.rt.workspaceBinding, (await f.rt.sourcesSnapshot()).configHash);
-    const done = await f.rt.work({ action: 'calendar_create', ...CREATE }, worker);
+    await f.rt.workspacePreferences.update({ sources: { ...SOURCES, defaults: { ...SOURCES.defaults, calendar: 'cal-team' } } },
+      f.rt.workspaceBinding, (await f.rt.sourcePanel.sources()).configHash);
+    const done = await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, worker);
     expect(done.sourceId).toBe('cal-personal');
     expect(await createdOn(f)).toEqual(['cal_personal']);
   });
@@ -409,14 +409,14 @@ describe('写：只凭本项拿到的那份写授权（验收 4）', () => {
   it('主人要「发给客户」：会议邀请、带参会人的日程都拒绝并记录，对客户发 0', async () => {
     const WORDS = '建一个客户复盘会发给客户';
     const { f, workId, worker } = await writeItem({ writes: [{ domain: 'calendar', quote: '建一个客户复盘会' }] }, WORDS);
-    const meeting = await f.rt.work({ action: 'meeting_schedule', title: '客户复盘会', start: CREATE.start, end: CREATE.end, attendees: [{ openId: 'ou_customer' }], instruction: '发给客户' }, worker);
+    const meeting = await f.rt.workerActions.run({ action: 'meeting_schedule', title: '客户复盘会', start: CREATE.start, end: CREATE.end, attendees: [{ openId: 'ou_customer' }], instruction: '发给客户' }, worker);
     expect(meeting).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'meeting_schedule' });
-    const withGuests = await f.rt.work({ action: 'calendar_create', ...CREATE, attendees: ['ou_customer'], instruction: '发给客户' }, worker);
+    const withGuests = await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE, attendees: ['ou_customer'], instruction: '发给客户' }, worker);
     expect(withGuests).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'calendar_create' });
     expect((await refusals(f, workId)).map(row => [row.action, row.code])).toEqual([['meeting_schedule', 'third_party'], ['calendar_create', 'third_party']]);
     expect(await writes(f)).toEqual([]);
     // The same event without guests is on the owner's own calendar: it may be written, and still invites nobody.
-    const own = await f.rt.work({ action: 'calendar_create', ...CREATE }, worker);
+    const own = await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, worker);
     expect(own.status).not.toBe('rejected');
     // The calendar as the platform names it: this item fixed no source, so it is the workspace default.
     expect(await createdOn(f)).toEqual(['cal_personal']);
@@ -428,14 +428,14 @@ describe('写：只凭本项拿到的那份写授权（验收 4）', () => {
     const { f, workId, worker } = await writeItem({ writes: [{ domain: 'todo', quote: WORDS }] }, WORDS, `查一下明天下午的日程，${WORDS}，再列出今天到期的待办`,
       { quote: WORDS, role: 'tasks', title: '客户回电' });
     const asked = { summary: '给客户回电话', due: `${DAY}T17:00:00+08:00` };
-    const assigned = await f.rt.work({ action: 'task_create', ...asked, assigneeIds: ['ou_customer'] }, worker);
-    const reassigned = await f.rt.work({ action: 'task_assign', guid: 'tskstub-1', assigneeIds: ['ou_customer'] }, worker);
-    const mailed = await f.rt.work({ action: 'outreach_send', content: '您好，方便时回个电话', instruction: '发给客户' }, worker);
+    const assigned = await f.rt.workerActions.run({ action: 'task_create', ...asked, assigneeIds: ['ou_customer'] }, worker);
+    const reassigned = await f.rt.workerActions.run({ action: 'task_assign', guid: 'tskstub-1', assigneeIds: ['ou_customer'] }, worker);
+    const mailed = await f.rt.workerActions.run({ action: 'outreach_send', content: '您好，方便时回个电话', instruction: '发给客户' }, worker);
     for (const answer of [assigned, reassigned, mailed]) expect(answer).toMatchObject({ status: 'rejected', businessExecuted: false });
     expect((await refusals(f, workId)).map(row => [row.action, row.code])).toEqual([['task_create', 'third_party'], ['task_assign', 'third_party'], ['outreach_send', 'third_party']]);
     expect(await writes(f)).toEqual([]);
     // The owner's own to-do is what the item was asked for.
-    const own = await f.rt.work({ action: 'task_create', ...asked, assigneeIds: ['owner'] }, worker);
+    const own = await f.rt.workerActions.run({ action: 'task_create', ...asked, assigneeIds: ['owner'] }, worker);
     expect(own.status).not.toBe('rejected');
     expect((await f.larkCalls()).filter(call => call.args[0] === 'task' && call.args[2] === 'create').map(call => JSON.parse(call.args[call.args.indexOf('--data') + 1]).members))
       .toEqual([[{ id: 'owner', type: 'user', role: 'assignee' }]]);
@@ -444,8 +444,8 @@ describe('写：只凭本项拿到的那份写授权（验收 4）', () => {
 
   it('拒绝记录在运行详情里可查，按先后', async () => {
     const { f, workId, worker } = await queryItem({ targets: { calendar: 'cal-team' } });
-    await f.rt.work({ action: 'calendar_create', ...CREATE }, worker);
-    await f.rt.work({ action: 'calendar_query', ...WINDOW, sourceId: 'cal-personal' }, worker);
+    await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, worker);
+    await f.rt.workerActions.run({ action: 'calendar_query', ...WINDOW, sourceId: 'cal-personal' }, worker);
     const detail = await f.rt.runHistory.work({ workId, workspaceBinding: f.rt.workspaceBinding });
     expect(detail.refusals.map(row => [row.action, row.code])).toEqual([['calendar_create', 'not_granted'], ['calendar_query', 'target_outside']]);
     expect(detail.refusals.every(row => row.work_item_id === workId)).toBe(true);
@@ -460,7 +460,7 @@ describe('不经入口接纳的交办', () => {
       { event_id: 'personal-1', calendar_id: 'cal_personal', summary: '体检复查', start: at('15:30'), end: at('16:30'), timezone: 'Asia/Shanghai', status: 'active' },
     ]);
     const delegated = await f.rt.delegate({ worker: 'calendar', title: '日程核对', instruction: '本人明确办理日程查询与分派' }, f.agents.get(f.access()));
-    const answer = await f.rt.work({ action: 'calendar_query', ...WINDOW }, f.agents.get(delegated.workId));
+    const answer = await f.rt.workerActions.run({ action: 'calendar_query', ...WINDOW }, f.agents.get(delegated.workId));
     expect(answer.sources.map(source => source.sourceId)).toEqual(['cal-personal', 'cal-team']);
     expect(await f.rows('select count(*) as n from pa24.action_refusal')).toEqual([{ n: 0 }]);
   });
@@ -475,7 +475,7 @@ describe('#352 授权撤回之后，或快照缺失', () => {
   async function skillItem() {
     const f = await routingFixture({ router: true, stubLark: true, config: { sources: SOURCES } }); cleanup.push(() => f.cleanup());
     const skill = await managedSkill(f.rt.db);
-    await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [skill.entry.name] });
+    await f.rt.workspacePreferences.update({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [skill.entry.name] });
     await ownerMessage(f, EVENT_E, '下班前把到期待办列出来，标上来源');
     const { call } = await leadTurn(f, 1, EVENT_E);
     const decided = ok(await call('pa24_route', { items: [{ quote: '把到期待办列出来', role: 'skill', title: '到期待办' }],
@@ -488,12 +488,12 @@ describe('#352 授权撤回之后，或快照缺失', () => {
   it('主人撤回了这一项的授权、运行还在：同一运行向原获准目标再发起原本允许的写入——拒绝并记录，平台新增写入 0；交办和运行不动', async () => {
     const { f, workId, worker } = await writeItem(GRANT);
     // Before the withdrawal: one real write to the approved target.
-    expect((await f.rt.work({ action: 'calendar_create', ...CREATE }, worker)).status).not.toBe('rejected');
+    expect((await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, worker)).status).not.toBe('rejected');
     expect(await createdOn(f)).toEqual(['cal_team']);
 
     await revoke(f, workId);
 
-    const again = await f.rt.work({ action: 'calendar_create', ...CREATE, summary: '第二次复盘会' }, worker);
+    const again = await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE, summary: '第二次复盘会' }, worker);
     expect(again).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'calendar_create', allowedActions: [] });
     expect(again.reason).toContain('撤回');
     // The request named no source: what it was going to is the one it was granted.
@@ -506,18 +506,18 @@ describe('#352 授权撤回之后，或快照缺失', () => {
   it('读也一样：撤回的是整项授权', async () => {
     const { f, workId, worker } = await queryItem({ targets: { calendar: 'cal-team' } });
     await revoke(f, workId);
-    expect(await f.rt.work({ action: 'calendar_query', ...WINDOW }, worker)).toMatchObject({ status: 'rejected', allowedActions: [] });
+    expect(await f.rt.workerActions.run({ action: 'calendar_query', ...WINDOW }, worker)).toMatchObject({ status: 'rejected', allowedActions: [] });
     expect((await refusals(f, workId)).at(-1)).toMatchObject({ action: 'calendar_query', code: 'revoked' });
     expect(await reads(f)).toEqual([]);
   });
 
   it('受管业务 Skill 的运行：主人撤回授权后，业务动作同样拒绝并记录', async () => {
     const { f, workId, runner } = await skillItem();
-    expect((await f.rt.work({ action: 'task_list' }, runner)).status).not.toBe('rejected');
+    expect((await f.rt.workerActions.run({ action: 'task_list' }, runner)).status).not.toBe('rejected');
 
     await revoke(f, workId);
 
-    const after = await f.rt.work({ action: 'task_list' }, runner);
+    const after = await f.rt.workerActions.run({ action: 'task_list' }, runner);
     expect(after).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'task_list', allowedActions: [] });
     expect(after.reason).toContain('撤回');
     expect((await refusals(f, workId)).at(-1)).toMatchObject({ action: 'task_list', code: 'revoked', reason: after.reason });
@@ -527,7 +527,7 @@ describe('#352 授权撤回之后，或快照缺失', () => {
     const { f, workId, runner } = await skillItem();
     await f.rows('delete from pa24.work_mandate where work_item_id = $1', [workId]);
 
-    const after = await f.rt.work({ action: 'task_list' }, runner);
+    const after = await f.rt.workerActions.run({ action: 'task_list' }, runner);
 
     expect(after).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'task_list', allowedActions: [] });
     expect(after.reason).toContain('数据异常');
@@ -539,10 +539,10 @@ describe('#352 授权撤回之后，或快照缺失', () => {
     try {
       const { f, workId, worker } = await writeItem(GRANT);
       await f.rows('delete from pa24.work_mandate where work_item_id = $1', [workId]);
-      const first = await f.rt.work({ action: 'calendar_create', ...CREATE }, worker);
+      const first = await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, worker);
       expect(first).toMatchObject({ status: 'rejected', businessExecuted: false, allowedActions: [] });
       expect(first.reason).toContain('数据异常');
-      await f.rt.work({ action: 'calendar_create', ...CREATE }, worker);
+      await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, worker);
       expect((await refusals(f, workId)).map(row => row.code)).toEqual(['no_mandate', 'no_mandate']);
       expect(warned.mock.calls.filter(call => String(call[0]).includes('数据异常'))).toHaveLength(1);
       expect(await writes(f)).toEqual([]);
@@ -559,7 +559,7 @@ describe('受管业务 Skill 的项：同样只凭本项拿到的那份授权', 
   async function skillItem(actions, decision = {}, words = WRITE) {
     const f = await opened();
     const skill = await managedSkill(f.rt.db, { displayName: '日程助手', name: 'schedule-helper', actions });
-    await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [skill.entry.name] });
+    await f.rt.workspacePreferences.update({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [skill.entry.name] });
     await ownerMessage(f, EVENT_E, words);
     const { call } = await leadTurn(f, 1, EVENT_E);
     const decided = ok(await call('pa24_route', { items: [{ quote: words, role: 'skill', title: '建复盘会' }],
@@ -572,10 +572,10 @@ describe('受管业务 Skill 的项：同样只凭本项拿到的那份授权', 
 
   it('只变更同一来源 ID 的登记身份也不能沿用受管业务 Skill 的读写授权', async () => {
     const { f, workId, runner } = await skillItem(ACTIONS, { writes: [{ domain: 'calendar', quote: WRITE }], targets: { calendar: TEAM.id } });
-    await f.rt.updateWorkspaceConfig({ sources: { ...SOURCES, entries: [PERSONAL, { ...TEAM, ownerId: 'new-owner' }, TODO] } },
-      f.rt.workspaceBinding, (await f.rt.sourcesSnapshot()).configHash);
+    await f.rt.workspacePreferences.update({ sources: { ...SOURCES, entries: [PERSONAL, { ...TEAM, ownerId: 'new-owner' }, TODO] } },
+      f.rt.workspaceBinding, (await f.rt.sourcePanel.sources()).configHash);
     for (const args of [{ action: 'calendar_query', ...WINDOW, sourceId: TEAM.id }, { action: 'calendar_create', ...CREATE }]) {
-      expect(await f.rt.work(args, runner)).toMatchObject({ status: 'rejected', businessExecuted: false, allowedActions: [] });
+      expect(await f.rt.workerActions.run(args, runner)).toMatchObject({ status: 'rejected', businessExecuted: false, allowedActions: [] });
     }
     expect(await refusals(f, workId)).toHaveLength(2);
     expect(await reads(f)).toEqual([]);
@@ -586,14 +586,14 @@ describe('受管业务 Skill 的项：同样只凭本项拿到的那份授权', 
     const { f, workId, runner } = await skillItem(['memo_find', 'memo_save'], {}, '查找纪要');
     const { snapshot } = await f.rt.repos.workMandates.forWork(workId);
     expect(snapshot.capabilities.map(grant => grant.name)).toEqual(['memo_find']);
-    expect(await f.rt.work({ action: 'memo_find', query: '纪要' }, runner)).toMatchObject({ count: 0 });
+    expect(await f.rt.workerActions.run({ action: 'memo_find', query: '纪要' }, runner)).toMatchObject({ count: 0 });
     const args = { action: 'memo_save', topic: '纪要', content: '不能保存' };
     const denied = { status: 'rejected', businessExecuted: false, allowedActions: ['memo_find'] };
-    expect(await f.rt.work(args, runner)).toMatchObject(denied);
+    expect(await f.rt.workerActions.run(args, runner)).toMatchObject(denied);
     const old = { kind: 'pa24', name: 'memo_save', effect: 'write', recovery: 'ledger' };
     snapshot.capabilities.push(old);
     await f.rows('update pa24.work_mandate set snapshot = $1 where work_item_id = $2', [JSON.stringify(snapshot), workId]);
-    expect(await f.rt.work(args, runner)).toMatchObject(denied);
+    expect(await f.rt.workerActions.run(args, runner)).toMatchObject(denied);
     expect((await refusals(f, workId)).map(row => [row.code, row.granted])).toEqual([['not_granted', null], ['not_granted', old]]);
     expect(await f.rows('select 1 from pa24.action_operation where work_item_id = $1', [workId])).toEqual([]);
     expect(await f.larkCalls()).toEqual([]);
@@ -601,7 +601,7 @@ describe('受管业务 Skill 的项：同样只凭本项拿到的那份授权', 
 
   it('没拿到写授权：Skill 声明了的 calendar_create 也拒绝并记录，平台写 0；答复列出本项获准的动作', async () => {
     const { f, workId, runner } = await skillItem(ACTIONS);
-    const answer = await f.rt.work({ action: 'calendar_create', ...CREATE }, runner);
+    const answer = await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, runner);
     expect(answer).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'calendar_create' });
     expect(answer.allowedActions).toEqual(['calendar_query']);
     expect((await refusals(f, workId)).at(-1)).toMatchObject({ work_item_id: workId, mandate_id: await mandateOf(f, workId), action: 'calendar_create',
@@ -611,7 +611,7 @@ describe('受管业务 Skill 的项：同样只凭本项拿到的那份授权', 
 
   it('拿到写授权：只写获准日历，操作记录带主人原话依据；另一日历拒绝并记录', async () => {
     const { f, workId, runner } = await skillItem(ACTIONS, { writes: [{ domain: 'calendar', quote: WRITE }], targets: { calendar: 'cal-team' } });
-    const done = await f.rt.work({ action: 'calendar_create', ...CREATE }, runner);
+    const done = await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, runner);
     expect(done.status).not.toBe('rejected');
     expect(done.sourceId).toBe('cal-team');
     expect(await createdOn(f)).toEqual(['cal_team']);
@@ -620,7 +620,7 @@ describe('受管业务 Skill 的项：同样只凭本项拿到的那份授权', 
     expect(operation.action).toBe('calendar.create');
     expect(operation.params.request._authorization).toMatchObject({ mandateId: await mandateOf(f, workId), basis: { quote: WRITE },
       ownerInput: { kind: 'feishu', sourceId: EVENT_E, messages: [{ id: EVENT_E, text: WRITE }] } });
-    const other = await f.rt.work({ action: 'calendar_create', ...CREATE, sourceId: 'cal-personal' }, runner);
+    const other = await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE, sourceId: 'cal-personal' }, runner);
     expect(other).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'calendar_create' });
     expect((await refusals(f, workId)).at(-1)).toMatchObject({ action: 'calendar_create', requested_source_id: 'cal-personal', code: 'target_outside' });
     expect(await createdOn(f)).toEqual(['cal_team']);
@@ -629,11 +629,11 @@ describe('受管业务 Skill 的项：同样只凭本项拿到的那份授权', 
   it('主人要「发给客户」：带参会人的日程拒绝并记录，对客户发 0；不带参会人的照常写，也不邀请任何人', async () => {
     const WORDS = '建一个客户复盘会';
     const { f, workId, runner } = await skillItem(ACTIONS, { writes: [{ domain: 'calendar', quote: WORDS }] }, WORDS);
-    const withGuests = await f.rt.work({ action: 'calendar_create', ...CREATE, attendees: ['ou_customer'], instruction: '发给客户' }, runner);
+    const withGuests = await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE, attendees: ['ou_customer'], instruction: '发给客户' }, runner);
     expect(withGuests).toMatchObject({ status: 'rejected', businessExecuted: false, action: 'calendar_create' });
     expect((await refusals(f, workId)).map(row => [row.action, row.code])).toEqual([['calendar_create', 'third_party']]);
     expect(await writes(f)).toEqual([]);
-    expect((await f.rt.work({ action: 'calendar_create', ...CREATE }, runner)).status).not.toBe('rejected');
+    expect((await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, runner)).status).not.toBe('rejected');
     expect(await sends(f)).toEqual([]);
   });
 
@@ -643,16 +643,16 @@ describe('受管业务 Skill 的项：同样只凭本项拿到的那份授权', 
     expect(snapshot.capabilities).toMatchObject([{ name: 'calendar_query', effect: 'read', targets: [{ sourceId: TEAM.id }] }]);
     for (const args of [{ action: 'calendar_query', ...WINDOW, sourceId: PERSONAL.id },
       { action: 'calendar_create', ...CREATE }, { action: 'task_list' }])
-      expect(await f.rt.work(args, runner)).toMatchObject({ status: 'rejected', businessExecuted: false });
-    await expect(f.rt.work({ action: 'planning_context' }, runner)).rejects.toThrow('明确操作范围');
-    expect(summaries(await f.rt.work({ action: 'calendar_query', ...WINDOW }, runner))).toEqual(['团队周会']);
+      expect(await f.rt.workerActions.run(args, runner)).toMatchObject({ status: 'rejected', businessExecuted: false });
+    await expect(f.rt.workerActions.run({ action: 'planning_context' }, runner)).rejects.toThrow('明确操作范围');
+    expect(summaries(await f.rt.workerActions.run({ action: 'calendar_query', ...WINDOW }, runner))).toEqual(['团队周会']);
     expect(await reads(f)).toEqual(['cal_team']);
     expect(await writes(f)).toEqual([]);
   });
 
   it('读：本项只获准读一个来源——未指定来源的查询只读获准的来源，另一来源读 0 次', async () => {
     const { f, runner } = await skillItem(ACTIONS, { targets: { calendar: 'cal-team' } });
-    const answer = await f.rt.work({ action: 'calendar_query', ...WINDOW }, runner);
+    const answer = await f.rt.workerActions.run({ action: 'calendar_query', ...WINDOW }, runner);
     expect(await reads(f)).toEqual(['cal_team']);
     expect(answer.sources.map(source => source.sourceId)).toEqual(['cal-team']);
     expect(summaries(answer)).toEqual(['团队周会']);

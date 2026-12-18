@@ -110,7 +110,7 @@ describeStorage(`运行控制持久账本 (%s)`, backend => {
     const runs = new SkillRuns({ host, context: () => ({ binding: 'binding', cwd: '/workspace', repos }), packages: {},
       permissionHash: () => 'allowed', lease: fn => fn(), control: fn => fn(), detached: fn => fn(), template: async () => '' });
     const owner = { runId: run.id, workId: run.work_item_id, sessionId: run.session_id, kind: 'skill' };
-    const budget = new ModelBudgets({ host: () => host, context: () => ({ repos, path: '/workspace', binding: 'binding', config: { ...DEFAULT_BUDGET, maxRequests: 0 }, timeZone: 'Asia/Shanghai', maxWorkers: 2 }),
+    const budget = new ModelBudgets({ executions: { run: work => work() }, host: () => host, context: () => ({ repos, path: '/workspace', binding: 'binding', config: { ...DEFAULT_BUDGET, maxRequests: 0 }, timeZone: 'Asia/Shanghai', maxWorkers: 2 }),
       activate: id => runs.activateBudget(id), resumeInput: (id, sessionId) => runs.resumeBudgetInput(id, sessionId), detached: fn => fn() });
     runs.host.resumePending = async (_, original) => {
       expect(original).toEqual(message); originalWakes++; captured(); await barrier;
@@ -143,7 +143,7 @@ describeStorage(`运行控制持久账本 (%s)`, backend => {
     const runs = new SkillRuns({ host, context: () => ({ binding: 'binding', cwd: '/workspace', repos }), packages: {},
       maxWorkers: () => 8, permissionHash: () => 'allowed', lease: fn => fn(), control: fn => fn(), detached: fn => fn(), template: async () => '' });
     const config = { ...DEFAULT_BUDGET, maxRequests: 0 };
-    const budget = new ModelBudgets({ host: () => host, context: () => ({ repos, path: '/workspace', binding: 'binding', config, timeZone: 'Asia/Shanghai', maxWorkers: 8 }),
+    const budget = new ModelBudgets({ executions: { run: work => work() }, host: () => host, context: () => ({ repos, path: '/workspace', binding: 'binding', config, timeZone: 'Asia/Shanghai', maxWorkers: 8 }),
       activate: id => runs.activateBudget(id), resumeInput: (id, sessionId) => runs.resumeBudgetInput(id, sessionId), detached: fn => fn() });
     const consume = async input => {
       expect(await repos.modelBudget.gate(owner, config, 'Asia/Shanghai', { turn: 2, step: 1, route: { provider: 'test', model: 'test' } })).toMatchObject({ allowed: true });

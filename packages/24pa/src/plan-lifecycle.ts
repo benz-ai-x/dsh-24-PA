@@ -1,6 +1,7 @@
 import { KeyedQueue } from './keyed-queue.js';
 import { randomUUID } from 'node:crypto';
-import { freezePlanTiming, planTimingRequest, planTimingChange, samePlanTiming, nativePlanTimes } from './plan-time.js';
+import { freezePlanTiming, samePlanTiming, nativePlanTimes } from './plan-time.js';
+import { nativeTiming, planTimingRequest } from './schedule-bridge.js';
 import type { ScheduleRecord } from '@deepseek-ai/dsh-schedule';
 import type { DigestRepo, DigestPlanRow } from './repo.js';
 import type { NativeScheduleService } from './host.js';
@@ -213,7 +214,7 @@ export class PlanLifecycle {
           record = await native.create(plan.session_id, intent.request);
         } else {
           if (!native.update) throw new Error('当前 Host 缺少 Schedule update，不能安全调整。');
-          const result = await native.update({ sessionId: plan.session_id, id: plan.schedule_id!, expected: intent.expected!, change: planTimingChange(intent.spec), title: String(intent.request.title), prompt: String(intent.request.prompt) });
+          const result = await native.update({ sessionId: plan.session_id, id: plan.schedule_id!, expected: intent.expected!, change: nativeTiming(intent.spec), title: String(intent.request.title), prompt: String(intent.request.prompt) });
           if (!result.record) {
             plan = await ctx.repo.comparePlan(plan, { lifecycle: { ...intent, phase: 'conflict', error: `原生计划调整未完成：${result.code ?? '回执不完整'}；请核对。` } });
             throw new Error(plan.lifecycle!.error);

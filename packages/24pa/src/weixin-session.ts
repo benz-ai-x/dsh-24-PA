@@ -1,9 +1,7 @@
-import type { ContentBlock, DshAgent, DshContext, DshSession, SessionEvent, SessionHeader } from './host.js';
+import type { ContentBlock, DshAgent, DshContext, DshSession, SessionHeader } from './host.js';
 import type { WeixinBindingRow } from './repo/weixin.js';
-import { canceledInputIds, requestHistory, turnAnswers } from './host-turn.js';
+import { canceledInputIds, readPersistedSession, requestHistory, turnAnswers } from './host-turn.js';
 
-type ReadHandle = { header: SessionHeader & { id: string }; inheritedEventCount: number;
-  read(start: number): Promise<{ events: SessionEvent[] }>; close(): Promise<void> };
 export async function readWeixinSession(host: DshContext, id: string): Promise<DshSession> {
   const live = host.sessions.get?.(id);
   if (live) {
@@ -11,13 +9,10 @@ export async function readWeixinSession(host: DshContext, id: string): Promise<D
     const events = [...live.ownEvents()];
     return { id: live.id, header: { ...live.header }, ownEvents: () => events };
   }
-  const persistence = host.get('sessionPersistence') as { open?(id: string, access: 'read'): Promise<ReadHandle> } | null;
-  if (!persistence?.open) throw new Error('宿主缺少公开持久会话读取能力。');
-  const handle = await persistence.open(id, 'read');
-  try {
-    const { events } = await handle.read(0), own = events.slice(handle.inheritedEventCount);
-    return { id: handle.header.id, header: handle.header, ownEvents: () => own };
-  } finally { await handle.close(); }
+  const persisted = await readPersistedSession(host, id);
+  if (!persisted) throw new Error('宿主缺少公开持久会话读取能力。');
+  if ('error' in persisted) throw persisted.error;
+  return persisted.session;
 }
 /** A session is there, but it is not this binding's own 24PA session. Kept apart from a missing one (#314). */
 export class WeixinSessionMismatchError extends Error {

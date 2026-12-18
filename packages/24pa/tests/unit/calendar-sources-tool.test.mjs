@@ -1,9 +1,9 @@
+import { formatLocalWallTime } from '../../lib/calendar-time.js';
 import { afterEach, expect, it } from 'vitest';
 import { chmod } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
 import { apply } from '../../lib/tools.js';
-import { wecomWallTime } from '../../lib/wecom.js';
 import { fixture, join, readFile, writeFile } from '../helpers/runtime.mjs';
 import { installToolRuntime, executeTool } from '../helpers/tool-runtime.mjs';
 
@@ -42,32 +42,32 @@ it('核验前后均能从同一日程交办列举来源并继续读取，失效�
   const f = await setup(), id = 'legacy-calendar-wecom';
   const entry = result => result.entries.find(row => row.id === id);
   expect(entry(await f.call())).toMatchObject({ previousCheckAt: null, status: 'pending', evidence: null });
-  const proof = await f.rt.sourceRegistry.check(id);
+  const proof = await f.rt.workspaceSources.registry.check(id);
   expect(proof.state).toBe('verified');
   const before = await f.calls();
   expect(entry(await f.call())).toMatchObject({ previousCheckAt: proof.checkedAt, status: 'verified', evidence: proof });
   expect(await f.calls()).toBe(before);
 
-  const now = Date.now(), wall = minutes => wecomWallTime(new Date(now + minutes * 60000), 'Asia/Shanghai');
+  const now = Date.now(), wall = minutes => formatLocalWallTime(new Date(now + minutes * 60000), 'Asia/Shanghai');
   await writeFile(f.state + '.schedules.jsonl', JSON.stringify({ schedule_id: 's1', subject: '设计评审',
     begin_time: wall(3), end_time: wall(33), attendees: [], timezone: { timezone_id: 'Asia/Shanghai' } }) + '\n');
   const window = { action: 'calendar_query', sourceId: id, from: new Date(now).toISOString(), to: new Date(now + 3600000).toISOString() };
   expect(await f.call(window)).toMatchObject({ count: 1, events: [{ summary: '设计评审' }], sources: [{ sourceId: id }] });
   const previous = entry(await f.call()).previousCheckAt;
   await writeFile(f.state, JSON.stringify({ ownerUserid: 'wou_owner', botId: 'other-bot' }));
-  expect((await f.rt.wecomCheck()).identity.state).toBe('error');
+  expect((await f.rt.connectionDiagnostics.verifyWecom()).identity.state).toBe('error');
   expect(entry(await f.call())).toMatchObject({ previousCheckAt: previous, status: 'pending', evidence: null });
   const reopened = f.make();
   await reopened.bind(f.workspace);
-  expect(entry(await reopened.sourceRegistry.list())).toMatchObject({ previousCheckAt: previous, status: 'pending', evidence: null });
+  expect(entry(await reopened.workspaceSources.registry.list())).toMatchObject({ previousCheckAt: previous, status: 'pending', evidence: null });
 });
 
 it('历史来源被移除后仍能通过 DSH 列举，日期保持数据库原值，不重新启用', async () => {
   const f = await setup();
-  const config = (await f.rt.sourceRegistry.list()).config;
+  const config = (await f.rt.workspaceSources.registry.list()).config;
   const history = { ...config.entries[0], id: 'former', name: '旧日历' };
   await f.rt.repos.sources.synchronize({ ...config, entries: [...config.entries, history] });
-  await f.rt.sourceRegistry.synchronize();
+  await f.rt.workspaceSources.registry.synchronize();
   const row = await f.rt.repos.sources.get(history.id);
   expect(row.removed).toBe(true);
   const result = await f.call();
@@ -101,7 +101,7 @@ it('只有本次读取完整且确实为空时才报告零条，缺字段、分�
 it('日历忙闲只返回占用时间的事项，原事件列表仍包括空闲日程', async () => {
   const f = await setup();
   const events = [{ summary: '会议', freeBusy: 'busy' }, { summary: '纪念日', freeBusy: 'free' }];
-  f.rt.sourceCalendar.all = async () => ({ events: structuredClone(events) });
+  f.rt.workspaceSources.calendar.all = async () => ({ events: structuredClone(events) });
   const result = await f.call({ action: 'calendar_busy', from: '2026-12-15T00:00:00Z', to: '2026-12-16T00:00:00Z' });
   expect(result).toMatchObject({ events, busy: [events[0]] });
 });

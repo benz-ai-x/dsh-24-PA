@@ -1,6 +1,7 @@
 import { CliUnavailableError } from './cli-source.js';
 import { runCliProcess } from './cli-gateway.js';
 import { Temporal } from '@js-temporal/polyfill';
+import { formatLocalWallTime } from './calendar-time.js';
 
 // Controlled wecom-cli gateway (F16): fixed argv arrays (never a shell
 // string), the CLI's JSON output decides success, and the three observed
@@ -109,6 +110,11 @@ export function wecomActor(raw: unknown) {
 
 const PREFIX_FIELDS = ['security_notice', 'extra_identity_context', 'help_instruction'] as const;
 
+/** Calendar windows use wall time in the active account time zone. */
+export function wecomCalendarListArgs(from: Date, to: Date, timeZone: string): string[] {
+  return ['calendar', 'schedules', 'list', '--begin-time', formatLocalWallTime(from, timeZone), '--end-time', formatLocalWallTime(to, timeZone)];
+}
+
 /** Scalar list flags take separate argv tokens in CLI 1.3.4, unlike JSON --items. */
 export function wecomTodoListArgs(limit: number, cursor?: string): string[] {
   return ['todo', 'list', '--status-filter', 'proceed', 'finished', '--limit', String(limit), ...(cursor ? ['--cursor', cursor] : [])];
@@ -185,24 +191,6 @@ export function runWecomCli(options: WecomCliOptions, args: readonly string[]): 
 // while the ledger stores timestamptz. These two functions are the only
 // place that conversion happens.
 
-function partsInZone(date: Date, timeZone: string): Record<string, string> {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-  }).formatToParts(date);
-  const map: Record<string, string> = {};
-  for (const part of parts) map[part.type] = part.value;
-  return map;
-}
-
-/** Format an instant as wecom wall-clock text in the workspace timezone. */
-export function wecomWallTime(date: Date, timeZone: string): string {
-  const p = partsInZone(date, timeZone);
-  const hour = p.hour === '24' ? '00' : p.hour;
-  return `${p.year}-${p.month}-${p.day} ${hour}:${p.minute}:${p.second ?? '00'}`;
-}
-
 /** Parse a wecom wall-clock string (date or datetime) in the workspace timezone. */
 export function wecomParseWallTime(value: string, timeZone: string): Date | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(value.trim());
@@ -222,7 +210,7 @@ export function wecomParseWallTime(value: string, timeZone: string): Date | null
 /** A remote wall time has no UTC offset. Preserve a matching known instant;
  * otherwise accept only an unambiguous mapping (DST gaps/folds stay unknown). */
 export function wecomObservedWallTime(value: string, timeZone: string, known: Date | null): Date | null {
-  if (known && Number.isFinite(known.getTime()) && wecomWallTime(known, timeZone) === value) return known;
+  if (known && Number.isFinite(known.getTime()) && formatLocalWallTime(known, timeZone) === value) return known;
   if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)) return null;
   try {
     const local = Temporal.PlainDateTime.from(value.replace(' ', 'T'), { overflow: 'reject' });
@@ -231,10 +219,7 @@ export function wecomObservedWallTime(value: string, timeZone: string, known: Da
 }
 
 function tzOffsetMillis(date: Date, timeZone: string): number {
-  const p = partsInZone(date, timeZone);
-  const hour = p.hour === '24' ? '00' : p.hour;
-  const asUtc = Date.parse(`${p.year}-${p.month}-${p.day}T${hour}:${p.minute}:${p.second ?? '00'}Z`);
-  return asUtc - date.getTime();
+  return Date.parse(formatLocalWallTime(date, timeZone).replace(' ', 'T') + 'Z') - date.getTime();
 }
 
 // ---- F23: proactive service-auth renewal alert --------------------------------

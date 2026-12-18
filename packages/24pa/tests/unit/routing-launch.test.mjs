@@ -192,7 +192,7 @@ describe('经分派接纳的受管业务 Skill 的启动', () => {
   async function skillOpened(options = {}) {
     const f = await opened(options);
     const skill = await managedSkill(f.rt.db);
-    await f.rt.updateWorkspaceConfig({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [skill.entry.name] });
+    await f.rt.workspacePreferences.update({ enabledWorkers: ['memo', 'calendar', 'tasks', 'skill'], extraBusinessSkills: [skill.entry.name] });
     await ownerMessage(f, 'om_skill', MESSAGE);
     const { call } = await leadTurn(f, 1, 'om_skill');
     ok(await call('pa24_route', { items: [{ quote: A, role: 'calendar', title: '日程查询' }, { quote: SKILL_QUOTE, role: 'skill', title: '到期待办' }] }));

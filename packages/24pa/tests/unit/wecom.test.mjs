@@ -1,8 +1,9 @@
+import { formatLocalWallTime } from '../../lib/calendar-time.js';
 import { describe, expect, it, beforeAll } from 'vitest';
 import { chmod, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runWecomCli, wecomWallTime, wecomParseWallTime, WecomCliError } from '../../lib/wecom.js';
+import { runWecomCli, wecomParseWallTime, WecomCliError } from '../../lib/wecom.js';
 
 // 信封契约的权威来源：docs/research/F16-企微日程待办实现研究.md（@wecom/cli 1.3.4 实测）。
 const STUB = `
@@ -88,7 +89,7 @@ describe('wecom-cli 受控执行', () => {
   it('墙钟换算在配置时区往返无损', () => {
     const tz = 'Asia/Shanghai';
     const utc = new Date('2026-10-09T02:30:00.000Z'); // 上海 10:30
-    expect(wecomWallTime(utc, tz)).toBe('2026-10-09 10:30:00');
+    expect(formatLocalWallTime(utc, tz)).toBe('2026-10-09 10:30:00');
     const back = wecomParseWallTime('2026-10-09 10:30:00', tz);
     expect(back.toISOString()).toBe(utc.toISOString());
     const dateOnly = wecomParseWallTime('2026-10-09', tz);
@@ -96,6 +97,6 @@ describe('wecom-cli 受控执行', () => {
     expect(wecomParseWallTime('not a date', tz)).toBeNull();
     // 非整半小时区（UTC+5:30）也必须往返无损。
     const ist = wecomParseWallTime('2026-10-09 10:30:00', 'Asia/Kolkata');
-    expect(wecomWallTime(ist, 'Asia/Kolkata')).toBe('2026-10-09 10:30:00');
+    expect(formatLocalWallTime(ist, 'Asia/Kolkata')).toBe('2026-10-09 10:30:00');
   });
 });

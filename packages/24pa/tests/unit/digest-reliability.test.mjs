@@ -76,9 +76,8 @@ describeStorage(`周期工作耐久交付 (%s)`, backend => {
   };
   const outbox = () => repos.outbox.recent(50);
 
-  it('新工作方法只能从明确放行的通用 Skill/定时任务运行', async () => {
-    for (const skill of ['daily-planning', 'daily-review']) await expect(digest.digestEnable({ kind: 'once', afterSeconds: 10, skill })).rejects.toThrow(/不支持旧简报入口/);
-    await plan('daily-planning');
+  it.each(['daily-planning', 'daily-review'])('存量简报绑定 %s 仍须改用明确放行的通用 Skill/定时任务', async skill => {
+    await plan(skill);
     await expect(digest.digestBuild(await item('work'), { planId: 'plan' })).rejects.toThrow(/不支持旧简报入口/);
   });
 
@@ -232,7 +231,8 @@ describeStorage(`周期工作耐久交付 (%s)`, backend => {
   it('旧完成但未入队的数据补交保存的正文，事务提交前再次检查暂停', async () => {
     const p = await plan();
     const { row } = await repos.digests.claimRun({ planId: p.id, windowKey: 'legacy-window', workItemId: 'work' });
-    await repos.digests.updateOccurrence(row.id, { status: 'model_done', report: '旧版本已保存结果' });
+    await db.query("update pa24.digest_occurrence set status = 'model_done', report = $2 where id = $1",
+      [row.id, JSON.stringify('旧版本已保存结果')]);
     await digest.digestDeliver(await item('work'), { planId: p.id, report: '重试不能替换已保存结果' });
     expect((await outbox())[0].content.text).toBe('旧版本已保存结果');
     await repos.digests.updatePlan(p.id, { status: 'paused' });
@@ -365,7 +365,8 @@ describeStorage(`周期工作耐久交付 (%s)`, backend => {
     await plan(); const at = new Date(Date.now() - 120000).toISOString();
     const work = await admittedItem('legacy-unsent', new Date(), scheduledSession(at));
     const { row } = await repos.digests.claimRun({ planId: 'plan', windowKey: 'legacy', workItemId: work.id });
-    await repos.digests.updateOccurrence(row.id, { status: 'model_done', report: '已保存未发送' });
+    await db.query("update pa24.digest_occurrence set status = 'model_done', report = $2 where id = $1",
+      [row.id, JSON.stringify('已保存未发送')]);
     const records = [{ scheduledAt: at, deliveredAt: at, messageId: 'schedule-message' }];
     deps.notifyOwner = async () => {};
     deps.nativeSchedule = () => ({ history: async () => ({ records }), delete: async () => ({ deleted: true }) });
@@ -385,8 +386,10 @@ describeStorage(`周期工作耐久交付 (%s)`, backend => {
     native.notifications = Promise.resolve();
     Object.assign(native, { ctx: { get: () => undefined, agents: { get: () => undefined }, sessionPersistence: { stat: async () => ({ header: {} }) } }, getDomain: async () => ({ table: () => table }), serialize: async fn => fn(), reminderTargetRefusal: () => undefined, emitChanged: () => {}, retention: { days: 90, records: 1000 }, limits: { retention: { days: 90, records: 1000 } } });
     deps.nativeSchedule = () => bridgeScheduleService(native); deps.notifyOwner = async () => {};
-    const enabled = await digest.digestEnable({ kind: 'morning', time: '08:00:00', skill: 'custom-brief' });
-    const before = await repos.digests.getPlan(enabled.planId);
+    const args = { kind: 'morning', time: '08:00:00', skill: 'custom-brief', intentKey: 'owner-preview' };
+    const delivery = { channel: 'feishu', target: 'owner' };
+    const preview = await digest.customPlanPreview(args, delivery);
+    const { plan: before } = await digest.customPlanCreate(args, delivery, preview.fingerprint);
     const at = new Date(Date.now() - 120000).toISOString(), oldPrompt = table.get(before.schedule_id).record.prompt;
     const oldRecord = { scheduledAt: at, deliveredAt: at, messageId: 'old-native', prompt: oldPrompt };
     table.get(before.schedule_id).deliveryHistory.records.push(oldRecord);

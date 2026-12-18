@@ -114,15 +114,6 @@ export class DigestService {
     return digestWindowKey(kind, timeZone, now);
   }
 
-  /**
-   * Enable a smart plan (P24/P25): one durable business row plus one native
-   * Schedule task bound to the fixed access session. Schedule persistence is
-   * the enqueue; model work and platform acceptance are tracked separately on
-   * the occurrence row.
-   */
-  digestEnable(args: Record<string, unknown>, intentKey?: string): Promise<unknown> {
-    return this.withPlanWork(() => this.enablePlan(args, intentKey));
-  }
   private async legacyDraft(args: Record<string, unknown>, intentKey?: string) {
     const kind = String(args.kind ?? '');
     if (!['morning', 'evening', 'weekly', 'once'].includes(kind)) throw new Error('计划类型：morning/evening/weekly（daily/weekly 定时）或 once（一次性，演示与测试）。');
@@ -190,17 +181,6 @@ export class DigestService {
       return { plan: await this.plans.enable(preview.plan, { createOnce: true }) };
     });
   }
-  private async enablePlan(args: Record<string, unknown>, intentKey?: string): Promise<unknown> {
-    const draft = await this.legacyDraft(args, intentKey), plan = await this.plans.enable(draft.plan), { skill, title } = plan;
-    return {
-      planId: plan.id,
-      skill,
-      scheduleId: plan.schedule_id,
-      nextDueAt: plan.schedule_spec.at ?? null,
-      message: `${title}计划已开启（原生 Schedule 持久入队，绑定飞书接入会话）；到点唤醒 Lead 委派简报 Worker。`,
-    };
-  }
-
   digestControl(args: Record<string, unknown>): Promise<unknown> {
     return this.withPlanWork(() => this.controlPlan(args));
   }

@@ -1,9 +1,12 @@
+import { planReadSummary } from './ontology-sources.js';
+import type { SourceRegistry } from './source-registry.js';
 import type { Repos, SkillRunRow } from './repo.js';
-import { planDecisionId, planTriggerId, type PlanDecision, type PlanTriggerRow } from './repo/plan-trigger.js';
+import type { PlanTriggerRow } from './repo/plan-trigger.js';
+import type { PlanDecision } from './task-plan.js';
 import { scheduleGeneration } from './digest-trigger.js';
 import { scheduleReminders } from './schedule-message.js';
 import { firstSend, MORNING_APPLICATION } from './skill-app-draft.js';
-import { jsonFingerprint } from './util.js';
+import { manualPlanTriggerId, planDecisionId, planTriggerId, taskPlanFingerprint } from './task-plan-access.js';
 
 export interface PlanOccurrenceEvidence {
   triggerId: string | null; planId: string | null; source: 'schedule' | 'manual' | 'rerun' | null;
@@ -25,7 +28,7 @@ export function isMorningTestDelivery(trigger: { id: unknown; plan_id: unknown; 
   if (skillId !== MORNING_APPLICATION || typeof trigger.plan_id !== 'string' || typeof trigger.occurrence !== 'string') return false;
   const request = firstSend(trigger.plan_id), generation = `manual:${request}`;
   return trigger.occurrence === request && trigger.generation === generation
-    && trigger.id === planTriggerId(trigger.plan_id, generation, request);
+    && trigger.id === manualPlanTriggerId(trigger.plan_id, request);
 }
 
 function nativeMessage(trigger: PlanTriggerRow) {
@@ -41,13 +44,13 @@ function nativeMessage(trigger: PlanTriggerRow) {
 }
 
 function matchesSnapshot(trigger: PlanTriggerRow, run: SkillRunRow) {
-  if (jsonFingerprint([trigger.id, run.snapshot]) === run.request_hash) return true;
+  if (taskPlanFingerprint([trigger.id, run.snapshot]) === run.request_hash) return true;
   const prior = run.snapshot.continuation;
   if (trigger.snapshot.decision || !prior) return false;
   // Historical reruns hashed the in-memory Date columns of each tool call
   // as empty objects. Only these two columns had that representation.
   const runs = prior.runs.map(row => ({ ...row, calls: row.calls.map(call => ({ ...call, created_at: {}, updated_at: {} })) }));
-  return jsonFingerprint([trigger.id, { ...run.snapshot, continuation: { ...prior, runs } }]) === run.request_hash;
+  return taskPlanFingerprint([trigger.id, { ...run.snapshot, continuation: { ...prior, runs } }]) === run.request_hash;
 }
 
 export function matchesRun(row: PlanTriggerRow, run: SkillRunRow) {
@@ -57,7 +60,7 @@ export function matchesRun(row: PlanTriggerRow, run: SkillRunRow) {
     && plan.generation === row.generation && run.triggered_at?.toISOString() === snapshot.triggeredAt
     && (run.snapshot.continuation ? row.source === 'manual' : plan.triggeredAt === snapshot.triggeredAt)
     && matchesSnapshot(row, run)
-    && jsonFingerprint([plan.configuration, plan.authorization]) === jsonFingerprint([snapshot.configuration, snapshot.authorization])
+    && taskPlanFingerprint([plan.configuration, plan.authorization]) === taskPlanFingerprint([snapshot.configuration, snapshot.authorization])
     && skill?.id === plan.configuration?.skillId && skill?.id === (run.snapshot.provider ? run.skill_id : `managed:${run.skill_id}`)
     && skill.versionId === run.version_id && skill.packageHash === run.snapshot.package?.hash
     && (!snapshot.decision || (snapshot.decision.workItemId === run.work_item_id
@@ -73,8 +76,12 @@ export function matchesPlanDecision(trigger: PlanTriggerRow, workspaceId: string
     && (run_id ? ['queued', 'started', 'skipped'].includes(trigger.status) : decision.kind === trigger.status)
     && (decision.kind !== 'accepted' || !!decision.verifiedAt && (decision.authorization !== null || !!decision.fromRunId))
     && decision.origin === (source === 'schedule' ? 'schedule.occurred' : 'manual.requested')
-    && !!snapshot.configuration && decision.configurationHash === jsonFingerprint(snapshot.configuration)
+    && !!snapshot.configuration && decision.configurationHash === taskPlanFingerprint(snapshot.configuration)
     && (source === 'schedule' ? occurrence === snapshot.triggeredAt : generation === `manual:${occurrence}`);
+}
+
+export function manualPlanOccurrence(repos: Repos<'planTriggers'>, planId: string, requestId: string) {
+  return repos.planTriggers.get(manualPlanTriggerId(planId, requestId));
 }
 
 /** Project the original choice and the independently recorded disposition.
@@ -152,11 +159,40 @@ export async function planEvidence(repos: Repos<'planTriggers' | 'skillRuns' | '
   summary.runStatus = run.status; summary.deliveryStatus = run.delivery_status;
   if (run.status === 'completed') {
     const outcome = await repos.planTriggers.outcome(run.id);
-    const hash = jsonFingerprint(run.result ?? '');
+    const hash = taskPlanFingerprint(run.result ?? '');
     if (!outcome) missing.push('尚无可核对的结果回执。');
     else if (outcome.status !== 'completed' || outcome.plan_id !== plan_id || outcome.result_hash !== hash)
       missing.push('结果与原运行不符。');
     else summary.resultHash = hash;
   }
   return summary;
+}
+
+export async function planRunView(
+  context: { repos: Repos<'workPlanning' | 'planTriggers' | 'workItems' | 'skillRuns' | 'runHistory'>; registry?: SourceRegistry },
+  run: SkillRunRow,
+) {
+  const evidence = run.plan_id && context.repos.workPlanning.storage === 'sqlite' ? await planEvidence(context.repos, run) : undefined;
+  const checked = run.plan_id && run.read_scope?.version === 1 && Array.isArray(run.read_scope.targets) && run.read_scope.targets.length
+    ? await planReadSummary(context.registry, run) : undefined;
+  // A known source changed, or is no longer visible. A free-form result
+  // cannot reliably be split by source after the fact.
+  const visible = context.registry ? await context.registry.visible() : undefined;
+  const restricted = !!checked && checked.sources.length !== run.read_scope!.targets.length
+    || (await context.repos.runHistory.restrictions([run.work_item_id], { visible })).has(run.work_item_id);
+  return { planEvidence: evidence, planReads: evidence?.runId === run.id
+    ? checked ?? await planReadSummary(context.registry, run) : undefined, restricted };
+}
+
+export async function skillRunListView(
+  context: { repos: Repos<'runHistory'>; registry?: SourceRegistry },
+  summary: Awaited<ReturnType<Repos['skillRuns']['list']>>,
+) {
+  const visible = context.registry ? await context.registry.visible() : undefined;
+  const protectedWork = await context.repos.runHistory.restrictions(summary.rows.map(row => row.work_item_id), { visible });
+  return { ...summary, rows: summary.rows.map(row => protectedWork.has(row.work_item_id) ? {
+    id: row.id, work_item_id: row.work_item_id, skill_id: row.skill_id, version_id: row.version_id, mode: row.mode, trial: row.trial,
+    status: row.status, delivery_status: row.delivery_status, created_at: row.created_at, updated_at: row.updated_at,
+    restriction: 'revoked' as const, progress: '当前来源权限已变化。原结果已隐藏。', result: null,
+  } : row) };
 }

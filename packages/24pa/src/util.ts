@@ -17,6 +17,13 @@ function sortedKeys(value: unknown): unknown {
 export const sortedJson = (value: unknown) => JSON.stringify(sortedKeys(value));
 export const jsonFingerprint = (value: unknown) => hash(sortedJson(value));
 
+/** Legacy persisted fingerprints retain undefined fields as the literal undefined. */
+export function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value && typeof value === 'object') return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`).join(',')}}`;
+  return JSON.stringify(value) ?? 'undefined';
+}
+
 export const platformMessageKey = (channel: string, kind: string, businessKey: string, target: string): string => '24pa-' + hash(JSON.stringify([channel, kind, businessKey, target])).slice(0, 40);
 
 export const nowIso = (): string => new Date().toISOString();

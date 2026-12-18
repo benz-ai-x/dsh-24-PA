@@ -1,15 +1,15 @@
 import { isDeepStrictEqual } from 'node:util';
 import { competingCreate, type CalendarProof, type WriteGuard } from './source-write-proof.js';
 import type { PaConfig } from './config.js';
-import { effectiveSources, selectSource, sourceScopeFingerprint, SourcePreparationError } from './source-config.js';
+import { sourceObjectId, effectiveSources, selectSource, sourceScopeFingerprint, SourcePreparationError } from './source-config.js';
 import type { SourceRegistry, SourceTarget } from './source-registry.js';
 import type { SourceCalendarReader } from './source-calendar-reader.js';
 import type { Repos, WorkItemRow, ActionOperationRow } from './repo.js';
-import { sourceObjectId, type ObservedSourceItem } from './repo/source-projection.js';
-import { ExternalOperations, isCandidateOperation } from './external-operations.js';
-import { absoluteInstant } from './calendar-time.js';
+import type { ObservedSourceItem } from './repo/source-projection.js';
+import type { ExternalOperations } from './external-operations.js';
+import { isCandidateOperation, candidateCreation } from './candidate-target.js';
+import { formatLocalWallTime, absoluteInstant } from './calendar-time.js';
 import { hash, jsonFingerprint, sortedJson, text } from './util.js';
-import { wecomWallTime } from './wecom.js';
 import { wecomRepeatRule } from './wecom-channels.js';
 import { mapRemoteEvent } from './feishu-channels.js';
 import { sameCalendarTarget } from './source-calendar-intent.js';
@@ -36,16 +36,6 @@ interface SourceCalendarWritesDeps {
 const requestFields = ['sourceId', 'company', 'project', 'calendarId', 'channel', 'objectId', 'eventId', 'summary', 'title', 'start', 'end', 'durationMinutes',
   'timeZone', 'attendees', 'rrule', 'repeatScope', 'instanceStart', 'effect', 'reminderMinutes', 'instruction', '_authorization'];
 const unknown = (message: string) => Object.assign(new Error(message), { outcome: 'unknown' });
-
-// The platform has definitely not been called if the last authorization check fails.
-// Mark that failure explicitly so ExternalOperations does not infer a lost reply.
-async function whileAuthorized<T>(guard: CalendarWriteGuard | undefined, invoke: () => Promise<T>): Promise<T> {
-  if (guard) {
-    try { await guard.check(); }
-    catch (error) { throw Object.assign(error instanceof Error ? error : new Error(String(error)), { outcome: 'failed' }); }
-  }
-  return invoke();
-}
 
 function sameMinutes(actual: number[] | null, expected: number[] | null): boolean {
   return !!actual && !!expected && JSON.stringify(actual) === JSON.stringify([...expected].sort((a, b) => a - b));
@@ -119,7 +109,7 @@ export class SourceCalendarWrites {
       }
       let params: Record<string, any>;
       if (previous) {
-        if (isCandidateOperation(id)) await this.deps.external.candidateCreation(id, 'calendar', args);
+        if (isCandidateOperation(id)) candidateCreation(previous, 'calendar', args);
         if ((guard || previous.params.versionCheck) && (previous.work_item_id !== item.id
           || (previous.params.versionCheck?.expected ?? null) !== (guard?.expectedVersion ?? null)
           || (previous.params.previousOperationId ?? null) !== (guard?.previousOperationId ?? null)
@@ -213,14 +203,8 @@ export class SourceCalendarWrites {
     }
     const staged = await this.deps.external.stageWithId(id, item, action, params, undefined,
       this.deps.registry.attemptName(target, item.role));
-    let receipt: Record<string, any>;
-    try {
-      if (!staged.created && staged.row.status === 'succeeded') receipt = staged.row.receipt!;
-      else {
-        const response = await this.deps.external.perform(id, () => whileAuthorized(guard, () => this.invoke(id, kind, target, params)));
-        receipt = await this.accept(kind, id, params, response.data);
-      }
-    } catch (error) { await this.deps.external.fail(id, error); throw error; }
+    const receipt = await this.deps.external.settle(staged, () => this.invoke(id, kind, target, params),
+      response => this.accept(kind, id, params, response.data), guard && (() => guard.check()));
     return this.reported(item, kind, id, params, !!previous, receipt, guard);
   }
 
@@ -472,15 +456,15 @@ export class SourceCalendarWrites {
     if (target.platform === 'wecom') {
       if (kind !== 'create') {
         const repeat_mod = params.repeatScope ? { repeat_edit_type: { this: 'this_only', future: 'this_and_future', all: 'all' }[params.repeatScope as 'this' | 'future' | 'all'],
-          ...(params.instanceStart ? { repeat_event_time: wecomWallTime(new Date(params.instanceStart), params.timeZone) } : {}) } : undefined;
+          ...(params.instanceStart ? { repeat_event_time: formatLocalWallTime(new Date(params.instanceStart), params.timeZone) } : {}) } : undefined;
         const body = { schedule_id: params.eventId, ...(repeat_mod ? { repeat_mod } : {}),
           ...(kind === 'update' ? { ...(params.summary !== undefined ? { subject: params.summary } : {}),
-            ...(params.start ? { begin_time: wecomWallTime(new Date(params.start), params.timeZone) } : {}), ...(params.end ? { end_time: wecomWallTime(new Date(params.end), params.timeZone) } : {}) } : {}) };
+            ...(params.start ? { begin_time: formatLocalWallTime(new Date(params.start), params.timeZone) } : {}), ...(params.end ? { end_time: formatLocalWallTime(new Date(params.end), params.timeZone) } : {}) } : {}) };
         return this.deps.wecom(['calendar', 'schedules', kind === 'cancel' ? 'cancel' : 'update', '--json', JSON.stringify(body)]);
       }
       const repeat = wecomRepeatRule(params.rrule);
       return this.deps.wecom(['calendar', 'schedules', 'create', '--subject', params.summary,
-        '--begin-time', wecomWallTime(new Date(params.start), params.timeZone), '--end-time', wecomWallTime(new Date(params.end), params.timeZone),
+        '--begin-time', formatLocalWallTime(new Date(params.start), params.timeZone), '--end-time', formatLocalWallTime(new Date(params.end), params.timeZone),
         '--timezone', JSON.stringify({ timezone_id: params.timeZone }), '--reminders', JSON.stringify({ is_remind: params.reminderMinutes.length > 0, reminder_time: params.reminderMinutes.map((n: number) => -n * 60) }),
         ...(repeat ? ['--repeat-rule', JSON.stringify(repeat)] : [])]);
     }
@@ -509,8 +493,9 @@ export class SourceCalendarWrites {
       const staged = await this.deps.external.stageWithId(id, item, 'calendar.invite', { sourceTarget: target, eventId, attendees }, undefined,
         this.deps.registry.attemptName(target, item.role));
       if (!staged.created) return { state: 'succeeded', operationId: id, reused: true };
-      const response = await this.deps.external.perform(id, () => whileAuthorized(guard, () => this.deps.lark(['calendar', 'event.attendees', 'create', '--as', 'user', '--calendar-id', target.resource.id,
-        '--event-id', eventId, '--user-id-type', 'open_id', '--data', JSON.stringify({ attendees: attendees.map(user_id => ({ type: 'user', user_id })), need_notification: true })])));
+      const response = await this.deps.external.perform(id, () => this.deps.lark(['calendar', 'event.attendees', 'create', '--as', 'user', '--calendar-id', target.resource.id,
+        '--event-id', eventId, '--user-id-type', 'open_id', '--data', JSON.stringify({ attendees: attendees.map(user_id => ({ type: 'user', user_id })), need_notification: true })]),
+      guard && (() => guard.check()));
       if (!this.invited(response.data, attendees)) throw unknown('邀请回执未覆盖全部指定参会人，请核对原会议参与人；不重复创建会议或盲重发邀请。');
       await this.deps.repos().operations.update(id, { status: 'succeeded', receipt: { eventId, attendees, sourceTarget: target } });
       return { state: 'succeeded', operationId: id, count: attendees.length };

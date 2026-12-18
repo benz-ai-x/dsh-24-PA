@@ -9,7 +9,7 @@ import { createRepos } from '../../lib/repo.js';
 import { WorkItemLifecycle } from '../../lib/work-item-lifecycle.js';
 import { historyFilter } from '../../lib/run-history.js';
 import { WorkerRuns } from '../../lib/worker-runs.js';
-import { executionMarker } from '../../lib/work-completion.js';
+import { executionMarker } from '../../lib/host-turn.js';
 import { relayMessage } from '../helpers/relay.mjs';
 import { startPgCluster } from '../helpers/pg.mjs';
 describeStorage(`ordinary worker run journal / %s`, backend => {

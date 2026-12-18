@@ -37,7 +37,7 @@ describeStorage('durable model budget / %s', backend => {
     const id = randomUUID(); await repos.workItems.insert({ id, title: '原交办', role: 'memo', instruction: '完整输入', origin: 'local', parent_session_id: 'parent', child_session_id: id, delivery: 'local:parent', status: 'queued' }); await life.pump();
     const work = await repos.workItems.get(id); owner = { runId: work.active_worker_run_id, workId: id, sessionId: id, kind: 'worker' };
     events = []; session = { id, header: { cwd: '/workspace', parentSession: 'parent' }, ownEvents: () => events };
-    budget = new ModelBudgets({ host: () => ({}), context: () => ({ repos, path: '/workspace', binding: 'binding', config: config({}), timeZone: 'Asia/Shanghai', maxWorkers: 8 }), activate() {}, detached: fn => fn() });
+    budget = new ModelBudgets({ executions: { run: work => work() }, host: () => ({}), context: () => ({ repos, path: '/workspace', binding: 'binding', config: config({}), timeZone: 'Asia/Shanghai', maxWorkers: 8 }), activate() {}, detached: fn => fn() });
   });
   afterEach(async () => { await db?.close(); }); afterAll(async () => { await cluster?.stop(); });
   const request = { turn: 1, step: 1, route: { provider: 'proposed', model: 'alias' } };
@@ -155,7 +155,7 @@ describeStorage('durable model budget / %s', backend => {
       attempts++; if (response === 'unknown') throw new Error('connection lost after sending');
       return response === 'rejected' ? { error: new Error('native prompt explicitly rejected') } : { accepted: true };
     } } };
-    const service = new ModelBudgets({ host: () => host, context: () => ({ repos, path: '/workspace', binding, config: config({ maxRequests: 0 }), timeZone: 'Asia/Shanghai', maxWorkers: 1 }), activate() {}, detached: fn => fn(), ...deps });
+    const service = new ModelBudgets({ executions: { run: work => work() }, host: () => host, context: () => ({ repos, path: '/workspace', binding, config: config({ maxRequests: 0 }), timeZone: 'Asia/Shanghai', maxWorkers: 1 }), activate() {}, detached: fn => fn(), ...deps });
     const input = { workspaceBinding: 'binding', requestId: randomUUID(), runId: owner.runId, workId: owner.workId, sessionId: owner.sessionId, scope: 'next-model-request', confirm: true };
     return { service, host, input, attempts: () => attempts, rebind: () => { binding = 'binding-after-restart'; input.workspaceBinding = binding; }, respond: value => { response = value; } };
   };

@@ -272,17 +272,17 @@ describe('隔离消息入口的工具面与提示', () => {
 
   it('打开时接入会话多挂 pa24_route，并多一节路由说明；关着时工具面与提示都不变', async () => {
     const on = await fixture({ router: true }), off = await fixture();
-    expect(on.rt.routerEntryTools('feishu-access')).toEqual(['pa24_route']);
-    for (const role of ['weixin-access', 'local-robot', 'worker', null]) expect(on.rt.routerEntryTools(role)).toEqual([]);
-    expect(off.rt.routerEntryTools('feishu-access')).toEqual([]);
+    expect(on.rt.toolAuthority.routerEntryTools('feishu-access')).toEqual(['pa24_route']);
+    for (const role of ['weixin-access', 'local-robot', 'worker', null]) expect(on.rt.toolAuthority.routerEntryTools(role)).toEqual([]);
+    expect(off.rt.toolAuthority.routerEntryTools('feishu-access')).toEqual([]);
 
     const withEntry = await mountedFor(on), without = await mountedFor(off);
     expect(withEntry).toContain('pa24_route');
     expect(withEntry.filter(name => name !== 'pa24_route')).toEqual(without);
     expect(without).not.toContain('pa24_route');
 
-    expect(on.rt.routerEntrySection()).toContain('pa24_route');
-    expect(off.rt.routerEntrySection()).toBe('');
+    expect(on.rt.toolAuthority.routerEntrySection()).toContain('pa24_route');
+    expect(off.rt.toolAuthority.routerEntrySection()).toBe('');
     // The routing instructions are a section of their own, never part of the prompt every entry gets.
     // Version 3: the section also says how work goes to a managed business Skill and how an item is authorized (#350).
     // Version 4: and how the owner's withdrawal of an authorization is put on record (#352).

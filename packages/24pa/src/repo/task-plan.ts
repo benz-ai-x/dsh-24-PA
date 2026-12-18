@@ -4,7 +4,6 @@ import type { TaskPlanAuthorization, TaskPlanBlock, TaskPlanConfiguration } from
 import type { DigestPlanRow } from './digest.js';
 import { lockPlanSkill, type SkillEntryRow } from './skill.js';
 import { SkillRunRepo, type SkillRunRow } from './skill-run.js';
-import { digestWindowKey } from '../digest-period.js';
 import { jsonFingerprint } from '../util.js';
 import { legacyDeliveryStatus, legacyExecutionStatus } from './legacy-plan-history.js';
 
@@ -130,10 +129,11 @@ export class TaskPlanRepo {
     });
   }
   /** Old date/week windows are evidence of prior execution, never new Runs. */
-  async legacyTriggerHandled(id: string, scheduleId: string | undefined, at: Date, tx: PaQueryer = this.db): Promise<boolean> {
+  async legacyTriggerHandled(id: string, scheduleId: string | undefined, at: Date,
+    windowOf: (kind: string, timeZone: string, at: Date) => string, tx: PaQueryer): Promise<boolean> {
     const migration = await this.migration(id, tx);
     if (!migration || migration.original.schedule_id !== scheduleId || at.getTime() > new Date(migration.migrated_at).getTime()) return false;
-    const window = digestWindowKey(migration.original.kind, migration.time_zone, at);
+    const window = windowOf(migration.original.kind, migration.time_zone, at);
     return !!(await tx.query('select id from pa24.digest_occurrence where plan_id = $1 and window_key = $2', [id, window])).rowCount;
   }
   /** Captures only the already checked scope. A draft or copy cannot enable
@@ -175,13 +175,6 @@ export class TaskPlanRepo {
         on conflict (plan_id, key) do update set kind = excluded.kind, reason = excluded.reason`, [id, block.key, block.kind, block.reason]);
       await tx.query("update pa24.digest_plan set status = 'paused', revision = revision + 1, updated_at = now() where id = $1", [id]);
       await new SkillRunRepo(this.db).cancelQueuedPlan(id, `计划阻断：${block.reason}`, tx, undefined, 'blocked');
-    });
-  }
-  async clearBlock(id: string, key: string): Promise<void> {
-    await this.db.withTransaction(async tx => {
-      await tx.query('select id from pa24.digest_plan where id = $1 for update', [id]);
-      const result = await tx.query('delete from pa24.task_plan_block where plan_id = $1 and key = $2 returning key', [id, key]);
-      if (result.rowCount) await tx.query('update pa24.digest_plan set revision = revision + 1, updated_at = now() where id = $1', [id]);
     });
   }
   async repairBlock(input: PlanSelection & { key: string }): Promise<TaskPlanRow> {
