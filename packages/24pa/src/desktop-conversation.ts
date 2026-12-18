@@ -1,3 +1,4 @@
+import type { draftDefaults } from './preferences.js';
 import { desktopCommit, desktopRead, desktopReverse, type DesktopItem, type DesktopScope, type DesktopState } from './desktop-journal.js';
 import { desktopCandidates, matches } from './desktop-selection.js';
 import { DesktopGoalPreview } from './desktop-goal-preview.js';
@@ -19,7 +20,7 @@ export interface DesktopContext extends DesktopScope {
   notify?: AppSchedule['channel'];
   timeZone: string;
   meetingDurationMinutes?: number | null;
-  defaults?: Parameters<typeof prepareDrafts>[5];
+  defaults?: ReturnType<typeof draftDefaults>;
   destinations?: { id: string; name: string; domain: string; platform: string }[];
 }
 
@@ -146,7 +147,7 @@ export class DesktopConversation {
       // The host message and its single interpretation are authoritative.
       // Old tools may send draft fields, but they cannot add or alter a row.
       const drafts = message && op === 'prepare' ? request.drafts : [];
-      const business = () => prepareDrafts([], source, drafts, today, scope.meetingDurationMinutes, scope.defaults);
+      const business = () => prepareDrafts(source, drafts, today, scope.meetingDurationMinutes, scope.defaults);
       if (request.intent === 'prepare') {
         const proposal = structuredClone(this.goals.propose(goalScope, request, source, expectedRevision, scope.timeZone,
           { existing:state.items, sourceRequestId:message ? requestId : undefined, prepareBusiness:drafts.length ? business : undefined }));

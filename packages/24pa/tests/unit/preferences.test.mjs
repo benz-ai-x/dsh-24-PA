@@ -28,7 +28,7 @@ it('跨日、整点和夏令时均按工作区当地时钟，间隔左闭右开'
 it('只为明示同步的新草稿建议默认来源，保留原文、明确平台和既有时间，提前提醒进入对应确认参数', () => {
   const prefs = validatePreferences({ reminderMinutes: 20, calendar: 'wecom' });
   const defaults = draftDefaults(prefs, effectiveSources(DEFAULT_CONFIG));
-  const prepare = (quote, args = {}) => prepareDrafts([], { id: 'a', text: quote },
+  const prepare = (quote, args = {}) => prepareDrafts({ id: 'a', text: quote },
     [{ quote, kind: 'event', title: '面试', time: '14:00', ...args }], '2026-11-02', 45, defaults)[0];
   expect(prepare('面试').target).toBeUndefined();
   expect(prepare('同步面试', { syncQuote:'同步' })).toMatchObject({ reminderMinutes: 20, target: 'wecom', end: '14:45', defaultMinutes: 45 });
