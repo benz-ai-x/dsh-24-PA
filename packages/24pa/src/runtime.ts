@@ -79,12 +79,12 @@ import { WorkerLaunch } from './worker-launch.js';
 import { dispatchBasis } from './dispatch-basis.js';
 import { todoCompletion, todoReference, todoScopeQuestion } from './todo-reference.js';
 import { planReadCompletion, planReadHold } from './accepted-plan-result.js';
-import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools, knownTenant, pilotPolicy } from './ontology-worker.js';
+import { assertRoutedEntry, checkEntry, evidenceTools, pilotPolicy } from './routed-authority.js';
 import { choiceSnapshot, pickItem, pickWorkNumber, sameNames, type AttachCandidate, type AttachReason, type Located } from './work-attach.js';
 import { IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
 import { acquireHostLock, type HostLock } from './lock.js';
 import { ConfigError, VOLC_TTS_VOICES, type PaConfig } from './config.js';
-import { FeishuSetup, feishuBindingConflict } from './feishu-setup.js';
+import { FeishuSetup, feishuBindingConflict, knownTenant } from './feishu-setup.js';
 import { runLarkCli, sendLarkAudioMessage } from './lark.js';
 import { resolveTtsEngine, probeTts, type TtsReadiness } from './tts.js';
 import { secretStatus, resolveSecret, secretRefs, secretEnvironment, SECRET_KEYS, type SecretKey, type SecretStore, type SecretStatus } from './secrets.js';
@@ -301,7 +301,7 @@ export class PaRuntime {
         { target: row.target, outboxId: row.id, deliveryId: messageId, nativeMessageId: row.channel === 'feishu' ? messageId : null });
     },
     beforeSend: async row => await this.planResults.beforeSend(row) ?? await this.weixin.beforeSend(row)
-      ?? await planReadHold(this.repos!, row, item => this.readAcceptedEvidence(item),
+      ?? await planReadHold(this.repos!, row, item => this.workerActions.readAcceptedEvidence(item),
         async item => assertRoutedEntry(this.entryContext((await this.ontologyWorkspace()).workspaceId), item, 'identify')),
     updated: row => this.planResults.updated(row),
     adapters: {
@@ -1771,7 +1771,7 @@ export class PaRuntime {
     completion: { workspacePath: () => this.workspace!.statePath,
       resolve: async (item, failed) => await calendarReadCompletion(this.repos!, item, failed)
         ?? await todoCompletion(this.repos!, item, failed)
-        ?? await planReadCompletion(this.repos!, item, failed, current => this.readAcceptedEvidence(current)),
+        ?? await planReadCompletion(this.repos!, item, failed, current => this.workerActions.readAcceptedEvidence(current)),
       read: item => new WorkCompletionHistory(this.ctx, async work => (await this.repos!.modelBudget.releases(work.active_worker_run_id ?? ''))
         .filter(row => row.run_id === work.active_worker_run_id && row.work_item_id === work.id && row.session_id === (work.child_session_id ?? work.id) && row.status === 'used' && row.record.consumedAt && row.record.executionId === work.execution_id)
         .map(row => ({ messageId: row.native_message_id, consumedAt: row.record.consumedAt! }))).read(item),
@@ -2587,7 +2587,7 @@ export class PaRuntime {
     }
     if (mandate.capabilities.some(capability => !current.has(name(capability)))) return '这个职责获准的业务动作已变化';
     if (planRead) {
-      try { await this.readAcceptedEvidence(item); }
+      try { await this.workerActions.readAcceptedEvidence(item); }
       catch { return '原授权、入口、来源或采纳项依据已变化，不能读取'; }
     }
     return null;
@@ -3012,7 +3012,7 @@ export class PaRuntime {
         await this.workerActions.checkWorkOrigin(item, (await this.ontologyWorkspace()).workspaceId);
       }
     },
-    readAcceptedEvidence: item => this.readAcceptedEvidence(item),
+    readAcceptedEvidence: item => this.workerActions.readAcceptedEvidence(item),
     originalPlanEntry: (item, agent) => this.originalPlanEntry(item, agent),
     remoteWork: (item, sessionId) => this.weixinEntry.allowsWork(item, sessionId),
     remoteView: item => this.weixinEntry.workView(item),
@@ -3044,7 +3044,7 @@ export class PaRuntime {
     ontology: () => this.ontologyWorkspace(), entry: id => this.entryContext(id), remote: () => this.weixin,
     resolve: id => this.ctx.sessionController.resolveAgent(id), role: agent => this.toolAuthority.roleFor(agent),
     skillHandler: name => this.skillBusinessAction(name), canFinish: id => this.workerRuns.finishingBudgetStep(id),
-    readAccepted: item => this.readAcceptedEvidence(item),
+    hasRoutingEntry: () => !!this.routerEntry, readObject: ref => this.ontologyRead(ref),
     onPending: async (key, text, trigger) => { await this.notifyEntry(key, text, trigger); void this.kickOutbox(); },
     // Previously registered workspace role extensions still receive their original third argument.
     dispatch: (handler, args, item, guard) => handler(args, item, this, guard),
@@ -3056,12 +3056,6 @@ export class PaRuntime {
     // The pilot switch controls admission. Existing grants still require the live binding of this ledger.
     return { repos: this.repos!, config, workspaceId, weixinSessionId: this.weixin.activeSession(workspaceId),
       requireTenant: this.routerPilot, entryId: this.accessSessionId ?? '', appId: this.secretEnv()[config.appIdEnv] ?? '' };
-  }
-
-  private async readAcceptedEvidence(item: WorkItemRow) {
-    const { workspaceId } = await this.ontologyWorkspace();
-    if (!this.routerEntry || !this.accessSessionId) throw new Error('工作区尚未就绪。');
-    return acceptedEvidence({ ...this.entryContext(workspaceId), read: ref => this.ontologyRead(ref) }, item);
   }
 
   async memorySnapshot(input: Record<string, unknown> = {}, history = false) {

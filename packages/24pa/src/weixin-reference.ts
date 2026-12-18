@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { checkWeixinEntry } from './ontology-worker.js';
+import { checkWeixinEntry } from './routed-authority.js';
 import type { Repos } from './repo/index.js';
 import type { OutboxRow } from './repo/outbox.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';

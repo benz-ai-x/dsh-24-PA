@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { PaDb, PaQueryer } from './db.js';
-import { isPilotPolicy, weixinGrantAllowed } from './ontology-worker.js';
+import { isPilotPolicy, weixinGrantAllowed } from './routed-authority.js';
 import type { Repos } from './repo/index.js';
 import type { RoutingEvalRow, RoutingEvaluation, RoutingItem, RoutingItemRow } from './repo/routing-eval.js';
 import { decisionItemId, type OwnerIntentRef } from './work-authorization.js';

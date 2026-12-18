@@ -11,6 +11,10 @@ import { effectiveSources, selectSource, sourceConfigurationFingerprint } from '
 import { checkNameAvailable, configuredId, identifier, inspectResource, listResources, resourcePatch, SetupError, type Resource, type ResourceKind } from './feishu-resources.js';
 import { hash } from './util.js';
 
+export function knownTenant(tenant: unknown): tenant is string {
+  return typeof tenant === 'string' && !!tenant && tenant.trim() === tenant && tenant !== 'unknown';
+}
+
 type Input = Record<string, unknown>;
 type Impact = Awaited<ReturnType<WorkspacePreferences['impact']>>;
 type Identity = { appId: string; owner: string; tenant: string; name: string };

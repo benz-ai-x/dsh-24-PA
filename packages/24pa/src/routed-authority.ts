@@ -1,10 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
-import { readAcceptedPlan } from './accepted-plan-read.js';
 import type { PaConfig } from './config.js';
-import { feishuBindingConflict } from './feishu-setup.js';
+import { feishuBindingConflict, knownTenant } from './feishu-setup.js';
 import { WORKER_BASE_TOOLS } from './roles.js';
 import { workActions } from './ontology-business.js';
-import type { ObjectRef, ObjectView } from './ontology-types.js';
 import type { Repos } from './repo/index.js';
 import { triggerEventId, triggerIdentity, triggerRouteKey, type TriggerEventRow } from './repo/trigger-event.js';
 import type { WorkItemRow } from './repo/work.js';
@@ -20,20 +18,14 @@ export const isPilotPolicy = (version?: string) => version?.startsWith(pilotPref
 
 export const evidenceTools = ['pa24_work', 'pa24_run'];
 
-export interface EvidenceContext {
+export interface RoutedEntryContext {
   repos: Repos;
   config: PaConfig;
   workspaceId: string;
   appId: string;
   entryId: string;
   weixinSessionId?: string;
-  read(ref: ObjectRef): Promise<ObjectView>;
-}
-
-type EntryContext = Omit<EvidenceContext, 'read'> & { requireTenant?: boolean };
-
-export function knownTenant(tenant: unknown): tenant is string {
-  return typeof tenant === 'string' && !!tenant && tenant.trim() === tenant && tenant !== 'unknown';
+  requireTenant?: boolean;
 }
 const entryChanged = () => new Error('这项交办的原话、来源、身份或授权已变化，无法核对原入口。');
 
@@ -68,7 +60,7 @@ export async function checkWeixinEntry(repos: Repos, workspaceId: string, sessio
 
 /** The inbound adapter stores the event as received, but routes its trimmed text. Reconstruct the
  * identity from that record and today's binding, including the pre-tenant placeholder used by Feishu. */
-export async function checkEntry({ config, repos, workspaceId, appId, entryId, weixinSessionId, requireTenant }: EntryContext, trigger: TriggerEventRow) {
+export async function checkEntry({ config, repos, workspaceId, appId, entryId, weixinSessionId, requireTenant }: RoutedEntryContext, trigger: TriggerEventRow) {
   if (trigger.source === 'weixin') {
     if (!weixinSessionId || weixinSessionId === entryId || config.storage !== 'sqlite') throw entryChanged();
     return checkWeixinEntry(repos, workspaceId, weixinSessionId, trigger);
@@ -92,7 +84,7 @@ export async function checkEntry({ config, repos, workspaceId, appId, entryId, w
   if (binding?.status !== 'active' || binding.lark_profile !== config.larkProfile) throw entryChanged();
 }
 
-async function checkExecutor({ config, repos, entryId }: EntryContext, item: WorkItemRow, execution: WorkMandate['execution']) {
+async function checkExecutor({ config, repos, entryId }: RoutedEntryContext, item: WorkItemRow, execution: WorkMandate['execution']) {
   if (!config.enabledWorkers.includes(item.role)) throw entryChanged();
   if (execution.kind === 'role') {
     if (item.execution_mode !== 'worker' || execution.role !== item.role || item.role === 'skill') throw entryChanged();
@@ -111,7 +103,7 @@ async function checkExecutor({ config, repos, entryId }: EntryContext, item: Wor
 
 /** Validate origin and authority for either a live action or a quoted result. The caller checks
  * run liveness and the specific grant separately. Never treat a missing decision as legacy here. */
-export async function assertRoutedEntry(context: EntryContext, item: WorkItemRow, scope: 'continue' | 'identify' = 'continue') {
+export async function assertRoutedEntry(context: RoutedEntryContext, item: WorkItemRow, scope: 'continue' | 'identify' = 'continue') {
   const { repos } = context;
   const decision = item.decision_id && await repos.routingDecisions.get(item.decision_id);
   if (!decision || decision.kind !== 'accept' || decision.work_item_id !== item.id || !decision.eval_id
@@ -171,9 +163,9 @@ export async function assertRoutedEntry(context: EntryContext, item: WorkItemRow
 }
 
 /** Re-read the decision, authorization and source bindings on each call, including a continuation in a later turn. */
-export async function acceptedEvidence(context: EvidenceContext, item: WorkItemRow) {
+export async function authorizeAcceptedPlan(context: RoutedEntryContext, item: WorkItemRow) {
   const { mandate, trigger } = await assertRoutedEntry(context, item);
   if (mandate.access !== 'item' || mandate.execution.kind !== 'role' || item.role !== 'calendar'
     || mandate.capabilities.length !== 1 || trigger.source !== 'feishu') throw entryChanged();
-  return readAcceptedPlan(context, mandate.capabilities[0]!, trigger, mandate.ownerEvidence.ownerIntentRef.quote);
+  return { grant: mandate.capabilities[0]!, trigger, quote: mandate.ownerEvidence.ownerIntentRef.quote };
 }

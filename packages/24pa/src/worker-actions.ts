@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { readAcceptedPlan } from './accepted-plan-read.js';
 import { localDay } from './calendar-time.js';
 import { bindGrantedCalendarWrite, calendarReference } from './calendar-reference.js';
 import type { PaConfig } from './config.js';
@@ -7,7 +8,8 @@ import { desktopGrant, isDesktopWork } from './desktop-work.js';
 import type { AgentResolution, DshAgent } from './host.js';
 import { actOnObject } from './ontology.js';
 import { ChangedWork, currentWork, workActions } from './ontology-business.js';
-import { assertRoutedEntry, isPilotPolicy, type EvidenceContext } from './ontology-worker.js';
+import type { ObjectRef, ObjectView } from './ontology-types.js';
+import { assertRoutedEntry, authorizeAcceptedPlan, isPilotPolicy, type RoutedEntryContext } from './routed-authority.js';
 import { capturePlanReads } from './plan-run-access.js';
 import { isProjectMeetingWork, projectMeetingGrant, type ProjectMeetingGrant } from './project-meeting-worker.js';
 import type { Repos, TriggerEventRow, WorkItemRow } from './repo.js';
@@ -33,7 +35,7 @@ interface Dependencies {
   roles: RoleRegistry;
   registry: SourceRegistry;
   ontology(): Promise<{ workspaceId: string; owner: string; repos: Repos }>;
-  entry(id: string): Omit<EvidenceContext, 'read'> & { requireTenant?: boolean };
+  entry(id: string): RoutedEntryContext;
   planAccess: TaskPlanAccess;
   skills(): Pick<SkillRuns, 'waitForInput'>;
   workerRuns(): Pick<WorkerRuns, 'wait' | 'observe'>;
@@ -44,7 +46,8 @@ interface Dependencies {
   skillHandler(action: string): WorkerActionHandler;
   planning(action: string): boolean;
   planningArgs(item: WorkItemRow, args: Record<string, unknown>): Promise<Record<string, unknown>>;
-  readAccepted(item: WorkItemRow): Promise<unknown>;
+  hasRoutingEntry(): boolean;
+  readObject(ref: ObjectRef): Promise<ObjectView>;
   onPending(key: string, text: string, trigger: TriggerEventRow): Promise<void>;
   dispatch(handler: WorkerActionHandler, args: Record<string, unknown>, item: WorkItemRow, guard?: WorkerActionGuard): Promise<unknown>;
 }
@@ -246,12 +249,20 @@ export class WorkerActions {
     });
   }
 
+  async readAcceptedEvidence(item: WorkItemRow) {
+    const { workspaceId } = await this.deps.ontology();
+    const context = this.deps.entry(workspaceId);
+    if (!this.deps.hasRoutingEntry() || !context.entryId) throw new Error('工作区尚未就绪。');
+    const { grant, trigger, quote } = await authorizeAcceptedPlan(context, item);
+    return readAcceptedPlan({ ...context, read: this.deps.readObject }, grant, trigger, quote);
+  }
+
   /** No platform calls. Keep revalidation and the historical read on a single SQLite snapshot. */
   async workerPlanEvidence(item: WorkItemRow) {
     return this.db.withTransaction(async () => {
       const current = await this.repos!.workItems.get(item.id);
       if (current?.status === 'running' && current.active_worker_run_id === item.active_worker_run_id) {
-        try { return await this.deps.readAccepted(current); }
+        try { return await this.readAcceptedEvidence(current); }
         catch { /* Missing or stale evidence cannot grant access to a different revision. */ }
       }
       return this.refusedWorkAction(item, 'accepted_item_evidence', { allowed: false, code: 'not_granted',

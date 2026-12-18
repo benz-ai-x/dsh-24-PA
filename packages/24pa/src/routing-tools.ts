@@ -18,7 +18,7 @@ import { captureWorkOwnerInput } from './work-owner-input.js';
 import { wordCount } from './word-count.js';
 import { ownerReadTarget, checkWritePartition, readForItem, readIntents, prepareBatchWrite, TodoConfirmation, type OwnerRead, type ReadScope } from './plan-calendar-read.js';
 import { pinAcceptedItems } from './accepted-plan-read.js';
-import { evidenceTools, weixinCapability } from './ontology-worker.js';
+import { evidenceTools, weixinCapability } from './routed-authority.js';
 import type { TodoInstruction } from './todo-instruction.js';
 import type { TodoReference } from './todo-reference.js';
 import type { CalendarReference } from './calendar-reference.js';

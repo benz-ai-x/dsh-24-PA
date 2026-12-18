@@ -3,8 +3,7 @@ import { appEvidence, appTools, checkWecomService } from './application-links.js
 import { desktopRead } from './desktop-journal.js';
 import { goalStep, saveGoalProof } from './desktop-goal-proof.js';
 import { messageProof } from './message-proof.js';
-import { knownTenant } from './ontology-worker.js';
-import { feishuBindingConflict } from './feishu-setup.js';
+import { feishuBindingConflict, knownTenant } from './feishu-setup.js';
 import { weixinIdentity } from './repo/weixin.js';
 import { effectiveSources } from './source-config.js';
 import { serviceKind } from './task-plan.js';

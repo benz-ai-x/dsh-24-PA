@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { pickItem, pickWorkNumber, sameNames, type Located } from './work-attach.js';
-import { assertRoutedEntry, checkEntry, isPilotPolicy } from './ontology-worker.js';
+import { assertRoutedEntry, checkEntry, isPilotPolicy } from './routed-authority.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';
 import type { WorkItemRow } from './repo/work.js';
 import type { WorkMandate } from './repo/work-mandate.js';

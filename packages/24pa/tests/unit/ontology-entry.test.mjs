@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from 'vitest';
-import { assertRoutedEntry, checkEntry } from '../../lib/ontology-worker.js';
+import { assertRoutedEntry, checkEntry } from '../../lib/routed-authority.js';
 import { EVENT_E, QUOTE_A, leadTurn, ownerMessage, routingFixture } from '../helpers/routing-runtime.mjs';
 import { managedSkill } from '../helpers/superagent-dispatch.mjs';
 

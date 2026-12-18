@@ -11,7 +11,7 @@ import { WeixinAccess } from '../../lib/weixin-access.js';
 import { WeixinEntry } from '../../lib/weixin-entry.js';
 import { InboxLifecycle } from '../../lib/inbox-lifecycle.js';
 import { RoutingTools } from '../../lib/routing-tools.js';
-import { assertRoutedEntry, checkEntry, pilotPolicy } from '../../lib/ontology-worker.js';
+import { assertRoutedEntry, checkEntry, pilotPolicy } from '../../lib/routed-authority.js';
 import { workResultDelivery } from '../../lib/work-completion.js';
 import { LEDGER } from '../helpers/superagent-dispatch.mjs';
 

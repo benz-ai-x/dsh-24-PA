@@ -2,7 +2,7 @@ import type { BusinessToolPolicy } from './business-tool-scope.js';
 import type { PaConfig } from './config.js';
 import type { DshAgent, DshContext } from './host.js';
 import { ROLE_TOOLS } from './local-tool-access.js';
-import { evidenceTools } from './ontology-worker.js';
+import { evidenceTools } from './routed-authority.js';
 import { dispatchableExecutors, PILOT_ROUTER_ENTRY_TEXT, ROUTER_ENTRY_SECTION, workspaceRulesSection } from './prompts.js';
 import type { Repos, WorkItemRow } from './repo.js';
 import { workerRoleTools, type RoleRegistry, type RuntimeRole } from './roles.js';

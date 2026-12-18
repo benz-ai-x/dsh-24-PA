@@ -3,11 +3,17 @@ import { localDay } from './calendar-time.js';
 import type { PaConfig } from './config.js';
 import { acceptedItems, assertPlanningAccess, firstAccepted, readPlanningObject } from './ontology-planning.js';
 import type { EvidenceRef, ObjectRef, ObjectView } from './ontology-types.js';
-import type { EvidenceContext } from './ontology-worker.js';
 import type { Repos } from './repo/index.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';
 import type { CapabilityGrant, GrantTarget } from './repo/work-mandate.js';
 import type { PlanRead } from './plan-calendar-read.js';
+
+interface EvidenceContext {
+  repos: Repos;
+  config: Pick<PaConfig, 'timeZone'>;
+  workspaceId: string;
+  read(ref: ObjectRef): Promise<ObjectView>;
+}
 
 // Only historical multi-item grants relied on the original wording check.
 // Never use it to select a new read or to reinterpret a frozen first item.
