@@ -59,7 +59,7 @@ it('核验前后均能从同一日程交办列举来源并继续读取，失效�
   expect(entry(await f.call())).toMatchObject({ previousCheckAt: previous, status: 'pending', evidence: null });
   const reopened = f.make();
   await reopened.bind(f.workspace);
-  expect(entry(await reopened.sourceRegistry.list())).toMatchObject({ previousCheckAt: previous, status: 'pending', evidence: null });
+  expect(entry(await reopened.workspaceSources.registry.list())).toMatchObject({ previousCheckAt: previous, status: 'pending', evidence: null });
 });
 
 it('历史来源被移除后仍能通过 DSH 列举，日期保持数据库原值，不重新启用', async () => {
