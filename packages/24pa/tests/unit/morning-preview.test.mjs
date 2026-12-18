@@ -59,9 +59,9 @@ it('昨日复盘后撤销交办或移除成果来源，晨报只列仍可核验�
     const { rt, repos } = f, { timeZone } = rt.config;
     const date = localDay(new Date(), timeZone, -1).date;
     const day = { date, timeZone }, planId = `day:${timeZone}:${date}`, reviewId = `review:${timeZone}:${date}`;
-    const source = (await rt.sourceRegistry.list()).entries.find(row => row.domain === 'todo');
-    expect((await rt.sourceRegistry.check(source.id)).state).toBe('verified');
-    const target = await rt.sourceRegistry.storedReadTarget(source.id);
+    const source = (await rt.workspaceSources.registry.list()).entries.find(row => row.domain === 'todo');
+    expect((await rt.workspaceSources.registry.check(source.id)).state).toBe('verified');
+    const target = await rt.workspaceSources.registry.storedReadTarget(source.id);
     const observedAt = new Date().toISOString(), nativeId = 'contract';
     const proof = { kind: 'todo', id: sourceObjectId(target, nativeId), purpose: 'fulfills',
       observation: { ...target, kind: 'todo', nativeId, observedAt, status: 'completed' } };
@@ -80,7 +80,7 @@ it('昨日复盘后撤销交办或移除成果来源，晨报只列仍可核验�
     await repos.workPlanning.save(planId, 0, { ...day, items, accepted: { revision: 1, items } }, 'adopt', 'original');
     await repos.workPlanning.save(reviewId, 0, { ...day, acceptedRevision: 1, results }, 'review', 'review');
     await repos.workPlanning.save(planId, 1, { ...day, accepted: { revision: 2, items: [{ ...items[2], title: '后来改版' }] } }, 'adopt', 'later');
-    const query = vi.spyOn(rt.sourceTodo, 'query');
+    const query = vi.spyOn(rt.workspaceSources.todos, 'query');
     const preview = () => rt.ownerWorkspace.desktop({ workspaceBinding: rt.workspaceBinding, op: 'morning_preview',
       schedule: { repeat: 'daily', time: '08:00', channel: 'none', voice: false } });
     const before = await preview();

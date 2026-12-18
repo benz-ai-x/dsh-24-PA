@@ -320,7 +320,7 @@ describe('平台写了 1 次，本地回执丢了', () => {
     const [done] = await operations(f, workId);
 
     // Its own answer got there first; the look that was going to repair it finds it done.
-    const outcome = await f.rt.sourceCalendarWrites.completeWrite(await f.rt.repos.operations.get(done.id), { eventId: done.receipt.eventId, by: 'found' });
+    const outcome = await f.rt.workspaceSources.calendarWrites.completeWrite(await f.rt.repos.operations.get(done.id), { eventId: done.receipt.eventId, by: 'found' });
 
     expect(outcome).toMatchObject({ operationId: done.id, reused: true });
     expect(JSON.stringify((await operations(f, workId))[0].receipt)).toBe(JSON.stringify(done.receipt));
@@ -392,8 +392,8 @@ describe('沿用原操作读回其他写入（#352）', () => {
   ])('日程 %s 的返回丢失，只凭原对象的实际变化补记', async (kind, args) => {
     const { f, workId } = await granted();
     const item = await f.rt.repos.workItems.get(workId);
-    const { eventId } = await f.rt.sourceCalendarWrites.write(item, 'create', { ...CREATE, sourceId: 'cal-team' });
-    const { operationId } = await f.rt.sourceCalendarWrites.write(item, kind, { ...args, sourceId: 'cal-team', eventId });
+    const { eventId } = await f.rt.workspaceSources.calendarWrites.write(item, 'create', { ...CREATE, sourceId: 'cal-team' });
+    const { operationId } = await f.rt.workspaceSources.calendarWrites.write(item, kind, { ...args, sourceId: 'cal-team', eventId });
     await lose(f, workId, operationId);
     const before = await writes(f);
     expect(await f.rt.operationReceipts.recheck(workId)).toMatchObject([{ operationId, eventId, outcome: 'settled', by: 'found' }]);
@@ -406,8 +406,8 @@ describe('沿用原操作读回其他写入（#352）', () => {
   it('日程改期只有标题相同，起止不匹配，保留未知。原平台回执指向其他日程也不能补记', async () => {
     const { f, workId } = await granted();
     const item = await f.rt.repos.workItems.get(workId);
-    const { eventId } = await f.rt.sourceCalendarWrites.write(item, 'create', { ...CREATE, sourceId: 'cal-team' });
-    const { operationId } = await f.rt.sourceCalendarWrites.write(item, 'update', { ...patch, eventId });
+    const { eventId } = await f.rt.workspaceSources.calendarWrites.write(item, 'create', { ...CREATE, sourceId: 'cal-team' });
+    const { operationId } = await f.rt.workspaceSources.calendarWrites.write(item, 'update', { ...patch, eventId });
     await lose(f, workId, operationId, { _externalResult: { data: { event: { event_id: 'other' } } } });
     expect(await f.rt.operationReceipts.recheck(workId)).toMatchObject([{ outcome: 'unresolved' }]);
     await f.rt.repos.operations.update(operationId, { status: 'unknown', receipt: {} });
@@ -419,7 +419,7 @@ describe('沿用原操作读回其他写入（#352）', () => {
   it('无回执且接入身份已变，同一日历中的同名同时间对象不能补记', async () => {
     const { f, workId } = await granted();
     const item = await f.rt.repos.workItems.get(workId);
-    const { operationId } = await f.rt.sourceCalendarWrites.write(item, 'create', { ...CREATE, sourceId: 'cal-team' });
+    const { operationId } = await f.rt.workspaceSources.calendarWrites.write(item, 'create', { ...CREATE, sourceId: 'cal-team' });
     await lose(f, workId, operationId);
     await f.larkNext({ appId: 'other-app' });
     const before = await listCalls(f);
@@ -430,8 +430,8 @@ describe('沿用原操作读回其他写入（#352）', () => {
   it.each(['create', 'update', 'complete', 'assign'])('待办 %s 按原清单、负责人和操作证据读回，重启后不重写', async kind => {
     const { f, workId } = await granted();
     const item = await f.rt.repos.workItems.get(workId);
-    const created = await f.rt.sourceTodoWrites.write(item, 'create', todo);
-    const { operationId, guid } = kind === 'create' ? created : await f.rt.sourceTodoWrites.write(item, kind, {
+    const created = await f.rt.workspaceSources.todoWrites.write(item, 'create', todo);
+    const { operationId, guid } = kind === 'create' ? created : await f.rt.workspaceSources.todoWrites.write(item, kind, {
       sourceId: todo.sourceId, guid: created.guid, ...(kind === 'assign' ? { assigneeIds: ['ou_a'], instruction: '测试指令' } : kind === 'update' ? { summary: '补交周报', due: at('18:00') } : {}),
     });
     await lose(f, workId, operationId);
@@ -446,8 +446,8 @@ describe('沿用原操作读回其他写入（#352）', () => {
   it('查不到已删待办不是删除凭证，原答复的 GUID 不符也不补记；找到真实回执才补记', async () => {
     const { f, workId } = await granted();
     const item = await f.rt.repos.workItems.get(workId);
-    const { guid } = await f.rt.sourceTodoWrites.write(item, 'create', todo);
-    const { operationId } = await f.rt.sourceTodoWrites.write(item, 'cancel', { sourceId: todo.sourceId, guid, reason: '主人取消' });
+    const { guid } = await f.rt.workspaceSources.todoWrites.write(item, 'create', todo);
+    const { operationId } = await f.rt.workspaceSources.todoWrites.write(item, 'cancel', { sourceId: todo.sourceId, guid, reason: '主人取消' });
     await lose(f, workId, operationId);
     const before = await writes(f);
     expect(await f.rt.operationReceipts.recheck(workId)).toMatchObject([{ outcome: 'unresolved' }]);
@@ -462,7 +462,7 @@ describe('沿用原操作读回其他写入（#352）', () => {
   it('邀请沿原发送回执核对全部指定参会人，不补发；落后一步的未决记录不能覆盖已补的回执', async () => {
     const { f, workId } = await granted();
     const item = await f.rt.repos.workItems.get(workId);
-    const { eventId, invitation } = await f.rt.sourceCalendarWrites.write(item, 'create', {
+    const { eventId, invitation } = await f.rt.workspaceSources.calendarWrites.write(item, 'create', {
       ...CREATE, sourceId: 'cal-team', attendees: ['ou_a', 'ou_b'], instruction: '邀请两位参会人',
     });
     const answer = users => ({ _externalResult: { data: { attendees: users.map(user_id => ({ user_id, type: 'user', attendee_id: user_id })) } } });
@@ -498,9 +498,9 @@ describe('沿用原操作读回其他写入（#352）', () => {
   it.each(['update', 'cancel'])('核对写入时只修复日程 %s 和失效提醒，不发通知或停止会前准备', async kind => {
     const { f, workId } = await granted();
     const item = await f.rt.repos.workItems.get(workId);
-    const { eventId, sourceTarget } = await f.rt.sourceCalendarWrites.write(item, 'create', { ...CREATE, sourceId: 'cal-team' });
+    const { eventId, sourceTarget } = await f.rt.workspaceSources.calendarWrites.write(item, 'create', { ...CREATE, sourceId: 'cal-team' });
     const old = await f.rt.repos.calendar.findEvent(eventId);
-    const { operationId } = await f.rt.sourceCalendarWrites.write(item, kind, { ...(kind === 'update' ? patch : {}), sourceId: 'cal-team', eventId });
+    const { operationId } = await f.rt.workspaceSources.calendarWrites.write(item, kind, { ...(kind === 'update' ? patch : {}), sourceId: 'cal-team', eventId });
     await lose(f, workId, operationId);
     await f.rt.repos.calendar.upsertEvent(old);
     await oldReminder(f, 'calendar', eventId);
@@ -520,9 +520,9 @@ describe('沿用原操作读回其他写入（#352）', () => {
   it.each(['complete', 'cancel'])('核对写入时只修复待办 %s 和失效提醒，不发通知', async kind => {
     const { f, workId } = await granted();
     const item = await f.rt.repos.workItems.get(workId);
-    const { guid } = await f.rt.sourceTodoWrites.write(item, 'create', todo);
+    const { guid } = await f.rt.workspaceSources.todoWrites.write(item, 'create', todo);
     const old = await f.rt.repos.tasks.byGuid(guid);
-    const { operationId } = await f.rt.sourceTodoWrites.write(item, kind, { sourceId: todo.sourceId, guid, reason: '主人取消' });
+    const { operationId } = await f.rt.workspaceSources.todoWrites.write(item, kind, { sourceId: todo.sourceId, guid, reason: '主人取消' });
     await lose(f, workId, operationId, kind === 'cancel' ? { _externalResult: { guid, raw: {} } } : {});
     await f.rt.repos.tasks.save(old);
     await oldReminder(f, 'task', guid);
@@ -536,21 +536,21 @@ describe('沿用原操作读回其他写入（#352）', () => {
   it('普通写入仍对失效的已发和待发提醒发出更正和取消通知', async () => {
     const { f, workId } = await granted();
     const item = await f.rt.repos.workItems.get(workId);
-    const { guid } = await f.rt.sourceTodoWrites.write(item, 'create', todo);
+    const { guid } = await f.rt.workspaceSources.todoWrites.write(item, 'create', todo);
     await oldReminder(f, 'task', guid);
-    await f.rt.sourceTodoWrites.write(item, 'complete', { sourceId: todo.sourceId, guid });
+    await f.rt.workspaceSources.todoWrites.write(item, 'complete', { sourceId: todo.sourceId, guid });
     expect(await notices(f)).toHaveLength(2);
   });
 
   it('核对写入时用锁内快照，排队期间已达成的待办目标不能证实本次写入', async () => {
     const { f, workId } = await granted();
     const item = await f.rt.repos.workItems.get(workId);
-    const { guid } = await f.rt.sourceTodoWrites.write(item, 'create', todo);
+    const { guid } = await f.rt.workspaceSources.todoWrites.write(item, 'create', todo);
     const args = { sourceId: todo.sourceId, guid, summary: '已改标题' };
-    const stale = await f.rt.sourceTodo.resolve(args);
-    await f.rt.sourceTodoWrites.write(item, 'update', { ...args, opSuffix: 'other' });
-    f.rt.sourceTodo.resolve = async () => stale;
-    const { operationId } = await f.rt.sourceTodoWrites.write(item, 'update', args);
+    const stale = await f.rt.workspaceSources.todos.resolve(args);
+    await f.rt.workspaceSources.todoWrites.write(item, 'update', { ...args, opSuffix: 'other' });
+    f.rt.workspaceSources.todos.resolve = async () => stale;
+    const { operationId } = await f.rt.workspaceSources.todoWrites.write(item, 'update', args);
     const op = await lose(f, workId, operationId);
     expect(op.params.before.body.summary).toBe(args.summary);
     expect(await f.rt.operationReceipts.recheck(workId)).toMatchObject([{ operationId, outcome: 'unresolved' }]);
@@ -559,12 +559,12 @@ describe('沿用原操作读回其他写入（#352）', () => {
   it('重试已失败的待办操作时不复用变化前的证据，也不再次写入已达成的目标', async () => {
     const { f, workId } = await granted();
     const item = await f.rt.repos.workItems.get(workId);
-    const { guid } = await f.rt.sourceTodoWrites.write(item, 'create', todo);
+    const { guid } = await f.rt.workspaceSources.todoWrites.write(item, 'create', todo);
     const args = { sourceId: todo.sourceId, guid, summary: '已改标题' };
-    const { operationId } = await f.rt.sourceTodoWrites.write(item, 'update', args);
+    const { operationId } = await f.rt.workspaceSources.todoWrites.write(item, 'update', args);
     await f.rt.repos.operations.update(operationId, { status: 'failed', receipt: {}, error: '明确失败' });
     const before = await writes(f);
-    await expect(f.rt.sourceTodoWrites.write(item, 'update', args)).rejects.toThrow(/待办状态已变化/);
+    await expect(f.rt.workspaceSources.todoWrites.write(item, 'update', args)).rejects.toThrow(/待办状态已变化/);
     expect(await writes(f)).toEqual(before);
     expect(await f.rt.repos.operations.get(operationId)).toMatchObject({ status: 'failed', params: { before: { body: { summary: todo.summary } } } });
   });
@@ -572,9 +572,9 @@ describe('沿用原操作读回其他写入（#352）', () => {
   it.each([{ ...patch, summary: '最新安排' }, CREATE])('核对写入时收到较早的改期回执，不能停掉跟随后续安排「$summary」的有效提醒', async latestArgs => {
     const { f, workId } = await granted();
     const item = await f.rt.repos.workItems.get(workId);
-    const { eventId } = await f.rt.sourceCalendarWrites.write(item, 'create', { ...CREATE, sourceId: 'cal-team' });
-    const { operationId } = await f.rt.sourceCalendarWrites.write(item, 'update', { ...patch, eventId });
-    await f.rt.sourceCalendarWrites.write(item, 'update', { ...latestArgs, eventId, sourceId: 'cal-team' });
+    const { eventId } = await f.rt.workspaceSources.calendarWrites.write(item, 'create', { ...CREATE, sourceId: 'cal-team' });
+    const { operationId } = await f.rt.workspaceSources.calendarWrites.write(item, 'update', { ...patch, eventId });
+    await f.rt.workspaceSources.calendarWrites.write(item, 'update', { ...latestArgs, eventId, sourceId: 'cal-team' });
     const latest = await f.rt.repos.calendar.findEvent(eventId);
     await oldReminder(f, 'calendar', eventId, eventFingerprint(latest));
     await lose(f, workId, operationId, { _externalResult: { data: { event: { event_id: eventId } } } });

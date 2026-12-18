@@ -30,7 +30,7 @@ async function setup() {
     return args => rt.work(args, { id: workId });
   };
   const work = await delegate('建立展陈项目');
-  const context = { repos: rt.repos, todos: rt.sourceTodo, registry: rt.sourceRegistry };
+  const context = { repos: rt.repos, todos: rt.workspaceSources.todos, registry: rt.workspaceSources.registry };
   const project = await work({ action: 'project_create', name: '星桥', goal: '展陈' });
   const { projectId } = project;
   const create = (sourceId, summary) => work({ action: 'task_create', projectId, sourceId, summary, due: '2020-05-01' });
@@ -42,7 +42,7 @@ async function setup() {
   };
   return { ...f, ...context, path, projectId, work, create, change, delegate, calls, entries: rt.config.sources.entries,
     read: () => readProjectTasks(context, projectId), progress: () => work({ action: 'project_progress', projectId }),
-    page: (refresh = false, args = {}) => rt.sourceTodo.query({ projectId, ...args }, refresh),
+    page: (refresh = false, args = {}) => rt.workspaceSources.todos.query({ projectId, ...args }, refresh),
     report: () => rt.digest.manualTemplate(rt.workspaceSkills.catalog.builtinAll().find(s => s.metadata?.kind === 'morning' && s.metadata.track === 'template'), {}),
   };
 }

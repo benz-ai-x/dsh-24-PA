@@ -1,3 +1,4 @@
+import { WorkspaceSources } from './workspace-sources.js';
 import { visibleSources } from './ontology-sources.js';
 import { planRunView, skillRunListView } from './plan-occurrence-evidence.js';
 import { MaterialActions, memoAcknowledged } from './material-actions.js';
@@ -125,16 +126,10 @@ import { TaskLifecycle, taskFingerprint } from './task-lifecycle.js';
 import { assertToolDeclaration, type ResolvedTaskSkill, DEFAULT_PENDING_REMIND_TEMPLATE } from './skills.js';
 import { WorkspaceSkills } from './workspace-skills.js';
 import { SkillRuns, businessSkillByName } from './skill-runs.js';
-import { SourceRegistry, type SourceTarget } from './source-registry.js';
+import type { SourceTarget } from './source-registry.js';
 import type { ObservedSourceItem } from './repo/source-projection.js';
-import { SourceAccess } from './source-access.js';
-import { SourceCalendarReader } from './source-calendar-reader.js';
-import { SourceTodoReader } from './source-todo-reader.js';
-import { SourceTodo, TodoQueryValidationError } from './source-todo.js';
-import { SourceTodoWrites } from './source-todo-writes.js';
+import { TodoQueryValidationError } from './source-todo.js';
 import { readDigestTasks, readProjectTasks } from './project-tasks.js';
-import { SourceCalendar } from './source-calendar.js';
-import { SourceCalendarWrites } from './source-calendar-writes.js';
 import { OperationReceipts } from './operation-receipts.js';
 import { SourcePanelReads, SourcePanelVerification } from './source-panel.js';
 import { effectiveSources, usesWecomCli, sourceConfigurationFingerprint, sourceScopeFingerprint, SourceError, SourcePreparationError } from './source-config.js';
@@ -383,7 +378,7 @@ export class PaRuntime {
           if ('error' in resolved) throw Object.assign(new Error('原发起会话暂不可用，稍后补交事项结果。'), { outcome: 'failed' });
           if (row.association?.calendarCallId && (this.toolAuthority.roleFor(resolved.agent) !== 'local-robot'
             || !this.config?.enabledWorkers.includes('calendar') || !await mayDeliverCalendar(this.repos!, row, {
-              ...this.calendarReadScope(), identity: platform => this.sourceAccess.identity(platform),
+              ...this.calendarReadScope(), identity: platform => this.workspaceSources.access.identity(platform),
             }).catch(() => false))) {
             throw new DeliveryHeld({ status: 'failed', error: '日程已读，原身份、会话或读取权限未通过复核，未回传。' });
           }
@@ -491,7 +486,7 @@ export class PaRuntime {
       this.assertWorkspaceBinding(binding);
       if (!this.config || !this.repos || this.closed) throw new Error('工作区不可用。');
       const appId = this.secretValue('feishuAppId');
-      return { binding, appId, config: this.config, repos: this.repos, sources: this.sourceRegistry, version: this.connectionVersion(), sourceHash: this.sourceHash,
+      return { binding, appId, config: this.config, repos: this.repos, sources: this.workspaceSources.registry, version: this.connectionVersion(), sourceHash: this.sourceHash,
         credentials: !!appId && !!this.secretValue('feishuAppSecret'), connected: !!this.transport,
         run: async args => (await runLarkCli({ ...this.larkOptions, timeoutMs: Math.min(this.options.cliTimeoutMs, 10_000) }, args)).data };
     },
@@ -505,26 +500,16 @@ export class PaRuntime {
       && !await feishuBindingConflict(this.repos, this.config.ownerOpenId, appId, tenantKey);
   }
 
-  private readonly sourceAccess = new SourceAccess({
+  readonly workspaceSources = new WorkspaceSources({
+    ...this.workspaceData, gate: this.gate, operations: this.externalOperations,
+    lark: args => runLarkCli(this.larkOptions, args), wecom: args => this.wecomChannels.wecomRun(args),
     feishuBindingMatches: (appId, tenantKey) => this.feishuBindingMatches(appId, tenantKey),
-    config: () => this.config!,
-    lark: args => runLarkCli(this.larkOptions, args),
-    wecom: args => this.wecomChannels.wecomRun(args),
     observeWecomIdentity: identity => this.observeWecomIdentity(identity),
-  });
-  readonly sourceRegistry = new SourceRegistry({
-    config: () => this.config!, repo: () => this.repos!.sources,
     connectionHash: platform => this.sourceConnectionHash(platform),
-    evidenceCurrent: evidence => evidence.identity?.platform !== 'wecom' || !this.wecomIdentity ||
-      !this.wecomIdentity.changed && evidence.identity.ownerId === this.wecomIdentity.observed.ownerId
-      && evidence.identity.authority === this.wecomIdentity.observed.authority
-      && Date.parse(evidence.checkedAt) >= Math.max(new Date(this.wecomIdentity.accepted_at).getTime(), new Date(this.wecomIdentity.observed_at).getTime()),
-    probe: source => {
-      if (this.config!.mode !== 'feishu') throw new Error('体验模式不核验真实平台来源；切换真实接入后由本人发起检查。');
-      // A platform whose CLI cannot run as given is refused before any platform call; the evidence keeps the sentence.
-      this.located(source.platform === 'feishu' ? 'lark' : 'wecom');
-      return this.sourceAccess.check(source);
-    }, gate: this.gate,
+    identity: () => this.wecomIdentity,
+    locate: platform => this.located(platform === 'feishu' ? 'lark' : 'wecom'),
+    invalidateMeeting: (id, fingerprint, source) => this.stopChangedMeetingPreps(id, fingerprint, source),
+    notify: (domain, id, fingerprint, mode) => this.notifySourceChanged(domain, id, fingerprint, mode),
   });
   private async observeWecomIdentity(identity: HealthIdentity): Promise<void> {
     const row = await this.repos!.health.observeIdentity('wecom', { ownerId: identity.ownerId, authority: identity.authority });
@@ -539,27 +524,16 @@ export class PaRuntime {
       ? [this.config!.mode, this.config!.larkProfile, this.config!.ownerOpenId, this.cliPath('lark'), this.transportIdentity(this.config, this.secretStore)]
       : [this.config!.mode, this.cliPath('wecom')]));
   }
-  private readonly taskPlanAccess = new TaskPlanAccess({ sources: this.sourceRegistry,
+  private readonly taskPlanAccess = new TaskPlanAccess({ sources: this.workspaceSources.registry,
     readSources: () => this.dbRef.kind !== 'sqlite' ? undefined : this.config?.mode === 'feishu' ? effectiveSources(this.config).entries : [],
     canReadDomain: (skillId, domain) => this.dbRef.kind !== 'sqlite' || skillId !== MORNING_APPLICATION
       || !!this.config?.enabledWorkers.includes(domain === 'calendar' ? 'calendar' : 'tasks'),
     owner: async channel => {
       if (this.config?.mode !== 'feishu') throw new Error('体验模式不能把飞书、企微或微信的主人设为投递身份。');
       if (channel === 'weixin') return this.weixin.notificationTarget();
-      const identity = await this.sourceAccess.identity(channel);
+      const identity = await this.workspaceSources.access.identity(channel);
       return { channel, target: identity.ownerId, identityKey: hash(JSON.stringify(identity)), connectionHash: this.sourceConnectionHash(channel) };
     } });
-  private readonly sourceCalendarReader = new SourceCalendarReader({
-    timeZone: () => this.config!.timeZone,
-    lark: args => runLarkCli(this.larkOptions, args),
-    wecom: args => this.wecomChannels.wecomRun(args),
-  });
-  readonly sourceCalendar = new SourceCalendar({
-    config: () => this.config!, registry: this.sourceRegistry, projection: () => this.repos!.sourceProjection,
-    read: (target, query) => this.sourceCalendarReader.read(target, query), gate: this.gate,
-    object: (target, eventId) => this.sourceCalendarReader.object(target, eventId),
-  });
-
   readonly connectionDiagnostics: ConnectionDiagnostics = new ConnectionDiagnostics({
     executions: this.executions, transition: change => this.transition(change),
     context: () => ({ workspace: this.workspace, config: this.config, sourceHash: this.sourceHash }),
@@ -573,7 +547,7 @@ export class PaRuntime {
     accepted: row => { this.wecomIdentity = row; this.forgetWecomAccess(); },
   });
   readonly connectionHealth: ConnectionHealth = new ConnectionHealth({
-    repo: () => this.repos!.health, outbox: () => this.repos!.outbox, config: () => this.config!, version: () => this.connectionVersion(), registry: this.sourceRegistry,
+    repo: () => this.repos!.health, outbox: () => this.repos!.outbox, config: () => this.config!, version: () => this.connectionVersion(), registry: this.workspaceSources.registry,
     feishu: () => this.connectionDiagnostics.probeFeishu(), wecom: () => this.wecomChannels.wecomCheck(), local: scope => this.maintenanceHealth.checkLocal(scope),
     notify: (key, body) => this.ownerNotification(key, body), silentUntil: () => this.silencePolicy.silentUntil(), gate: this.gate,
     sanitize: value => this.sanitizeDiagnostic(value),
@@ -586,8 +560,8 @@ export class PaRuntime {
     findCli: id => this.findCli(id),
   });
   readonly maintenanceHealth: MaintenanceHealth = new MaintenanceHealth({
-    executions: this.executions, connection: this.connectionHealth, sources: this.sourceRegistry,
-    calendar: this.sourceCalendar, installation: this.installationStatus,
+    executions: this.executions, connection: this.connectionHealth, sources: this.workspaceSources.registry,
+    calendar: this.workspaceSources.calendar, installation: this.installationStatus,
     assertBinding: value => this.assertWorkspaceBinding(typeof value === 'string' ? value : null),
     configurationVersion: () => this.connectionVersion(), configurationEvidence: () => this.workspacePreferences.evidence(),
     checkLedger: () => this.dbRef.check(), sanitize: value => this.sanitizeDiagnostic(value),
@@ -611,14 +585,14 @@ export class PaRuntime {
     ledger: () => this.dbRef, assertBinding: value => this.assertWorkspaceBinding(typeof value === 'string' ? value : null),
     version: () => this.connectionVersion(), secret: key => this.secretValue(key),
     isLocalOwner: agent => this.toolAuthority.roleFor(agent) === 'local-robot', isRemote: sessionId => !!this.weixin.remote(sessionId),
-    isWorker: sessionId => this.workItemByChild.has(sessionId), sources: this.sourceRegistry, wecom: this.wecomChannels,
+    isWorker: sessionId => this.workItemByChild.has(sessionId), sources: this.workspaceSources.registry, wecom: this.wecomChannels,
     connection: this.connectionHealth, health: this.maintenanceHealth, installation: this.installationStatus,
     qwenAccess: () => this.qwenAccess(), connectors: () => this.vendorClis.connectors(), changed: () => this.accessAccountChanged(),
   });
   readonly connectionTests = new ConnectionTests({
-    executions: this.executions, repo: () => this.repos!.health, config: () => this.config!, version: () => this.connectionVersion(), registry: this.sourceRegistry,
+    executions: this.executions, repo: () => this.repos!.health, config: () => this.config!, version: () => this.connectionVersion(), registry: this.workspaceSources.registry,
     assertBinding: value => this.assertWorkspaceBinding(typeof value === 'string' ? value : null), gate: this.gate,
-    wecomIdentity: () => this.sourceAccess.identity('wecom'), feishuIdentity: async () => {
+    wecomIdentity: () => this.workspaceSources.access.identity('wecom'), feishuIdentity: async () => {
       const result = await this.connectionDiagnostics.verifyFeishu();
       if (result.auth.state !== 'ok' || result.auth.applicationMatched !== true) throw new Error('飞书主人与实际应用身份尚未核验一致。');
     },
@@ -632,54 +606,12 @@ export class PaRuntime {
   /** What came of platform writes the ledger has no answer for (#352). */
   readonly operationReceipts = new OperationReceipts({ repos: () => this.repos!,
     checkedWorkspace: async () => this.dbRef.kind === 'sqlite' ? (await this.ontologyWorkspace()).repos : null,
-    calendar: () => this.sourceCalendarWrites, reader: () => this.sourceCalendarReader,
-    todo: () => this.sourceTodoWrites, todoReader: () => this.sourceTodoReader, registry: this.sourceRegistry,
+    calendar: () => this.workspaceSources.calendarWrites, reader: () => this.workspaceSources.calendarReader,
+    todo: () => this.workspaceSources.todoWrites, todoReader: () => this.workspaceSources.todoReader, registry: this.workspaceSources.registry,
     sanitize: message => this.sanitizeDiagnostic(message), inFlight: id => this.externalOperations.inFlight(id) });
-  readonly sourceCalendarWrites = new SourceCalendarWrites({
-    config: () => this.config!, registry: this.sourceRegistry, reader: this.sourceCalendarReader, repos: () => this.repos!, external: this.externalOperations,
-    lark: args => runLarkCli(this.larkOptions, args),
-    wecom: args => this.wecomChannels.wecomRun(args), gate: this.gate,
-    mirror: async (target, observed, mode) => {
-      const eventId = String(observed.locator.eventId), old = await this.repos!.calendar.findEvent(eventId);
-      const calendarId = target.platform === 'wecom' ? 'wecom' : target.resource.id;
-      const fingerprint = observed.active ? eventFingerprint({ event_id: eventId, summary: String(observed.body.summary), start_time: observed.startTime! }) : null;
-      if (mode === 'write') await this.stopChangedMeetingPreps(eventId, fingerprint, target);
-      // Legacy links retain their original ownership. A colliding native ID
-      // remains available through the new object/location projection instead.
-      if (old && (old.channel !== target.platform || old.calendar_id !== calendarId)) return;
-      await this.repos!.calendar.upsertEvent({ event_id: eventId, calendar_id: calendarId, channel: target.platform,
-        summary: String(observed.body.summary ?? ''), start_time: observed.startTime!, end_time: observed.endTime!,
-        is_all_day: observed.body.allDay === true, timezone: String(observed.body.timezone ?? this.config!.timeZone),
-        status: observed.active ? 'active' : 'canceled', recurring: observed.body.recurring === true, attendees: null,
-        url: typeof observed.locator.url === 'string' ? observed.locator.url : null, raw: { sourceTarget: target, ...observed.locator } });
-      if (old && (mode === 'recheck' || !observed.active || old.summary !== observed.body.summary || old.start_time.getTime() !== observed.startTime!.getTime())) {
-        await this.notifySourceChanged('calendar', eventId, fingerprint, mode);
-      }
-    },
-  });
-
-  private readonly sourceTodoReader = new SourceTodoReader({
-    timeZone: () => this.config!.timeZone,
-    lark: args => runLarkCli(this.larkOptions, args),
-    wecom: args => this.wecomChannels.wecomRun(args),
-  });
-  readonly sourceTodo = new SourceTodo({
-    config: () => this.config!, registry: this.sourceRegistry, projection: () => this.repos!.sourceProjection,
-    read: target => this.sourceTodoReader.read(target), object: (target, guid) => this.sourceTodoReader.object(target, guid),
-    localTasks: () => this.repos!.tasks.all(), operation: id => this.repos!.operations.get(id), relations: () => this.repos!.operations.todoRelations(),
-    projectTasks: id => this.repos!.projects.tasksOf(id), gate: this.gate,
-  });
-  readonly sourceTodoWrites = new SourceTodoWrites({
-    config: () => this.config!, registry: this.sourceRegistry, todos: this.sourceTodo, reader: this.sourceTodoReader,
-    repos: () => this.repos!, external: this.externalOperations,
-    lark: args => runLarkCli(this.larkOptions, args),
-    wecom: args => this.wecomChannels.wecomRun(args), gate: this.gate,
-    notify: (guid, fingerprint, mode) => this.notifySourceChanged('task', guid, fingerprint, mode),
-  });
-
   private readonly taskLifecycle = new TaskLifecycle({
     operations: () => this.repos!.operations,
-    sources: this.sourceTodoWrites,
+    sources: this.workspaceSources.todoWrites,
     gate: this.gate,
     adapters: {
       feishu: {
@@ -701,9 +633,9 @@ export class PaRuntime {
   readonly sourcePanel = new SourcePanelReads({
     ...this.sourcePanelWorkspace,
     read: work => this.executions.read(work),
-    storedCalendar: input => this.sourceCalendar.query(input, false),
-    storedTodos: input => this.sourceTodo.query(input, false),
-    listSources: () => this.sourceRegistry.list(),
+    storedCalendar: input => this.workspaceSources.calendar.query(input, false),
+    storedTodos: input => this.workspaceSources.todos.query(input, false),
+    listSources: () => this.workspaceSources.registry.list(),
     reviewQueue: () => this.reviewQueue(),
     planSummary: workspaceBinding => this.taskPlans.summary({ workspaceBinding }),
     runSummary: workspaceBinding => this.runHistory.summary({ workspaceBinding }),
@@ -712,17 +644,17 @@ export class PaRuntime {
   readonly sourceVerification = new SourcePanelVerification({
     ...this.sourcePanelWorkspace,
     run: work => this.executions.run(work),
-    observeCalendar: input => this.sourceCalendar.query(input, true),
-    observeTodos: input => this.sourceTodo.query(input, true),
-    checkSource: id => this.sourceRegistry.check(id),
-    listSources: () => this.sourceRegistry.list(),
+    observeCalendar: input => this.workspaceSources.calendar.query(input, true),
+    observeTodos: input => this.workspaceSources.todos.query(input, true),
+    checkSource: id => this.workspaceSources.registry.check(id),
+    listSources: () => this.workspaceSources.registry.list(),
   });
 
   private readonly reminderRouter = new ReminderRouter({
     config: () => this.config!,
     repos: () => this.repos!,
     calendarWrite: (item, kind, args, operationId) => this.calendarWrite(item, kind, args, operationId),
-    bindCalendar: args => this.sourceCalendarWrites.target(args),
+    bindCalendar: args => this.workspaceSources.calendarWrites.target(args),
     gate: this.gate,
   });
 
@@ -743,10 +675,10 @@ export class PaRuntime {
    *  keeps role bindings, the follow-up tick and channel selection. */
   private readonly workPlanning = new WorkPlanning({
     repo: () => this.repos!.workPlanning, timeZone: () => this.config!.timeZone,
-    todos: () => this.sourceTodo.query({ status: 'all', deadline: 'all' }, true, false),
-    calendar: args => this.sourceCalendar.all(args),
+    todos: () => this.workspaceSources.todos.query({ status: 'all', deadline: 'all' }, true, false),
+    calendar: args => this.workspaceSources.calendar.all(args),
     work: () => this.repos!.workItems.forPlanning(1000),
-    hiddenItems: items => hiddenPlanningItems(this.repos!, this.sourceRegistry, items),
+    hiddenItems: items => hiddenPlanningItems(this.repos!, this.workspaceSources.registry, items),
     waiting: () => this.repos!.waiting.list('waiting'),
     bufferMinutes: () => this.digest.preferenceBufferMinutes(),
     isBackground: async id => (await this.repos!.digests.workSource(id))?.kind === 'schedule',
@@ -767,7 +699,7 @@ export class PaRuntime {
     try {
       // Evidence in a saved revision requires the caller and source checks of ontologyRead.
       // This also covers previous-day snapshots and receipts returned by an idempotent replay.
-      const result = await visiblePlanning(await operation, this.repos!, this.sourceRegistry);
+      const result = await visiblePlanning(await operation, this.repos!, this.workspaceSources.registry);
       return JSON.parse(JSON.stringify(result, function (key, value) {
         if (key === 'observation' || key === 'outcomeEvidence' || key === 'outcomeGaps') return undefined;
         if (key === 'operationId' && this.kind === 'calendar' && this.purpose === 'schedules') return undefined;
@@ -792,11 +724,11 @@ export class PaRuntime {
     nativeSchedule: () => detachedSchedule(this.ctx, this.executions),
     planChangesAvailable: () => !this.closed && !this.workspaceChanging,
     syncCalendarWindow: (calendarId, from, to) => this.syncCalendarWindow(calendarId, from, to),
-    queryCalendar: args => this.sourceCalendar.all(args),
+    queryCalendar: args => this.workspaceSources.calendar.all(args),
     recordTaskReadScope: tasks => this.dbRef.kind === 'sqlite'
-      ? readDigestTasks({ repos: this.repos!, registry: this.sourceRegistry, todos: this.sourceTodo }, tasks)
-      : this.sourceTodo.recordLocalReadScope(tasks),
-    bindCalendar: args => this.sourceCalendarWrites.target(args),
+      ? readDigestTasks({ repos: this.repos!, registry: this.workspaceSources.registry, todos: this.workspaceSources.todos }, tasks)
+      : this.workspaceSources.todos.recordLocalReadScope(tasks),
+    bindCalendar: args => this.workspaceSources.calendarWrites.target(args),
     calendarWrite: (item, kind, args, operationId) => this.calendarWrite(item, kind, args, operationId),
     inspectNoteTrust: (noteId, versionId) => this.handwriting.inspectTrust(noteId, versionId),
     ownerNotification: (key, report) => this.ownerNotification(key, report),
@@ -853,7 +785,7 @@ export class PaRuntime {
       budget: this.modelBudgets, host: ctx, packages: this.workspaceSkills.packages, management: this.workspaceSkills.management,
       maxWorkers: () => this.config?.maxWorkers ?? 2,
       context: () => this.workspace && this.workspaceBinding && this.repos
-        ? { cwd: this.workspace.statePath, binding: this.workspaceBinding, repos: this.repos, registry: this.sourceRegistry } : null,
+        ? { cwd: this.workspace.statePath, binding: this.workspaceBinding, repos: this.repos, registry: this.workspaceSources.registry } : null,
       closing: () => this.closed,
       sourceSession: () => this.openLocalSession(),
       tools: async mode => {
@@ -910,7 +842,7 @@ export class PaRuntime {
         ? { repos: this.repos, binding: this.workspaceBinding, config: this.config, permission: this.skillPermissionHash() } : null,
       lease: work => this.executions.run(work), gate: this.gate,
       packages: this.workspaceSkills.packages, management: this.workspaceSkills.management, plans: this.taskPlans, runs: this.skillRuns,
-      registry: this.sourceRegistry, calendar: this.sourceCalendar, todo: this.sourceTodo, refresh: () => this.workspaceSkills.refreshDispatchable(),
+      registry: this.workspaceSources.registry, calendar: this.workspaceSources.calendar, todo: this.workspaceSources.todos, refresh: () => this.workspaceSkills.refreshDispatchable(),
     });
     this.ownerWorkspace = new OwnerWorkspace({
       current: () => ({ binding: this.workspaceBinding, sessionId: this.localSessionId, accessSessionId: this.accessSessionId,
@@ -921,17 +853,17 @@ export class PaRuntime {
       role: agent => this.toolAuthority.roleFor(agent), resolve: id => this.ctx.sessionController.resolveAgent(id),
       ownerInput: agent => this.captureOwnerInput(agent),
       prepare: (args, agent, proof) => this.prepareDelegation(args, agent, 'local-robot', proof),
-      admit: create => this.workLifecycle.admit(create), registry: this.sourceRegistry,
+      admit: create => this.workLifecycle.admit(create), registry: this.workspaceSources.registry,
       projectMaterial: { canRead: source => this.mayReadMaterial(source),
         withMaterial: (id, work) => this.handwriting.withCurrentMaterial(id, work),
       },
-      projectTodos: this.sourceTodo,
+      projectTodos: this.workspaceSources.todos,
       applicationLinks: binding => this.applicationAccess.list(binding), sanitize: value => this.sanitizeDiagnostic(value),
       plans: this.taskPlans,
-      morning: { applications: this.applications, planEngine: this.planEngine, sourceCalendar: this.sourceCalendar, sourceTodo: this.sourceTodo,
+      morning: { applications: this.applications, planEngine: this.planEngine, sourceCalendar: this.workspaceSources.calendar, sourceTodo: this.workspaceSources.todos,
         voiceCredential: () => !!this.secretValue('volcTtsKey'),
         previous: async (day, zone, targets) => visibleMorningProgress(
-          await this.workPlanning.previousDay(day, zone), this.repos!, this.sourceRegistry, targets),
+          await this.workPlanning.previousDay(day, zone), this.repos!, this.workspaceSources.registry, targets),
         verifyDelivery: delivery => this.taskPlanAccess.verifyDelivery(delivery),
         synth: () => resolveTtsEngine(this.config!.tts, this.secretEnv()),
       },
@@ -945,8 +877,8 @@ export class PaRuntime {
           authority: this.planConversationAuthority(), config: this.config, repos: this.repos };
       },
       owner: agent => this.captureOwnerInput(agent), isLocalOwner: agent => this.toolAuthority.roleFor(agent) === 'local-robot',
-      identity: channel => this.sourceAccess.identity(channel), gate: this.gate, workspace: this.executions, preferences: this.workspacePreferences,
-      applications: this.applicationAccess, sources: this.sourceRegistry, plans: this.taskPlans,
+      identity: channel => this.workspaceSources.access.identity(channel), gate: this.gate, workspace: this.executions, preferences: this.workspacePreferences,
+      applications: this.applicationAccess, sources: this.workspaceSources.registry, plans: this.taskPlans,
     });
     this.planConversation = new PlanConversation({ plans: this.taskPlans,
       guidedMorning: (id, sessionId) => this.setupConversation.guidedMorning(id, sessionId),
@@ -972,7 +904,7 @@ export class PaRuntime {
       // #315: a stand-in row goes to the configured Feishu owner, the recipient `ownerNotification` uses;
       // the row's own pre-send check resolves the live identity.
       fallbackTarget: async () => this.config?.ownerOpenId ?? null });
-    this.runHistory = new RunHistory({ context: planContext, skills: this.skillRuns, receipts: this.operationReceipts, visibleSources: () => visibleSources(this.sourceRegistry),
+    this.runHistory = new RunHistory({ context: planContext, skills: this.skillRuns, receipts: this.operationReceipts, visibleSources: () => visibleSources(this.workspaceSources.registry),
     hiddenMaterials: () => this.dbRef.kind === 'sqlite' && this.repos
       ? this.repos.notes.hiddenMaterials(source => this.mayReadMaterial(source)) : Promise.resolve([]),
       secretValues: () => [
@@ -1064,10 +996,10 @@ export class PaRuntime {
     };
     register('tasks', '待办管理', {
       task_create: async (args, item, guard) => this.taskLifecycle.create(item, args, guard),
-      task_update: async (args, item, guard) => this.sourceTodoWrites.write(item, 'update', args, guard),
-      task_complete: async (args, item, guard) => this.sourceTodoWrites.write(item, 'complete', args, guard),
-      task_get: async args => this.sourceTodo.get(args),
-      task_cancel: async (args, item) => this.sourceTodoWrites.write(item, 'cancel', args),
+      task_update: async (args, item, guard) => this.workspaceSources.todoWrites.write(item, 'update', args, guard),
+      task_complete: async (args, item, guard) => this.workspaceSources.todoWrites.write(item, 'complete', args, guard),
+      task_get: async args => this.workspaceSources.todos.get(args),
+      task_cancel: async (args, item) => this.workspaceSources.todoWrites.write(item, 'cancel', args),
       task_list: async (args, _item, guard) => this.taskList(args, guard),
       project_create: async (args, item) => this.projectCreate(item, args),
       project_adopt: async (args, item) => this.projectAdopt(item, args),
@@ -1131,17 +1063,17 @@ export class PaRuntime {
       ...this.planningActions,
     });
     register('calendar', '日程编排', {
-      calendar_sources: async () => this.sourceRegistry.list(),
+      calendar_sources: async () => this.workspaceSources.registry.list(),
       accepted_item_evidence: (_args, item) => this.workerActions.workerPlanEvidence(item),
       ...this.planningActions,
       focus_update: (args, item) => this.planningResult(this.workPlanning.updateFocus(args, item)),
       daily_plan_confirm: (args, item) => this.planningResult(this.confirmPlanningObject(args, item)),
-      calendar_query: this.sourceCalendar.workQuery,
+      calendar_query: this.workspaceSources.calendar.workQuery,
       calendar_busy: async args => this.calendarBusy(args),
       calendar_create: async (args, item, guard) => this.calendarWrite(item, 'create', args, guard?.operationId, guard),
       calendar_update: async (args, item, guard) => this.calendarWrite(item, 'update', args, guard?.operationId, guard),
       calendar_cancel: async (args, item, guard) => this.calendarWrite(item, 'cancel', args, guard?.operationId, guard),
-      calendar_reminders: async (args, item, guard) => this.sourceCalendarWrites.write(item, 'reminders', args, guard?.operationId, guard),
+      calendar_reminders: async (args, item, guard) => this.workspaceSources.calendarWrites.write(item, 'reminders', args, guard?.operationId, guard),
       meeting_schedule: async (args, item) => this.meetingSchedule(item, args),
       plan_today: () => this.digest.planToday(),
       meeting_prep_enable: async args => this.meetingPrepEnable(args),
@@ -1562,7 +1494,7 @@ export class PaRuntime {
     const candidate = await readWorkspaceConfiguration(real);
     const candidateRoles = await this.prepareRoles(real);
     const { db, postgresDsn } = await this.openDatabaseFor(real, candidate);
-    const repos = createRepos(db, this.sourceRegistry);
+    const repos = createRepos(db, this.workspaceSources.registry);
     // Keep notices and interrupted inputs on the target ledger, even before the target is active.
     const recoverInterrupted = (retained?: ReadonlySet<string>) => InboxLifecycle.recover(repos.inbox, row => this.turnTookWork(row, db, repos), async (row, taken) => {
       await repos.outbox.enqueue({
@@ -1996,10 +1928,10 @@ export class PaRuntime {
     activate: id => this.skillRuns.activateBudget(id), resumeInput: (id, sessionId) => this.skillRuns.resumeBudgetInput(id, sessionId), detached: work => this.executions.detached(work),
   });
   private calendarReadScope() {
-    return { registry: this.sourceRegistry, owner: this.config!.ownerOpenId, workspace: this.workspace!.statePath, timeZone: this.config!.timeZone };
+    return { registry: this.workspaceSources.registry, owner: this.config!.ownerOpenId, workspace: this.workspace!.statePath, timeZone: this.config!.timeZone };
   }
   readonly workerRuns = new WorkerRuns({
-    visibleSources: () => visibleSources(this.sourceRegistry),
+    visibleSources: () => visibleSources(this.workspaceSources.registry),
     hiddenMaterials: () => this.dbRef.kind === 'sqlite' && this.repos
       ? this.repos.notes.hiddenMaterials(source => this.mayReadMaterial(source)) : Promise.resolve([]),
     calendarRead: async value => this.dbRef.kind === 'sqlite' ? calendarProof(value, this.calendarReadScope()) : undefined,
@@ -3710,7 +3642,7 @@ export class PaRuntime {
     workspace: () => ({ id: this.backupWorkspaceId, db: this.db, config: this.config, cwd: this.workspace?.statePath,
       localSessionId: this.localSessionId, accessSessionId: this.accessSessionId, repos: this.repos }),
     roles: this.roles, lease: work => this.executions.run(work), planning: name => Object.hasOwn(this.planningActions, name),
-    planningArgs: (item, args) => this.digest.planningArgs(item, args), registry: this.sourceRegistry,
+    planningArgs: (item, args) => this.digest.planningArgs(item, args), registry: this.workspaceSources.registry,
     planAccess: this.taskPlanAccess, skills: () => this.skillRuns, workerRuns: () => this.workerRuns,
     ontology: () => this.ontologyWorkspace(), entry: id => this.entryContext(id), remote: () => this.weixin,
     resolve: id => this.ctx.sessionController.resolveAgent(id), role: agent => this.toolAuthority.roleFor(agent),
@@ -3846,7 +3778,7 @@ export class PaRuntime {
   // ---- calendar (F04) -------------------------------------------------------
 
   private async calendarBusy(args: Record<string, unknown>): Promise<unknown> {
-    const result = await this.sourceCalendar.all(args);
+    const result = await this.workspaceSources.calendar.all(args);
     return { ...result, busy: result.events.filter(row => row.freeBusy !== 'free') };
   }
 
@@ -3868,7 +3800,7 @@ export class PaRuntime {
         existing = row; operationIdOverride = row.id; args = { ...args, channel, calendarId };
       }
     }
-    if (!existing || existing.params.sourceContract === 1) return this.sourceCalendarWrites.write(item, kind, args, operationIdOverride, guard);
+    if (!existing || existing.params.sourceContract === 1) return this.workspaceSources.calendarWrites.write(item, kind, args, operationIdOverride, guard);
     // Pre-Manticore acknowledged operations retain their stored receipt
     // format. They are never reconstructed from the new global defaults.
     if (kind === 'create' && operationIdOverride && isCandidateOperation(operationIdOverride)) {
@@ -3894,7 +3826,7 @@ export class PaRuntime {
    * clarified before anything is sent.
    */
   private async meetingSchedule(item: WorkItemRow, args: Record<string, unknown>): Promise<unknown> {
-    const target = await this.sourceCalendarWrites.target(args);
+    const target = await this.workspaceSources.calendarWrites.target(args);
     if (target.platform === 'wecom') {
       throw new Error('会议邀请（meeting_schedule）依赖飞书联系人解析，企微日程渠道不可用；可先用 calendar_create 建企微日程（不含邀请），邀请由本人在企微发起。');
     }
@@ -3902,7 +3834,7 @@ export class PaRuntime {
   }
 
   private async syncCalendarWindow(calendarId: string, from: Date, to: Date, channel?: 'feishu' | 'wecom'): Promise<{ ok: boolean; error?: string }> {
-    try { await this.sourceCalendarWrites.target({ calendarId, ...(channel ? { channel } : {}) }, 'read'); }
+    try { await this.workspaceSources.calendarWrites.target({ calendarId, ...(channel ? { channel } : {}) }, 'read'); }
     catch (error) { return { ok: false, error: (error as Error).message }; }
     if ((channel ?? (calendarId === 'wecom' ? this.config!.calendarChannel : 'feishu')) === 'wecom') return this.wecomChannels.syncWecomCalendarWindow(from, to);
     return this.feishu.syncCalendarWindow(calendarId, from, to);
@@ -3911,7 +3843,7 @@ export class PaRuntime {
   // ---- tasks & projects (F03) ----------------------------------------------
 
   private async taskList(args: Record<string, unknown>, guard?: WorkerActionGuard): Promise<unknown> {
-    try { return await this.sourceTodo.query(args, true, true, guard?.captureTodos); }
+    try { return await this.workspaceSources.todos.query(args, true, true, guard?.captureTodos); }
     catch (error) {
       if (!(error instanceof TodoQueryValidationError)) throw error;
       return { status: 'rejected', businessExecuted: false, action: 'task_list', reason: error.message };
@@ -3969,7 +3901,7 @@ export class PaRuntime {
     const project = await (scope?.repos ?? this.repos!).projects.get(projectId);
     if (!project) throw new Error('项目不存在。');
     if (scope) {
-      const { tasks, missing } = await readProjectTasks({ repos: scope.repos, registry: this.sourceRegistry, todos: this.sourceTodo }, projectId);
+      const { tasks, missing } = await readProjectTasks({ repos: scope.repos, registry: this.workspaceSources.registry, todos: this.workspaceSources.todos }, projectId);
       this.assertWorkspaceBinding(binding);
       const remaining = tasks.filter(task => task.status === 'open');
       const summary = remaining.length ? `剩余 ${remaining.length} 项，下一步可核对「${remaining[0]!.summary}」。` : '暂未查到可核实的未完成待办。';
@@ -4066,12 +3998,12 @@ export class PaRuntime {
 
   /** Assign an existing task to a collaborator under an explicit instruction (P13). */
   private async taskAssign(item: WorkItemRow, args: Record<string, unknown>): Promise<unknown> {
-    if (Array.isArray(args.assigneeIds)) return this.sourceTodoWrites.write(item, 'assign', args);
-    const original = await this.sourceTodo.resolve(args);
+    if (Array.isArray(args.assigneeIds)) return this.workspaceSources.todoWrites.write(item, 'assign', args);
+    const original = await this.workspaceSources.todos.resolve(args);
     if (original.target.platform !== 'feishu') throw new SourcePreparationError('企微分派请提供已确认的 userid（assigneeIds），不会把飞书 open_id 当作企微身份。');
     const resolved = await this.resolveCollaborator(args);
     if ('clarify' in resolved) throw new SourcePreparationError(`被分派人无法唯一确定（${resolved.clarify}）；请先澄清。`);
-    return this.sourceTodoWrites.write(item, 'assign', { ...args, sourceId: original.target.sourceId, assigneeIds: [resolved.openId] });
+    return this.workspaceSources.todoWrites.write(item, 'assign', { ...args, sourceId: original.target.sourceId, assigneeIds: [resolved.openId] });
   }
 
   /** Current fingerprint of a followed source, or null when it cannot be read. */
@@ -4201,11 +4133,11 @@ export class PaRuntime {
     if (args.eventId && !args.sourceId && !args.objectId && !(await this.repos!.sourceProjection.calendarLocations(String(args.eventId))).length) {
       const legacy = await this.repos!.calendar.findEvent(String(args.eventId));
       if (legacy) {
-        const original = await this.sourceCalendarWrites.target({ calendarId: legacy.calendar_id, channel: legacy.channel }, 'read');
+        const original = await this.workspaceSources.calendarWrites.target({ calendarId: legacy.calendar_id, channel: legacy.channel }, 'read');
         args = { ...args, sourceId: original.sourceId };
       }
     }
-    const resolved = await this.sourceCalendar.resolve(args);
+    const resolved = await this.workspaceSources.calendar.resolve(args);
     const eventId = resolved.eventId;
     const event = this.sourceEvent(resolved.target, resolved.item);
     if (!event || event.status === 'canceled') throw new Error('日程不存在或已取消；请先 calendar_query 同步并确认 event_id。');
@@ -4249,7 +4181,7 @@ export class PaRuntime {
     const target = plan.schedule_spec?.sourceTarget as SourceTarget | undefined;
     let event = target ? null : await this.repos!.calendar.findEvent(eventId);
     if (target) {
-      try { event = this.sourceEvent(target, await this.sourceCalendar.inspect(target, eventId)); }
+      try { event = this.sourceEvent(target, await this.workspaceSources.calendar.inspect(target, eventId)); }
       catch (error) { return { planId: plan.id, skipped: 'source_unknown', message: `暂不发送准备包：原日程核验失败（${(error as Error).message}）；请核对原来源。` }; }
     }
     // A just-created meeting may have no prior list observation. Re-read the
@@ -4262,7 +4194,7 @@ export class PaRuntime {
     const expected = plan.schedule_spec?.eventFingerprint ?? (event ? eventFingerprint(event) : null);
     const checkSource = async () => {
       if (target) {
-        try { event = this.sourceEvent(target, await this.sourceCalendar.inspect(target, eventId)); }
+        try { event = this.sourceEvent(target, await this.workspaceSources.calendar.inspect(target, eventId)); }
         catch (error) { return { planId: plan.id, skipped: 'source_unknown', message: `暂不发送准备包：${(error as Error).message}。` }; }
       }
       const verdict = target ? { valid: !!event && event.status !== 'canceled' && eventFingerprint(event) === expected, unknown: false, reason: undefined }
@@ -4478,7 +4410,7 @@ export class PaRuntime {
     }
     if (material && this.dbRef.kind === 'sqlite') {
       if (!await this.mayReadMaterial(material.source)) throw new Error('原资料的来源、账号或读取凭证已失效，请在本地重新核对。');
-      if (writing) await assertMeetingSource({ ...await this.ontologyWorkspace(), registry: this.sourceRegistry }, material.source);
+      if (writing) await assertMeetingSource({ ...await this.ontologyWorkspace(), registry: this.workspaceSources.registry }, material.source);
     }
     return material;
   }
@@ -4499,7 +4431,7 @@ export class PaRuntime {
         if (this.dbRef.kind !== 'sqlite') return { workspaceBinding: this.workspaceBinding, ...detail, legacyActions: true };
         const context = await this.ontologyWorkspace();
         const version = detail.selected && await context.repos.notes.getVersion(detail.selected.id);
-        const meetingContext = { ...context, registry: this.sourceRegistry, canRead: (source: MaterialSource) => this.mayReadMaterial(source) };
+        const meetingContext = { ...context, registry: this.workspaceSources.registry, canRead: (source: MaterialSource) => this.mayReadMaterial(source) };
         const pages = detail.pages.some(page => page.status === 'saved');
         const frozenMeeting = version ? await meetingDetail(meetingContext, material, version.content.materialSource ?? null, pages) : null;
         const meeting = await meetingDetail(meetingContext, material, undefined, pages);
@@ -4543,8 +4475,8 @@ export class PaRuntime {
   }
 
   private candidateSources(): CandidateSources {
-    return { registry: this.sourceRegistry, timeZone: this.config!.timeZone,
-      bind: parameters => parameters.start ? this.sourceCalendarWrites.target(parameters) : this.sourceTodoWrites.target(parameters) };
+    return { registry: this.workspaceSources.registry, timeZone: this.config!.timeZone,
+      bind: parameters => parameters.start ? this.workspaceSources.calendarWrites.target(parameters) : this.workspaceSources.todoWrites.target(parameters) };
   }
 
   private async ontologyRead(input: unknown): Promise<ObjectView> {
@@ -4552,7 +4484,7 @@ export class PaRuntime {
     return readObject(workspaceId, input, async (ref: ObjectRef) => {
       if (['focus', 'plan', 'acceptedPlan', 'planItem', 'review'].includes(ref.kind)) {
         const view = await readPlanningObject(repos, ref);
-        await assertPlanningAccess(repos, view, this.sourceRegistry);
+        await assertPlanningAccess(repos, view, this.workspaceSources.registry);
         return view;
       }
       if (['noteVersion', 'reviewDecision', 'candidateAction', 'actionAuthorization'].includes(ref.kind)) {
@@ -4561,7 +4493,7 @@ export class PaRuntime {
         return readNoteObject(repos, owner, ref, this.candidateSources());
       }
       if (ref.kind === 'memory') return readMemoryObject(this.memory!, ref);
-      return readLedgerObject({ repos, db: this.dbRef, owner, registry: this.sourceRegistry, legacy: item => this.legacyEvidence(item) }, ref);
+      return readLedgerObject({ repos, db: this.dbRef, owner, registry: this.workspaceSources.registry, legacy: item => this.legacyEvidence(item) }, ref);
     });
   }
 
@@ -4606,7 +4538,7 @@ export class PaRuntime {
       await this.checkMaterialAccess(noteId, ['publish_draft', 'check_target'].includes(action));
       if (action === 'link_meeting') {
         return this.handwriting.linkMeeting(noteId, Number(input.expectedRevision),
-          { ...await this.ontologyWorkspace(), registry: this.sourceRegistry }, input);
+          { ...await this.ontologyWorkspace(), registry: this.workspaceSources.registry }, input);
       }
       if (action === 'save_draft') return this.handwriting.saveDraft(noteId, Number(input.expectedRevision), input.draft, 'local-panel');
       if (action === 'verify') return this.handwriting.verifyNote(noteId);

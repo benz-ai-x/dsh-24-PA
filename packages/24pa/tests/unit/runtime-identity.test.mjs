@@ -30,16 +30,16 @@ it('健康检查前冻结的企微投递在首次检查、重复检查及重启�
   expect((await rt.repos.health.identity('wecom')).changed).toBe(false);
 });
 it('来源先核验即建立稳定身份；换机器人后旧缓存和新投递授权均被阻断', async () => {
-  const f = await setup(), id = (await f.rt.sourceRegistry.list()).entries.find(row => row.platform === 'wecom' && row.domain === 'calendar').id;
-  expect((await f.rt.sourceRegistry.check(id)).state).toBe('verified');
-  expect((await f.rt.sourceRegistry.list()).entries.find(row => row.id === id).status).toBe('verified');
+  const f = await setup(), id = (await f.rt.workspaceSources.registry.list()).entries.find(row => row.platform === 'wecom' && row.domain === 'calendar').id;
+  expect((await f.rt.workspaceSources.registry.check(id)).state).toBe('verified');
+  expect((await f.rt.workspaceSources.registry.list()).entries.find(row => row.id === id).status).toBe('verified');
   const original = await authorize(f.rt);
   await writeFile(f.state, JSON.stringify({ ownerUserid: 'wou_owner', botId: 'other-bot' }));
   expect((await f.rt.wecomCheck()).identity.state).toBe('error');
-  expect((await f.rt.sourceRegistry.list()).entries.find(row => row.id === id).status).toBe('pending');
+  expect((await f.rt.workspaceSources.registry.list()).entries.find(row => row.id === id).status).toBe('pending');
   await expect(f.rt.taskPlanAccess.verify(original)).rejects.toThrow(/绑定已改变/);
   await expect(authorize(f.rt)).rejects.toThrow(/绑定已改变/);
-  expect((await f.rt.sourceRegistry.check(id)).state).toBe('failed');
+  expect((await f.rt.workspaceSources.registry.check(id)).state).toBe('failed');
   const rt = f.make(); await rt.bind(f.workspace);
   await expect(authorize(rt)).rejects.toThrow(/绑定已改变/);
 });

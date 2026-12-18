@@ -185,7 +185,7 @@ it('原纪要与备忘失配时保留历史但拒绝错误的来源证据', asyn
 it('纪要以文字原件独立发布和审核，核对原文档、审核文档及所选修订的关联', async () => {
   const id = await minutes('remote', null, true), { noteId } = await pipeline.collectMeetingMinutes(id);
   const a = await calendar('A', 'a'), b = await calendar('B', 'b');
-  f.rt.sourceRegistry.list = ctx.registry.list;
+  f.rt.workspaceSources.registry.list = ctx.registry.list;
   await link(noteId, a);
   const { versionId } = await pipeline.publishDraft({ id: 'publish' }, noteId, 2);
   const version = await repos.notes.getVersion(versionId);
@@ -244,7 +244,7 @@ it('纪要以文字原件独立发布和审核，核对原文档、审核文档�
 it('改绑日程后，即使旧版本仍然待审，也不再发送它的文档提醒', async () => {
   const { noteId } = await pipeline.collectMeetingMinutes(await minutes('reminder', null, true));
   const a = await calendar('A', 'a'), b = await calendar('B', 'b');
-  f.rt.sourceRegistry.list = ctx.registry.list;
+  f.rt.workspaceSources.registry.list = ctx.registry.list;
   await link(noteId, a);
   const { versionId } = await pipeline.publishDraft({ id: 'publish' }, noteId, 2);
   await repos.reviewReminders.insert({ id: 'stale', noteId, versionId, kind: 'once', remindAt: new Date(1) });

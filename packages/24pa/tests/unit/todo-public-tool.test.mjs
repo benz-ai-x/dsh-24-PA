@@ -77,7 +77,7 @@ it('实际 pa24_work 使用原回执恢复本地编号，身份切换后相同 G
   const created = await f.run({ action: 'task_create', summary: '原待办', description: '原描述', assigneeIds: ['owner'] });
   const local = await f.rt.repos.tasks.byGuid(created.guid);
   expect((await f.run({ action: 'task_update', taskId: local.id, description: '修改原描述' })).verification.state).toBe('verified');
-  f.rt.config.sources = config(source('second')); await f.rt.sourceRegistry.synchronize();
+  f.rt.config.sources = config(source('second')); await f.rt.workspaceSources.registry.synchronize();
   await writeFile(f.state, JSON.stringify({ ...f.auth, appId: 'second_app' }));
   const listed = await f.run({ action: 'task_list', role: 'all', deadline: 'all' });
   expect(listed.tasks[0]).toMatchObject({ guid: created.guid, taskId: null, workItemIds: [] });

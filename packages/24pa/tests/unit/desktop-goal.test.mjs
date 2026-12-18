@@ -88,7 +88,7 @@ it('禁读资料随晨报保留，预览、启用及旧入口都在账号核验�
     await rt.bind(await f.workspace('exclude', {storage:'sqlite',mode:'feishu',ownerOpenId:'owner',folderToken:'folder',tasklistId:'list',
       calendarChannel:'wecom',todoChannel:'wecom',enabledWorkers:['calendar','tasks','skill','digest'],extraBusinessSkills:['daily-planning']}));
     const call = (op, args={}) => rt.ownerWorkspace.desktop({ op, workspaceBinding:rt.workspaceBinding, expectedRevision:0, requestId:crypto.randomUUID(), ...args });
-    for (const source of (await rt.sourceRegistry.list()).entries.filter(s => s.platform === 'wecom')) await rt.sourceRegistry.check(source.id);
+    for (const source of (await rt.workspaceSources.registry.list()).entries.filter(s => s.platform === 'wecom')) await rt.workspaceSources.registry.check(source.id);
     expect(probe).toHaveBeenCalled();
     probe.mockClear();
     const draft = await call('goal_preview',{text:'先查企微日程和待办，以后工作日早八点把晨报发到飞书，不要再读企微的任何资料和文档。'});

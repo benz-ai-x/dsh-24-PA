@@ -57,7 +57,7 @@ it('空白工作区先预览后查一次。旧入口和角色不变，新增待�
   expect(await approve(await preview('todo'))).toMatchObject({ state: 'blocked', reason: 'unauthorized' });
   expect((await act('wecom_status')).calendar.state).toBe('verified');
   expect(calendar()).toHaveLength(1);
-  await expect(f.rt.sourceRegistry.check('legacy-calendar-feishu')).resolves.toMatchObject({ state: 'failed' });
+  await expect(f.rt.workspaceSources.registry.check('legacy-calendar-feishu')).resolves.toMatchObject({ state: 'failed' });
 });
 it('本人撤回、跨工作区、未核对组织及旧确认都不能查询', async () => {
   await approve(await preview());

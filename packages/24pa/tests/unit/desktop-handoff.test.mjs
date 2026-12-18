@@ -72,7 +72,7 @@ it('首份晨报原交办启用后换日历或换号，预览不扩展范围、�
   const original = await f.rt.repos.taskPlans.get(planId);
   const calendar = original.task_authorization.readTargets.find(t => t.domain === 'calendar');
   expect(calendar).toBeTruthy();
-  const read = vi.spyOn(f.rt.sourceCalendar,'query');
+  const read = vi.spyOn(f.rt.workspaceSources.calendar,'query');
   const proposals = vi.spyOn(f.rt.applications,'preview').mockResolvedValueOnce({purpose:'trial',missing:[],
     targets:[{...calendar,resource:{...calendar.resource,id:'another-calendar'}}]});
   const revised = await api('preview',{draftVersion,schedule,planId});
@@ -219,7 +219,7 @@ it('日程展示本人设置的默认时长。中英文共用确认凭据，切�
   expect(items[0].date).toBe('2099-12-14');
   await desktopCommit(scope, { items, origin: 'chat', requestId: randomUUID(), label: 'Update', expectedRevision: 1 });
   const input = request(items[0], 2), en = { ...input, locale: 'en' };
-  const binding = vi.spyOn(f.rt.sourceRegistry, 'bind');
+  const binding = vi.spyOn(f.rt.workspaceSources.registry, 'bind');
   const shown = await preview(input);
   expect(binding).toHaveBeenCalledTimes(1);
   const english = await preview(en);
@@ -338,7 +338,7 @@ it('工作晨报关闭待办后，固定清单在试送、到点和运行中均�
   const authorization = plan.task_authorization;
   expect(authorization.readTargets.some(t => t.domain === 'todo')).toBe(true);
   const original = f.rt.config.enabledWorkers;
-  const binds = vi.spyOn(f.rt.sourceRegistry, 'verify');
+  const binds = vi.spyOn(f.rt.workspaceSources.registry, 'verify');
   f.rt.config.enabledWorkers = original.filter(role => role !== 'tasks');
   const reason = /待办.*能力与维护/;
   await expect(api('send_preview', { planId: id })).rejects.toThrow(reason);

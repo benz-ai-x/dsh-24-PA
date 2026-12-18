@@ -51,7 +51,7 @@ it('修改默认清单后仅明确重配才能换目标，原运行仍只写入�
   const { work, sources, rebind, plan, base } = await start();
   sources.defaults.todo = 'b';
   sources.entries[0].filter = 'following';
-  await f.rt.sourceRegistry.synchronize();
+  await f.rt.workspaceSources.registry.synchronize();
   expect((await f.rt.planEngine.previewRun(base)).authorization.targets[0].target.sourceId).toBe('a');
   expect((await rebind(plan)).task_authorization.targets[0].target.sourceId).toBe('b');
   const { result, writes } = await work({ sourceId: 'a' });
@@ -75,12 +75,12 @@ it.each([
   ['重新登记', {}, /重新登记/, async c => {
     const removed = c.entries.shift();
     c.defaults.todo = 'b';
-    await f.rt.sourceRegistry.synchronize();
+    await f.rt.workspaceSources.registry.synchronize();
     c.entries.unshift(removed);
   }],
 ])('已确认计划遇到%s时拒绝越界读写', async (_, args, reason, change) => {
   const { work, sources, base } = await start();
-  if (change) { await change(sources); await f.rt.sourceRegistry.synchronize(); }
+  if (change) { await change(sources); await f.rt.workspaceSources.registry.synchronize(); }
   const { result, writes, reads } = await work(args);
   expect({ writes, reads }).toEqual({ writes: [], reads: [] });
   expect(result.denied ?? result.reason).toMatch(reason);
@@ -96,7 +96,7 @@ it('计划预览不能以同名来源代替唯一编号', async () => {
 it('计划可读已授权的第二个来源，后来新增的来源不自动获得读取授权', async () => {
   const { work, sources } = await start(['task_list', 'task_get', 'task_create']);
   sources.entries.push(todo('c', '新增'));
-  await f.rt.sourceRegistry.synchronize();
+  await f.rt.workspaceSources.registry.synchronize();
   const refused = await work({ action: 'task_list', sourceId: 'c' });
   expect(refused).toMatchObject({ writes: [], reads: [], result: { total: null } });
   const allowed = await work({ action: 'task_list', sourceId: 'b' });

@@ -42,7 +42,7 @@ it('核验前后均能从同一日程交办列举来源并继续读取，失效�
   const f = await setup(), id = 'legacy-calendar-wecom';
   const entry = result => result.entries.find(row => row.id === id);
   expect(entry(await f.call())).toMatchObject({ previousCheckAt: null, status: 'pending', evidence: null });
-  const proof = await f.rt.sourceRegistry.check(id);
+  const proof = await f.rt.workspaceSources.registry.check(id);
   expect(proof.state).toBe('verified');
   const before = await f.calls();
   expect(entry(await f.call())).toMatchObject({ previousCheckAt: proof.checkedAt, status: 'verified', evidence: proof });
@@ -64,10 +64,10 @@ it('核验前后均能从同一日程交办列举来源并继续读取，失效�
 
 it('历史来源被移除后仍能通过 DSH 列举，日期保持数据库原值，不重新启用', async () => {
   const f = await setup();
-  const config = (await f.rt.sourceRegistry.list()).config;
+  const config = (await f.rt.workspaceSources.registry.list()).config;
   const history = { ...config.entries[0], id: 'former', name: '旧日历' };
   await f.rt.repos.sources.synchronize({ ...config, entries: [...config.entries, history] });
-  await f.rt.sourceRegistry.synchronize();
+  await f.rt.workspaceSources.registry.synchronize();
   const row = await f.rt.repos.sources.get(history.id);
   expect(row.removed).toBe(true);
   const result = await f.call();
@@ -101,7 +101,7 @@ it('只有本次读取完整且确实为空时才报告零条，缺字段、分�
 it('日历忙闲只返回占用时间的事项，原事件列表仍包括空闲日程', async () => {
   const f = await setup();
   const events = [{ summary: '会议', freeBusy: 'busy' }, { summary: '纪念日', freeBusy: 'free' }];
-  f.rt.sourceCalendar.all = async () => ({ events: structuredClone(events) });
+  f.rt.workspaceSources.calendar.all = async () => ({ events: structuredClone(events) });
   const result = await f.call({ action: 'calendar_busy', from: '2026-12-15T00:00:00Z', to: '2026-12-16T00:00:00Z' });
   expect(result).toMatchObject({ events, busy: [events[0]] });
 });
