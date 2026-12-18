@@ -18,7 +18,7 @@ const config = {
 // `host` names the services the host provides; `row` overrides the plugin row's config.
 const setup = (start = Promise.resolve(), stop = Promise.resolve(), { host = {}, row = config } = {}) => {
   const runtime = {
-    skillPackages: { register: vi.fn(async () => {}) }, start: vi.fn(() => start), stop: vi.fn(() => stop),
+    workspaceSkills: { packages: { register: vi.fn(async () => {}) } }, start: vi.fn(() => start), stop: vi.fn(() => stop),
     onAccessAccount: vi.fn(() => () => {}), accessAccountState: vi.fn(() => ({ state: 'unbound' })), checkSwitchedOnAccess: vi.fn(async () => {}),
   };
   PaRuntime.mockImplementation(() => runtime);
