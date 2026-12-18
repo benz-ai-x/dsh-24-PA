@@ -41,6 +41,7 @@ export class WorkerRuns {
   constructor(private readonly deps: {
     budget?: ModelBudgets;
     visibleSources?(): Promise<ReadableSourcePin[]>;
+    hiddenMaterials?(): Promise<string[]>;
     calendarRead?(value: unknown): Promise<CalendarProof | undefined>;
     lease?<T>(work: () => Promise<T>): Promise<T>;
     context(): { repos: Repos; path: string; binding: string } | null;
@@ -275,7 +276,7 @@ export class WorkerRuns {
     const detail = await context.repos.workerRuns.detail(String(input.runId));
     const work = await context.repos.workItems.get(detail.run.work_item_id);
     if (!work) throw new Error('运行所属交办不存在。');
-    const restriction = await workVisibility(context.repos, work, await this.deps.visibleSources?.());
+    const restriction = await workVisibility(context.repos, work, await this.deps.visibleSources?.(), await this.deps.hiddenMaterials?.());
     return workerRunView(work, detail, context.binding, restriction);
   }
 }

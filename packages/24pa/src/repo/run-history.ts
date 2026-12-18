@@ -11,8 +11,12 @@ export const RESERVED_WORK_TITLE = '受限助理交办';
 
 export type WorkRestriction = typeof PLAN_READ_TITLE | typeof CALENDAR_READ_TITLE | typeof RESERVED_WORK_TITLE;
 export interface ReadableSourcePin { id: string; revision: number; scopeHash: string; identityKey: string }
+export interface WorkReadBoundary {
+  visible?: readonly ReadableSourcePin[];
+  hiddenMaterials?: readonly string[];
+}
 
-function excludedTarget(value: string, visible?: string) {
+function excludedTarget(value: string, boundary?: string) {
   return `not exists (select 1 from pa24.source_registration source
     where source.id = ${value}->>'sourceId' and source.removed = false and source.registration->>'enabled' = true
       and source.revision = ${value}->>'registrationRevision' and source.scope_hash = ${value}->>'scopeHash'
@@ -20,14 +24,14 @@ function excludedTarget(value: string, visible?: string) {
       and (${value}->>'connectionHash' is null or exists (select 1 from pa24.source_evidence proof
         where proof.source_id = source.id and proof.registration_revision = source.revision and proof.scope_hash = source.scope_hash
           and proof.connection_hash = ${value}->>'connectionHash'))
-      ${visible ? `and exists (select 1 from json_each(${visible}) v
+      ${boundary ? `and (${boundary}->'visible' is null or exists (select 1 from json_each(${boundary}, '$.visible') v
         where v.value->>'id' = source.id and v.value->>'revision' = source.revision
-          and v.value->>'scopeHash' = source.scope_hash and v.value->>'identityKey' = source.identity_key)` : ''})`;
+          and v.value->>'scopeHash' = source.scope_hash and v.value->>'identityKey' = source.identity_key))` : ''})`;
 }
 
 // A work may contain a denied host-send receipt even if no outbox row was
 // ever queued. Preserve that boundary for search, export and older runs.
-function restrictedWork(workId: 'r.id' | 'r.work_item_id', visible?: string) {
+function restrictedWork(workId: 'r.id' | 'r.work_item_id', boundary?: string) {
   const deniedCalendar = `exists (select 1 from pa24.worker_run wr
     where wr.work_item_id = ${workId}
       and exists (select 1 from pa24.worker_run_call c where c.run_id = wr.id and json_type(c.result, '$.calendarRead') = 'object')
@@ -39,16 +43,16 @@ function restrictedWork(workId: 'r.id' | 'r.work_item_id', visible?: string) {
         or coalesce(m.snapshot->>'workItemId', '') <> w.id or coalesce(m.snapshot->>'id', '') <> m.id
         or json_type(m.snapshot, '$.capabilities') is not 'array'
         or exists (select 1 from json_each(m.snapshot, '$.capabilities') cap, json_each(cap.value, '$.targets') target
-          where ${excludedTarget('target.value', visible)})))))`;
+          where ${excludedTarget('target.value', boundary)})))))`;
+  const protectedPlan = `exists (select 1 from pa24.skill_run sr, json_each(sr.read_scope, '$.targets') target
+    where sr.work_item_id = ${workId} and sr.plan_id is not null and ${excludedTarget('target.value', boundary)})`;
+  const protectedMaterial = boundary && `exists (select 1 from pa24.work_item owner
+    join json_each(${boundary}, '$.hiddenMaterials') material on material.value =
+      (case when json_valid(owner.instruction) then owner.instruction->>'noteId' end)
+    where owner.id = ${workId} and owner.id like 'pa24-material-%')`;
   return `case when ${planRead(workId)} then '${PLAN_READ_TITLE}'
     when ${calendarResultFor(workId)} or ${deniedCalendar} then '${CALENDAR_READ_TITLE}'
-    when ${protectedGrant} then '${RESERVED_WORK_TITLE}' end`;
-}
-
-function restrictedPlan(runId: 'r.id' | 'r.run_id', visible?: string) {
-  return `case when exists (select 1 from pa24.skill_run sr, json_each(sr.read_scope, '$.targets') target
-    where sr.id = ${runId} and sr.plan_id is not null and ${excludedTarget('target.value', visible)})
-    then '${RESERVED_WORK_TITLE}' end`;
+    when ${protectedGrant} or ${protectedPlan}${protectedMaterial ? ' or ' + protectedMaterial : ''} then '${RESERVED_WORK_TITLE}' end`;
 }
 
 export type HistoryKind = 'runs' | 'work' | 'events' | 'legacy';
@@ -113,16 +117,16 @@ export const STAND_IN_ROWS_SQL = `select fd.run_id, fo.status from pa24.task_pla
  * separate. Counts use the entire matching ledger, never a recent-row cache. */
 export class RunHistoryRepo {
   constructor(private readonly db: PaDb) {}
-  async restrictions(ids: readonly string[], visible?: readonly ReadableSourcePin[]): Promise<Map<string, WorkRestriction>> {
+  async restrictions(ids: readonly string[], boundary?: WorkReadBoundary): Promise<Map<string, WorkRestriction>> {
     if (this.db.kind !== 'sqlite' || !ids.length) return new Map();
-    const sql = restrictedWork('r.id', visible ? '$2' : undefined);
+    const sql = restrictedWork('r.id', boundary ? '$2' : undefined);
     const rows = (await this.db.query<{ id: string; title: WorkRestriction | null }>(
       `select r.id, ${sql} as title from pa24.work_item r where r.id in (select value from json_each($1))`,
-      visible ? [JSON.stringify(ids), JSON.stringify(visible)] : [JSON.stringify(ids)],
+      boundary ? [JSON.stringify(ids), JSON.stringify(boundary)] : [JSON.stringify(ids)],
     )).rows;
     return new Map(rows.flatMap(row => row.title ? [[row.id, row.title]] : []));
   }
-  async list(filter: HistoryFilter, visible?: readonly ReadableSourcePin[]) {
+  async list(filter: HistoryFilter, boundary?: WorkReadBoundary) {
     const values: unknown[] = [], clauses: string[] = [];
     const bind = (value: unknown) => { values.push(value); return `$${values.length}`; };
     let table: string, fields: string, search: string[], unresolved: string;
@@ -168,13 +172,8 @@ export class RunHistoryRepo {
     if (filter.attention === 'unresolved') clauses.push(unresolved);
     if (filter.status) clauses.push(`r.status = ${bind(filter.status)}`);
     const workId = filter.kind === 'work' ? 'r.id' : 'r.work_item_id';
-    const currentPins = visible ? JSON.stringify(visible) : null;
-    const protection = (pins?: string) => {
-      if (this.db.kind !== 'sqlite' || filter.kind === 'legacy') return null;
-      const item = restrictedWork(workId, pins);
-      return filter.kind === 'work' ? item
-        : `coalesce((${item}), (${restrictedPlan(filter.kind === 'runs' ? 'r.id' : 'r.run_id', pins)}))`;
-    };
+    const currentPins = boundary ? JSON.stringify(boundary) : null;
+    const protection = (pins?: string) => this.db.kind === 'sqlite' && filter.kind !== 'legacy' ? restrictedWork(workId, pins) : null;
     const queryPins = currentPins !== null && this.db.kind === 'sqlite' && filter.kind !== 'legacy' && filter.query?.trim()
       ? bind(currentPins) : undefined;
     const protectedSearch = filter.query?.trim() ? protection(queryPins) : null;

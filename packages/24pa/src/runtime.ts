@@ -1,4 +1,5 @@
-import { planRunView } from './plan-occurrence-evidence.js';
+import { visibleSources } from './ontology-sources.js';
+import { planRunView, skillRunListView } from './plan-occurrence-evidence.js';
 import { MaterialActions, memoAcknowledged } from './material-actions.js';
 import { MinutesActions } from './minutes-actions.js';
 import { KeyedQueue } from './keyed-queue.js';
@@ -79,7 +80,6 @@ import type { InboxRow } from './repo/inbox.js';
 import { ModelBudgets } from './model-budgets.js';
 import { WorkerRuns } from './worker-runs.js';
 import { jsonFingerprint } from './util.js';
-import { visibleSources } from './ontology-sources.js';
 import { WorkControls } from './work-controls.js';
 import { WorkItemLifecycle } from './work-item-lifecycle.js';
 import { WorkCompletionHistory, workExecutionContent, dispatchedResult, readLaunchEvidence, recoverInputMarker, untouchedWorkerSession } from './work-completion.js';
@@ -859,7 +859,7 @@ export class PaRuntime {
       digest: this.digest, localSession: () => this.openLocalSession(), lease: work => this.executions.run(work),
     });
     this.skillRuns = new SkillRuns({
-      planView: planRunView,
+      planView: planRunView, listView: skillRunListView,
       budget: this.modelBudgets, host: ctx, packages: this.workspaceSkills.packages, management: this.workspaceSkills.management,
       maxWorkers: () => this.config?.maxWorkers ?? 2,
       context: () => this.workspace && this.workspaceBinding && this.repos
@@ -973,6 +973,8 @@ export class PaRuntime {
       // the row's own pre-send check resolves the live identity.
       fallbackTarget: async () => this.config?.ownerOpenId ?? null });
     this.runHistory = new RunHistory({ context: planContext, skills: this.skillRuns, receipts: this.operationReceipts, visibleSources: () => visibleSources(this.sourceRegistry),
+    hiddenMaterials: () => this.dbRef.kind === 'sqlite' && this.repos
+      ? this.repos.notes.hiddenMaterials(source => this.mayReadMaterial(source)) : Promise.resolve([]),
       secretValues: () => [
         ...SECRET_KEYS.map(key => resolveSecret(secretRefs(this.config)[key], this.env, this.secretStore, key)),
         ...Object.entries(this.secretEnv()).filter(([key, value]) => /SECRET|TOKEN|PASSWORD|API_KEY|DSN/i.test(key) && typeof value === 'string').map(([, value]) => value!),
@@ -2000,6 +2002,8 @@ export class PaRuntime {
   }
   readonly workerRuns = new WorkerRuns({
     visibleSources: () => visibleSources(this.sourceRegistry),
+    hiddenMaterials: () => this.dbRef.kind === 'sqlite' && this.repos
+      ? this.repos.notes.hiddenMaterials(source => this.mayReadMaterial(source)) : Promise.resolve([]),
     calendarRead: async value => this.dbRef.kind === 'sqlite' ? calendarProof(value, this.calendarReadScope()) : undefined,
     budget: this.modelBudgets,
     lease: work => this.executions.run(work),
@@ -3682,7 +3686,7 @@ export class PaRuntime {
     remoteWork: (item, sessionId) => this.remoteBusinessWork(item, sessionId),
     remoteView: item => this.remoteWorkView(item),
     checkMaterial: noteId => this.checkMaterialAccess(noteId),
-    visibleSources: () => visibleSources(this.sourceRegistry),
+    projector: repos => this.runHistory.workProjector(repos),
     inspect: (workId, workspaceBinding) => this.runHistory.work({ workId, workspaceBinding }),
     recheckReceipts: workId => this.operationReceipts.recheck(workId, true),
     stopSkill: (runId, workspaceBinding) => this.skillRuns.stop({ runId, workspaceBinding }),

@@ -1,5 +1,3 @@
-import { projectOutboxList, projectWorkList } from './work-visibility.js';
-import { visibleSources } from './ontology-sources.js';
 import { randomUUID } from 'node:crypto';
 import type { DshContext } from './host.js';
 import type { PaRuntime } from './runtime.js';
@@ -263,15 +261,13 @@ async function snapshot(runtime: PaRuntime): Promise<Record<string, unknown>> {
     const repos = runtime.repos;
     const work = repos ? await repos.workItems.list(undefined, 50) : [];
     const outbox = repos ? await repos.outbox.recent(20) : [];
-    const visible = repos ? await visibleSources(runtime.sourceRegistry) : [];
-    const visibleWork = repos ? await projectWorkList(repos, work, visible) : [];
-    const visibleOutbox = repos ? await projectOutboxList(repos, outbox, visible) : [];
+    const projection = repos ? await runtime.runHistory.projectPanel(repos, work, outbox) : null;
     return {
       ...base,
       workspace: base.workspace && typeof base.workspace === 'object'
         ? { ...base.workspace, localSessionId: await runtime.desktopSessionId() } : null,
-      work: visibleWork,
-      outbox: visibleOutbox,
+      work: projection?.items ?? [],
+      outbox: projection?.deliveries ?? [],
       weixin: repos && runtime.workspace ? await runtime.weixin.snapshot() : null,
       // arch-4: the config field descriptors ride the snapshot so the form and
       // the voice list have one source (config.ts) — client.js carries no copy.
@@ -371,7 +367,7 @@ const ACTION_HANDLERS: Readonly<Record<ActionName, PanelActionHandler>> = {
   [PANEL_RPC.actions.workChange]: (runtime, payload) => runtime.workControls.change(payload),
   [PANEL_RPC.actions.workList]: runtime => runtime.inspectWorkspace(async () => {
     const repos = runtime.repos;
-    return { items: repos ? await projectWorkList(repos, await repos.workItems.list(undefined, 100), await visibleSources(runtime.sourceRegistry)) : [] };
+    return { items: repos ? (await runtime.runHistory.projectPanel(repos, await repos.workItems.list(undefined, 100))).items : [] };
   }),
   [PANEL_RPC.actions.testInject]: async (runtime, payload) => {
     const transport = runtime.getTransport();

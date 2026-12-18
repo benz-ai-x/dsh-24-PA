@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createRepos } from '../../lib/repo.js';
 import { SqliteDb } from '../../lib/sqlite.js';
+import { workVisibility } from '../../lib/work-visibility.js';
 import { WorkControls } from '../../lib/work-controls.js';
 import { WorkItemLifecycle } from '../../lib/work-item-lifecycle.js';
 
@@ -29,7 +30,7 @@ beforeEach(async () => {
     openLocalAgent: async () => agent, delegate, capture: async () => null,
     panelInput: (id, text) => ({ kind: 'panel', sourceId: id, messages: [{ id, text }] }),
     admitContinuation: async () => {}, readAcceptedEvidence: async () => {}, originalPlanEntry: async () => true,
-    remoteWork: async () => false, remoteView: value => value, checkMaterial: async () => {}, visibleSources: async () => [],
+    remoteWork: async () => false, remoteView: value => value, checkMaterial: async () => {}, projector: async repos => item => workVisibility(repos, item, []),
     inspect: async id => repos.workItems.get(id), recheckReceipts: async () => [], stopSkill: async () => {},
   });
 });

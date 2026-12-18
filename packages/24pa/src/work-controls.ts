@@ -5,8 +5,7 @@ import type { Repos, WorkItemRow } from './repo/index.js';
 import type { WorkChange } from './repo/work-control.js';
 import type { RuntimeRole } from './roles.js';
 import type { DelegationArgs } from './routing-tools.js';
-import type { ReadableSourcePin } from './repo/run-history.js';
-import { projectControlResult, workVisibility } from './work-visibility.js';
+import { projectControlResult, type WorkProtection } from './work-visibility.js';
 import { hash, text } from './util.js';
 import { weixinWorkIds } from './weixin-reference.js';
 import type { WorkItemLifecycle } from './work-item-lifecycle.js';
@@ -47,7 +46,7 @@ export class WorkControls {
     remoteWork(item: WorkItemRow, sessionId: string): Promise<boolean>;
     remoteView(item: WorkItemRow): unknown;
     checkMaterial(noteId: string): Promise<unknown>;
-    visibleSources(): Promise<readonly ReadableSourcePin[]>;
+    projector(repos: ControlContext['repos']): Promise<(item: WorkItemRow) => Promise<WorkProtection | null>>;
     inspect(workId: string, binding: string | null): Promise<unknown>;
     recheckReceipts(workId: string): Promise<unknown>;
     stopSkill(runId: string, binding: string | null): Promise<unknown>;
@@ -109,7 +108,7 @@ export class WorkControls {
       const current = (await repos.workItems.get(id)) ?? item;
       await this.authorize(current, op, requester, planRead);
       if (this.deps.actor(requester) !== actor) throw new Error('原操作不属于当前身份，请刷新。');
-      const protection = await workVisibility(repos, current, await this.deps.visibleSources());
+      const protection = await (await this.deps.projector(repos))(current);
       const value = projectControlResult(protection, current, op, result);
       return { ...value, ...(repeated ? { repeated: true } : {}), workspaceBinding: binding };
     });
@@ -177,16 +176,16 @@ export class WorkControls {
 
   private async list(context: ControlContext, role: ControlRole, agent: DshAgent) {
     const { repos } = context, local = role === 'local-robot', items = [];
-    const sources = await this.deps.visibleSources();
+    const project = await this.deps.projector(repos);
     for (const item of await repos.workItems.list(undefined, 50)) {
       if (role === 'weixin-access') {
         if (await this.deps.remoteWork(item, agent.id)) {
-          const protection = await workVisibility(repos, item, sources);
+          const protection = await project(item);
           items.push(protection ? protection.project(item) : this.deps.remoteView(item));
         }
         continue;
       }
-      const protection = await workVisibility(repos, item, sources);
+      const protection = await project(item);
       if (protection) {
         if (local || (protection.kind === 'plan' && await this.deps.originalPlanEntry(item, agent))) items.push(protection.project(item));
       } else if (await this.visibleMaterial(context, item, local)) {
@@ -216,7 +215,7 @@ export class WorkControls {
       }
       if (args.action === 'inspect') {
         if (!remote) return this.deps.inspect(id, binding);
-        const protection = await workVisibility(repos, item, await this.deps.visibleSources());
+        const protection = await (await this.deps.projector(repos))(item);
         return protection ? protection.project(item) : this.deps.remoteView(item);
       }
       if (!operations.includes(args.action) || args.action === 'review') throw new Error('未知事项操作。');
@@ -231,7 +230,7 @@ export class WorkControls {
       if (args.action === 'stop' || args.action === 'continue') return { workId: id, status: args.action === 'stop' ? 'stopped' : 'running' };
       if (!remote) return result;
       const work = await repos.workItems.get(args.action === 'new-goal' ? result.workId! : id);
-      const protection = work && await workVisibility(repos, work, await this.deps.visibleSources());
+      const protection = work && await (await this.deps.projector(repos))(work);
       return { work: work && (protection ? protection.project(work) : this.deps.remoteView(work)) };
     });
   }

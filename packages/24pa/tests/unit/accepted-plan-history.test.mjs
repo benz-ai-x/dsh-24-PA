@@ -253,3 +253,27 @@ it('failed private calendar delivery protects parameters and result across panel
   }
   expect((await f.repos.workerRuns.detail(runId)).calls.find(row => row.id === denied).args.to).toBe(secret);
 });
+
+
+it('missing local material provenance also protects the archived work, its run and searchable fields', async () => {
+  f = await routingFixture({ stubLark: true });
+  const secret = '原听记录音文字-97b', noteId = 'local-material-missing';
+  await f.repos.notes.insertNote({ id: noteId, title: secret, origin: 'qwennote' });
+  const parent = await f.rt.openLocalSession();
+  const item = await f.repos.workItems.insert({ id: 'pa24-material-missing-provenance', title: secret, role: 'handwriting',
+    origin: 'local', parent_session_id: parent, delivery: 'local:' + parent, instruction: JSON.stringify({ noteId, instruction: secret }), status: 'running' });
+  const run = await f.repos.workerRuns.beginMaterial(item, f.rt.workspace, 'publish_draft');
+  await f.repos.workerRuns.finishMaterial(item.id, secret, { quote: secret });
+  const panel = { workspaceBinding: f.rt.workspaceBinding };
+  const filter = { ...panel, kind: 'work', range: 'all', workId: item.id };
+  const details = [
+    await action(f.rt, { ...panel, type: 'work.list' }),
+    await f.rt.runHistory.work({ ...panel, workId: item.id }),
+    await f.rt.workerRuns.inspect({ ...panel, runId: run.id }),
+    await f.rt.runHistory.export(filter),
+  ];
+  expect(details[1].work).toMatchObject({ id: item.id, title: '受限助理交办', result: null });
+  expect(JSON.stringify(details)).not.toContain(secret);
+  expect((await f.rt.runHistory.list({ ...filter, query: secret })).total).toBe(0);
+  expect((await f.repos.workerRuns.detail(run.id)).run.result).toContain(secret);
+});

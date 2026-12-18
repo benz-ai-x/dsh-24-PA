@@ -31,27 +31,27 @@ export interface WorkProtection {
   project(item: WorkItemRow): ReturnType<typeof restrictedMetadata>;
 }
 
-export async function workVisibility(repos: WorkReadRepos, work: WorkItemRow, visible?: readonly ReadableSourcePin[]): Promise<WorkProtection | null> {
-  const title = (await repos.runHistory.restrictions([work.id], visible)).get(work.id)
+export async function workVisibility(repos: WorkReadRepos, work: WorkItemRow, visible?: readonly ReadableSourcePin[], hiddenMaterials?: readonly string[]): Promise<WorkProtection | null> {
+  const title = (await repos.runHistory.restrictions([work.id], { visible, hiddenMaterials })).get(work.id)
     ?? (await isPlanReadWork(repos, work) ? PLAN_READ_TITLE : undefined);
   return title ? { kind: restrictedCopy[title].kind, project: item => restrictedMetadata(title, item, work) } : null;
 }
 
-export async function projectWorkList(repos: WorkReadRepos, work: WorkItemRow[], visible?: readonly ReadableSourcePin[]) {
-  const restricted = await repos.runHistory.restrictions(work.map(item => item.id), visible);
+export async function projectWorkList(repos: WorkReadRepos, work: WorkItemRow[], visible?: readonly ReadableSourcePin[], hiddenMaterials?: readonly string[]) {
+  const restricted = await repos.runHistory.restrictions(work.map(item => item.id), { visible, hiddenMaterials });
   return Promise.all(work.map(async item => {
     const title = restricted.get(item.id) ?? (await isPlanReadWork(repos, item) ? PLAN_READ_TITLE : undefined);
     return title ? restrictedMetadata(title, item) : item;
   }));
 }
 
-export async function projectOutboxList(repos: WorkReadRepos & Repos<'workItems'>, rows: OutboxRow[], visible?: readonly ReadableSourcePin[]) {
+export async function projectOutboxList(repos: WorkReadRepos & Repos<'workItems'>, rows: OutboxRow[], visible?: readonly ReadableSourcePin[], hiddenMaterials?: readonly string[]) {
   const byKey = (row: OutboxRow) => row.association?.workItemId ?? /^workitem:([^:]+):result:/.exec(row.dedup_key)?.[1];
   const ids = rows.flatMap(row => {
     const id = byKey(row);
     return id ? [id] : [];
   });
-  const restricted = await repos.runHistory.restrictions(ids, visible);
+  const restricted = await repos.runHistory.restrictions(ids, { visible, hiddenMaterials });
   return Promise.all(rows.map(async row => {
     const id = byKey(row);
     let title = row.association?.calendarCallId ? CALENDAR_READ_TITLE : row.association?.acceptedPlanCheck ? PLAN_READ_TITLE : id ? restricted.get(id) : undefined;

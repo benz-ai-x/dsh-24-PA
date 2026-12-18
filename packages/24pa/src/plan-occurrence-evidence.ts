@@ -1,4 +1,4 @@
-import { planReadSummary } from './ontology-sources.js';
+import { planReadSummary, visibleSources } from './ontology-sources.js';
 import type { SourceRegistry } from './source-registry.js';
 import type { Repos, SkillRunRow } from './repo.js';
 import { planDecisionId, planTriggerId, type PlanDecision, type PlanTriggerRow } from './repo/plan-trigger.js';
@@ -164,7 +164,7 @@ export async function planEvidence(repos: Repos<'planTriggers' | 'skillRuns' | '
 }
 
 export async function planRunView(
-  context: { repos: Repos<'workPlanning' | 'planTriggers' | 'workItems' | 'skillRuns'>; registry?: SourceRegistry },
+  context: { repos: Repos<'workPlanning' | 'planTriggers' | 'workItems' | 'skillRuns' | 'runHistory'>; registry?: SourceRegistry },
   run: SkillRunRow,
 ) {
   const evidence = run.plan_id && context.repos.workPlanning.storage === 'sqlite' ? await planEvidence(context.repos, run) : undefined;
@@ -172,7 +172,22 @@ export async function planRunView(
     ? await planReadSummary(context.registry, run) : undefined;
   // A known source changed, or is no longer visible. A free-form result
   // cannot reliably be split by source after the fact.
-  const restricted = !!checked && checked.sources.length !== run.read_scope!.targets.length;
+  const visible = context.registry ? await visibleSources(context.registry) : undefined;
+  const restricted = !!checked && checked.sources.length !== run.read_scope!.targets.length
+    || (await context.repos.runHistory.restrictions([run.work_item_id], { visible })).has(run.work_item_id);
   return { planEvidence: evidence, planReads: evidence?.runId === run.id
     ? checked ?? await planReadSummary(context.registry, run) : undefined, restricted };
+}
+
+export async function skillRunListView(
+  context: { repos: Repos<'runHistory'>; registry?: SourceRegistry },
+  summary: Awaited<ReturnType<Repos['skillRuns']['list']>>,
+) {
+  const visible = context.registry ? await visibleSources(context.registry) : undefined;
+  const protectedWork = await context.repos.runHistory.restrictions(summary.rows.map(row => row.work_item_id), { visible });
+  return { ...summary, rows: summary.rows.map(row => protectedWork.has(row.work_item_id) ? {
+    id: row.id, work_item_id: row.work_item_id, skill_id: row.skill_id, version_id: row.version_id, mode: row.mode, trial: row.trial,
+    status: row.status, delivery_status: row.delivery_status, created_at: row.created_at, updated_at: row.updated_at,
+    progress: '当前来源权限已变化。原结果已隐藏。', result: null,
+  } : row) };
 }

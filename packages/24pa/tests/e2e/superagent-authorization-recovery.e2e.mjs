@@ -106,7 +106,7 @@ async function writingHeld(opened) {
 
 it('同一运行内撤权：平台已写入 1 次、回执迟到；主人只撤权；之后同一运行再向原获准目标写——拒绝并记录；迟到的回执只补记原操作；平台累计 1 次', async () => {
   const opened = await boot({ entry: true, text: WRITE_QUOTE, config: { sources: SOURCES }, script: { mode: 'dispatch', leadRequestText: WRITE_QUOTE, leadReply: '已经安排好了。',
-    ...calls([withdraw]), workerTool: FIRST, workerScripts: [{ includes: WRITE_QUOTE, steps: [CREATE, AGAIN], reply: WRITE_REPLY }] } });
+    ...calls([withdraw]), workerTool: FIRST, workerScripts: [{ includes: WRITE_QUOTE, steps: [CREATE, AGAIN, { tool: 'pa24_memory', input: { action: 'search', query: '敏感记忆' } }], reply: WRITE_REPLY }] } });
   await writingHeld(opened);
   const before = operations(opened)[0];
 
@@ -128,6 +128,10 @@ it('同一运行内撤权：平台已写入 1 次、回执迟到；主人只撤�
   expect(item(opened)).toMatchObject({ status: 'completed', mandate_state: 'revoked' });
   expect(await runs(opened)).toHaveLength(1);
   expect(callsOf(opened).filter(row => row.tool === 'pa24_work').map(row => row.status)).toEqual(['succeeded', 'failed']);
+  expect(opened.llm.requests.some(request => request.tools.includes('pa24_memory'))).toBe(true);
+  const [memory] = opened.rows("select status, result from pa24_worker_run_call where tool = 'pa24_memory'");
+  expect(memory).toMatchObject({ status: 'failed' });
+  expect(json(memory.result).dispatch).toBe('denied');
   console.log('撤权 读数:', JSON.stringify({ creates: (await creates(opened)).length, platform: (await opened.platformEvents()).length, operations: operations(opened).map(row => row.status),
     refusals: refusals(opened).map(row => row.code), runs: (await runs(opened)).length, workItem: item(opened).id }));
 });

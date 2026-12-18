@@ -1,4 +1,4 @@
-import type { planRunView } from './plan-occurrence-evidence.js';
+import type { planRunView, skillRunListView } from './plan-occurrence-evidence.js';
 import type { ModelBudgets } from './model-budgets.js';
 import type { DshAgent, DshContext, DshSession, ContentBlock } from './host.js';
 import type { PaQueryer } from './db.js';
@@ -28,6 +28,7 @@ import { dispatchBasis } from './dispatch-basis.js';
 interface RunContext { binding: string; cwd: string; repos: Repos; registry?: import('./source-registry.js').SourceRegistry }
 interface SkillRunsDeps {
   planView?: typeof planRunView;
+  listView?: typeof skillRunListView;
   budget?: ModelBudgets;
   host: DshContext;
   context(): RunContext | null;
@@ -151,7 +152,8 @@ export class SkillRuns {
     }
     const skillId = typeof input.id === 'string' ? input.id.startsWith('managed:') ? input.id.slice(8) : input.id : undefined;
     const offset = Math.max(0, Math.floor(Number(input.offset) || 0));
-    return { ...await context.repos.skillRuns.list(skillId, offset, 20), workspaceBinding: context.binding };
+    const list = await context.repos.skillRuns.list(skillId, offset, 20);
+    return { ...(this.deps.listView ? await this.deps.listView(context, list) : list), workspaceBinding: context.binding };
   }
   async inspect(input: Record<string, unknown>) {
     const context = this.context(input.workspaceBinding), run = await context.repos.skillRuns.get(String(input.runId));
