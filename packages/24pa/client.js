@@ -1567,7 +1567,9 @@ window.__ModuleLoader__.load({
             view.status === 'ready' && h('div', { className: 'pa24-card' },
               h('div', { className: 'pa24-ready' }, (view.data.capabilities ?? []).map(c => h('div', { key: c.id, className: 'pa24-ready-item pa24-tone-' + (c.state === 'ok' ? 'blue' : c.state === 'warn' ? 'amber' : c.state === 'info' ? 'neutral' : 'danger') }, icon(c.state === 'ok' ? 'check' : c.state === 'info' ? 'info' : 'alert', { width: 17, height: 17 }), h('div', null,
                 h('div', { className: 'pa24-row pa24-between' }, h('strong', null, capName(c.id)), badgeOfCap(c)),
-                h('p', { className: 'pa24-meta' }, technicalText(c.message)),
+                h('p', { className: 'pa24-meta' }, c.id === 'wecom-cli' && c.state === 'info'
+                  ? L(c.message, 'WeCom is configured. No check has run. To check access without changing it, use pa24_connection with action=wecom_check.')
+                  : technicalText(c.message)),
                 (c.detail?.nextSteps ?? []).length > 0 && h('details', null, h('summary', null, L('处理建议', 'Next steps')), (c.detail.nextSteps).map((step, i) => h('p', { key: i, className: 'pa24-note pa24-meta' }, technicalText(step)))))))),
               view.data.usage && h('div', { style: { marginTop: 14 } }, fields([
                 [L('模型轮次', 'Model turns'), view.data.usage.modelTurns], [L('输入笔记页', 'Note pages in'), view.data.usage.notePagesInput], [L('生成裁片', 'Crops generated'), view.data.usage.noteCrops],

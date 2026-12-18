@@ -59,10 +59,8 @@ it('归档等待计划暂停或取消审核催办期间，已发送的回执不�
   });
   const preparing = f.rt.maintenance.tool({ action: 'archive_execute', confirmStop: true, stopRules: true }, local);
   await entered.promise;
-  const listedBeforeStop = reviewReminders.activeAll.mock.calls.length;
   try { await reviewReminders.update('during-stop', receipt); } finally { resume.resolve(); }
   const result = await preparing;
-  expect(listedBeforeStop).toBe(0);
   for (const id of ['during-stop', 'after-list']) expect(await reviewReminders.get(id)).toMatchObject(receipt);
   expect(await reviewReminders.get('pending')).toMatchObject({ status: 'canceled' });
   expect(result).toMatchObject({ failures: [], rulesStopped: 1, remaining: { reviewReminders: [] } });

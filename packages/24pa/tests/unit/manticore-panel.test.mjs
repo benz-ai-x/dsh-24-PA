@@ -84,7 +84,8 @@ beforeEach(async () => {
         } else if (p.type === 'work.change') { expect(p.expectedRevision).toBe(work.revision); work.revision++; if (p.op === 'accept') work.acceptance_status = 'accepted'; value = { work: structuredClone(work) }; } else if (p.type === 'plan.delivery') value = { deliveries: run.deliveries };
         else throw Error('unexpected action ' + p.type);
       } else if (endpoint === 'digests') value = { plans: [], skills: [] };
-      else if (endpoint === 'health') value = { capabilities: [] };
+      else if (endpoint === 'health') value = { capabilities: [{ id: 'wecom-cli', state: 'info',
+        message: '企微来源或渠道已启用，但尚未执行接入检查（用 pa24_connection action=wecom_check 发起只读检查）' }] };
       else if (endpoint === 'memory') value = { items: [], total: 0, matched: 0 };
       else value = {};
       return { ok: true, json: async () => ({ ok: true, value: { ...value, workspaceBinding: binding } }) };
@@ -697,4 +698,14 @@ it('F50 英文预览读取服务端英文提示，保留原计划核验与调整
   expect(container.textContent).toContain('Current targets verified'); expect(container.textContent).not.toContain('已核验当前目标');
   await change(field('Time'), '10:30'); await click(button('Preview timing and voice changes'));
   expect(container.textContent).toContain('Current targets verified'); expect(container.textContent).not.toContain('已核验当前目标');
+});
+
+it('英文健康报告显示企微尚未检查及只读指引，不误报故障', async () => {
+  language = 'en';
+  await click(container.querySelector('#pa24-tab-ops'));
+  await click([...container.querySelectorAll('button')].find(node => node.getAttribute('aria-label')?.endsWith('Full-app health check')));
+  const wecom = [...container.querySelectorAll('.pa24-ready-item')].find(node => node.querySelector('strong')?.textContent === 'WeCom CLI');
+  expect(wecom?.textContent).toContain('No check has run');
+  expect(wecom?.textContent).toContain('action=wecom_check');
+  expect(wecom?.textContent).not.toContain('operation could not be completed');
 });

@@ -45,8 +45,11 @@ describe('面板动作注册表（arch-2 seam 直测）', () => {
     try {
       await f.rt.bind(await f.workspace('digest-run', { storage: 'sqlite' }));
       const workspaceBinding = f.rt.workspaceBinding;
+      const plan = await f.rt.repos.digests.insertPlan({ id: 'existing-brief', kind: 'morning', title: '原计划',
+        schedule_id: null, session_id: f.rt.accessSessionId, schedule_spec: {}, status: 'paused', last_window: null,
+        voice: false, skill: 'digest-morning' });
       await expect(action(f.rt, { type: PANEL_RPC.actions.digestRunNow, workspaceBinding })).rejects.toThrow(/计划.*不存在/);
-      expect(await f.rt.repos.digests.listPlans()).toEqual([]);
+      expect(await f.rt.repos.digests.occurrencesOf(plan.id)).toEqual([]);
       expect(await f.rt.repos.outbox.recent()).toEqual([]);
     } finally { await f.cleanup(); }
   });
