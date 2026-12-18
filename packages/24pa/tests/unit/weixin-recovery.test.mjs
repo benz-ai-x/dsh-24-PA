@@ -137,7 +137,7 @@ it.each(['idle', 'missing', 'unrecorded', 'running', 'queued', 'cold-queue', 'ot
       });
       const request = { workspaceBinding: rt.workspaceBinding, generation: target.generation, eventId, requestId: 'manual-review-12345',
         confirm: true, evidence: '已人工核对原交办，关闭补充，不重新执行。' };
-      const close = () => rt.weixinDesktop(request, 'input-close');
+      const close = () => rt.weixinEntry.panel(request, 'input-close');
       const allowed = ['idle', 'missing', 'unrecorded'].includes(scenario);
       if (allowed) {
         await close(); await close();

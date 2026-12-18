@@ -86,6 +86,7 @@ export function apply(ctx: DshContext, config: any) {
     sourceVerification: runtime.sourceVerification,
     taskPlans: runtime.taskPlans,
     workControls: runtime.workControls,
+    weixinEntry: runtime.weixinEntry,
     workerRuns: runtime.workerRuns,
     workspacePreferences: runtime.workspacePreferences,
     workspaceSkills: runtime.workspaceSkills,

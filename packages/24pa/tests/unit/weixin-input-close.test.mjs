@@ -22,7 +22,7 @@ async function failedInput() {
     return { f, binding, eventId, requestId };
   } catch (error) { await f.cleanup(); throw error; }
 }
-const closeInput = (f, binding, eventId) => f.rt.weixinDesktop({ workspaceBinding: f.rt.workspaceBinding, generation: binding.generation,
+const closeInput = (f, binding, eventId) => f.rt.weixinEntry.panel({ workspaceBinding: f.rt.workspaceBinding, generation: binding.generation,
   eventId, requestId: randomUUID(), confirm: true, evidence: '已核对原回合失败，未执行业务；只关闭该输入。' }, 'input-close');
 
 it.each(['idle', 'running', 'queued'])('电脑端核对失败输入遵守真实宿主取消信号及未结保护：%s', async scenario => {
@@ -64,7 +64,7 @@ it.each([false, true])('WX-05 旧恢复快照不能复活已人工结清的输�
   let recovering;
   try {
     f.ctx.sessionController.state = async (_request, signal) => { signal.throwIfAborted(); return { running: false, queue: [] }; };
-    recovering = f.rt.reconcileWeixinInputs(); await ready;
+    recovering = f.rt.weixinEntry.reconcile(); await ready;
     await closeInput(f, binding, eventId);
     const closed = await f.rt.repos.inbox.get(eventId); expect(closed.status).toBe('rejected');
     if (historyError) f.storedSessions.delete(binding.session_id);

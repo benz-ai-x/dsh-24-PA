@@ -128,14 +128,14 @@ export type PanelServices = Pick<PaRuntime,
   | 'applicationAccess' | 'applications' | 'connectionDiagnostics' | 'connectionTests' | 'digestCatalog' | 'digestCommands'
   | 'feishuSetup' | 'installationStatus' | 'maintenance' | 'maintenanceHealth' | 'modelBudgets' | 'ownerWorkspace'
   | 'planEngine' | 'planResults' | 'reminders' | 'runHistory' | 'skillRuns' | 'sourcePanel' | 'sourceVerification'
-  | 'taskPlans' | 'workControls' | 'workerRuns' | 'workspacePreferences' | 'workspaceSkills'>;
+  | 'taskPlans' | 'weixinEntry' | 'workControls' | 'workerRuns' | 'workspacePreferences' | 'workspaceSkills'>;
 
 type PanelRuntime = Pick<PaRuntime,
   | 'bind' | 'closed' | 'config' | 'desktopSessionId' | 'getTransport' | 'inspectWorkspace' | 'openLocalSession'
   | 'repos' | 'snapshot' | 'startWorkspace' | 'weixin' | 'workspace'
   | 'changeMaterial' | 'dispatchReviewReminders' | 'listRoles' | 'materialSnapshot' | 'memorySnapshot'
   | 'minutesSnapshot' | 'ontologyDesktop' | 'pollPendingNotes' | 'registerRole' | 'reviewQueue'
-  | 'ttsProbe' | 'ttsTestSend' | 'weixinDesktop'>;
+  | 'ttsProbe' | 'ttsTestSend'>;
 
 type LocalReads = Pick<PanelRuntime, 'memorySnapshot' | 'reviewQueue' | 'materialSnapshot' | 'minutesSnapshot' | 'listRoles'>;
 
@@ -220,7 +220,7 @@ function routeTable(runtime: PanelRuntime, services: PanelServices) {
   return {
     ...endpoints(queries(services, runtime, () => snapshot(runtime, services.runHistory),
       payload => services.ownerWorkspace.meeting({ action: 'list', workspaceBinding: payload.workspaceBinding }),
-      payload => runtime.weixinDesktop(payload)), 'query'),
+      payload => services.weixinEntry.panel(payload)), 'query'),
     ...endpoints(preflights(services, runtime), 'preflight'),
     ...endpoints({
       [E.desktop]: payload => services.ownerWorkspace.desktop({ op: 'read', workspaceBinding: payload.workspaceBinding }),
@@ -308,7 +308,7 @@ function requiredBinding(payload: PanelAction): string {
 }
 
 const ACTION_HANDLERS: Readonly<Record<ActionName, PanelActionHandler>> = {
-  [PANEL_RPC.actions.weixinChange]: (runtime, payload) => runtime.weixinDesktop(payload, String(payload.action ?? '')),
+  [PANEL_RPC.actions.weixinChange]: (_runtime, payload, services) => services.weixinEntry.panel(payload, String(payload.action ?? '')),
   [PANEL_RPC.actions.budgetRelease]: (_runtime, payload, services) => services.modelBudgets.grant(payload),
   [PANEL_RPC.actions.ontologyAct]: (runtime, payload) => runtime.ontologyDesktop(payload),
   [PANEL_RPC.actions.ontologyRead]: (runtime, payload) => runtime.ontologyDesktop(payload),

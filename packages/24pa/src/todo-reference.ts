@@ -157,14 +157,15 @@ function fromOperation(op: ActionOperationRow, item: WorkItemRow, mandate: WorkM
   return { operationId, assigneeCount: read.assignees.length, guid: read.guid, objectId: read.objectId, sourceTarget: target, version: read.version as string };
 }
 
-async function deliveredTodo(context: ReferenceContext, trigger: TriggerEventRow, { item, identity }: Awaited<ReturnType<typeof quotedWork>>) {
+async function deliveredTodo(context: ReferenceContext, { item, identity }: Awaited<ReturnType<typeof quotedWork>>,
+  payload: { replyTo?: string | null; parentMessageId?: string; numberedIntent?: { state: string; workId: string } } | undefined) {
   const { repos } = context;
-  const payload = (await repos.inbox.get(trigger.origin_event_id))?.payload;
   if (identity) {
     const wx = new WeixinReference(repos, context.workspaceId, identity);
     const messageId = payload?.replyTo;
+    if (messageId === undefined) throw uncertain();
     const intent = payload?.numberedIntent;
-    if (messageId === null && intent !== undefined && (intent?.state !== 'supplement' || intent.workId !== item.id)) {
+    if (messageId === null && intent !== undefined && intent?.workId !== item.id) {
       throw new Error('此消息未核验为该交办的补充，请引用已送达的待办结果。');
     }
     const result = messageId === null ? await wx.numberedResult(item.id) : await wx.message(messageId);
@@ -173,6 +174,7 @@ async function deliveredTodo(context: ReferenceContext, trigger: TriggerEventRow
     return { run: result.run, messageId, text: result.text };
   }
   const messageId = payload?.parentMessageId;
+  if (!messageId) throw uncertain();
   const delivery = await repos.routingReceipts.delivery(messageId);
   if (!delivery || item.delivery !== 'feishu:' + delivery.target || !delivery.dedup_key.startsWith('workitem:' + item.id + ':result:')) throw uncertain();
   const run = await repos.workerRuns.deliveredResult(item.id, delivery.dedup_key);
@@ -181,9 +183,14 @@ async function deliveredTodo(context: ReferenceContext, trigger: TriggerEventRow
 
 export async function todoReference(context: ReferenceContext, trigger: TriggerEventRow, selector: string): Promise<TodoReference> {
   const { repos, config } = context;
+  const payload = (await repos.inbox.get(trigger.origin_event_id))?.payload;
+  if (trigger.source === 'weixin' && payload?.replyTo === null
+    && payload.numberedIntent !== undefined && payload.numberedIntent?.state !== 'supplement') {
+    throw new Error('此消息未核验为该交办的补充，请引用已送达的待办结果。');
+  }
   const quoted = await quotedWork(context, trigger, 'tasks');
   const { item, mandate, original } = quoted;
-  const { run, messageId, text } = await deliveredTodo(context, trigger, quoted);
+  const { run, messageId, text } = await deliveredTodo(context, quoted, payload);
   const result = (run?.result_ref as { todoResult?: ReturnType<typeof todoResult> } | null)?.todoResult;
   if (!run || !result || result.mandateId !== mandate.id || result.runId !== run.id || result.workId !== item.id
     || run.snapshot.workspaceId !== trigger.workspace_id || run.snapshot.delivery !== item.delivery || run.snapshot.role !== item.role

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { WorkspaceStorage } from './workspace-storage.js';
 import { WorkspaceSources } from './workspace-sources.js';
 import { visibleSources } from './ontology-sources.js';
@@ -47,7 +48,6 @@ import { ConnectionHealth } from './connection-health.js';
 import { ConnectionTests } from './connection-tests.js';
 import { redactDiagnostic } from './diagnostic-redaction.js';
 import type { HealthIdentity, HealthIdentityRow } from './repo/health.js';
-import { isDeepStrictEqual } from 'node:util';
 
 /** Whether a configuration switches the Feishu channel on: sources are verified and used in Feishu mode only. */
 const feishuSwitchedOn = (config: PaConfig | null | undefined): boolean => config?.mode === 'feishu';
@@ -70,10 +70,10 @@ import type { PaDb, PaQueryer } from './db.js';
 import { InboxLifecycle, INTERRUPTED } from './inbox-lifecycle.js';
 import { WeixinAccess } from './weixin-access.js';
 import { matchesWeixinInput, weixinIdentity } from './repo/weixin.js';
-import { numberedReplyIntent, weixinWorkIds } from './weixin-reference.js';
-import { sameWeixinIdentity, type WeixinEnvelope, type WeixinIdentity, type WeixinRequestFn } from './weixin-protocol.js';
-import { inspectWeixinInput, readWeixinSession, weixinFinalAnswer } from './weixin-session.js';
-import type { InboxRow, WeixinNumberedIntent } from './repo/inbox.js';
+import { WeixinEntry } from './weixin-entry.js';
+import { sameWeixinIdentity, type WeixinIdentity, type WeixinRequestFn } from './weixin-protocol.js';
+import { readWeixinSession, weixinFinalAnswer } from './weixin-session.js';
+import type { InboxRow } from './repo/inbox.js';
 import { ModelBudgets } from './model-budgets.js';
 import { WorkerRuns } from './worker-runs.js';
 import { jsonFingerprint } from './util.js';
@@ -82,7 +82,6 @@ import { WorkItemLifecycle } from './work-item-lifecycle.js';
 import { WorkCompletionHistory, workExecutionContent, dispatchedResult, readLaunchEvidence, recoverInputMarker, untouchedWorkerSession } from './work-completion.js';
 import { enqueueOutbox } from './repo/outbox.js';
 import { createRepos, type Repos, type WorkItemRow, type CalendarEventRow, type NewOutbox, type TriggerEventRow } from './repo.js';
-import { recoverWeixinReply } from './weixin-recovery.js';
 import { RoutingEntry, leadRequestId } from './routing-entry.js';
 import { RoutingTools, type DelegationArgs, type RouteDecisionInput, type RouteItemInput, type RouteRevokeInput } from './routing-tools.js';
 import { RunAdmission, type LaunchIntent, type LaunchOutcome, DEFAULT_START_AGAIN_DELAY_MS } from './run-admission.js';
@@ -98,7 +97,6 @@ import { IncompleteReadScope, unverifiedBusinessRead } from './business-read-sco
 import { acquireHostLock, type HostLock } from './lock.js';
 import { ConfigError, VOLC_TTS_VOICES, type PaConfig } from './config.js';
 import { FeishuSetup, feishuBindingConflict } from './feishu-setup.js';
-import { isWeixinConnectionQuestion, messageProof, weixinConnectionAnswer } from './message-proof.js';
 import { runLarkCli, sendLarkAudioMessage } from './lark.js';
 import { resolveTtsEngine, probeTts, type TtsReadiness } from './tts.js';
 import { secretStatus, resolveSecret, secretRefs, secretEnvironment, SECRET_KEYS, type SecretKey, type SecretStore, type SecretStatus } from './secrets.js';
@@ -158,8 +156,6 @@ const textOf = (content: readonly ContentBlock[] | undefined): string =>
 
 
 const SOURCE_LABELS: Record<'task' | 'calendar', string> = { task: '任务', calendar: '日程' };
-/** The binding changes the desktop may preview and confirm (#314 added rebuild). */
-const WEIXIN_BINDING_OPS = ['activate', 'enable', 'disable', 'retire', 'rebuild'] as const;
 
 export type { RuntimeRole } from './roles.js';
 
@@ -206,40 +202,6 @@ const WECOM_AUTH_FIRST_CHECK_DELAY_MS = 10 * 60 * 1000;
  * `session/create` once. `replace`: a conversation under another preset — leave it, open a new entry. */
 type OwnerMessage = Parameters<RoutingEntry['registerMessage']>[0];
 type OwnedSessionPlan = 'reuse' | 'claim' | 'replace';
-
-// A quoted supplement is admitted to a Worker. A crash can leave it open after the
-// adopted input and the run's delivery were committed. This only settles the inbox.
-async function weixinSupplementFinished(repos: Repos, workspaceId: string | null, trigger: TriggerEventRow, row: InboxRow) {
-  if (!workspaceId || !row.binding_generation || !row.target_session || !row.request_id) return false;
-  const binding = await repos.weixin.get(row.binding_generation);
-  const identity = weixinIdentity(binding);
-  if (binding.workspace_id !== workspaceId || !matchesWeixinInput(workspaceId, identity, trigger, row)) return false;
-  const receipt = await repos.workerRuns.supplementResult(trigger.id, row.target_session);
-  if (!receipt || (row.request_id !== receipt.native_message_id && row.request_id !== `followup:${row.event_id}`)) return false;
-  const { scope } = receipt;
-  if (scope.workspaceId !== workspaceId || scope.parentSessionId !== identity.sessionId
-    || scope.childSessionId !== row.target_session || scope.ownerInput?.kind !== 'weixin'
-    || !isDeepStrictEqual(scope.ownerInput.remoteIdentity, identity)) return false;
-  const delivery = await repos.outbox.get(receipt.outbox_id);
-  return delivery?.channel === 'weixin' && delivery.binding_generation === identity.generation
-    && delivery.target === identity.ownerId && isDeepStrictEqual(delivery.delivery_target, identity)
-    && delivery.association?.workerRunId === receipt.run_id && delivery.association.workItemId === receipt.work_item_id;
-}
-
-// A Worker receives agent messages without a Lead rpcId. A cold host reports queue=null,
-// so replay both inboxes before treating that session as idle.
-function hasQueuedWorkerInput(history: DshSession): boolean {
-  const queues = new Map<string, number>();
-  for (const event of history.ownEvents()) {
-    if (event.type !== 'agent/inbox/spliced') continue;
-    const { target, start, removedCount = 0, inserted = [] } = event.data;
-    const length = queues.get(target) ?? 0;
-    if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(removedCount)
-      || removedCount < 0 || start + removedCount > length || !Array.isArray(inserted)) throw new Error('原会话的持久队列无法核对。');
-    queues.set(target, length - removedCount + inserted.length);
-  }
-  return [...queues.values()].some(length => length > 0);
-}
 
 export class PaRuntime {
   private readonly ctx: DshContext;
@@ -746,6 +708,17 @@ export class PaRuntime {
   closed = false;
   startedAt: string | null = null;
   startupError: HostStartupError | null = null;
+  readonly weixinEntry = new WeixinEntry({
+    host: () => this.ctx, access: () => this.weixin, gate: this.gate, inbox: this.inboxLifecycle, executions: this.executions,
+    context: () => ({ repos: this.repos, storage: this.db?.kind, config: this.config, workspace: this.workspace,
+      workspaceId: this.backupWorkspaceId, binding: this.workspaceBinding, actorSessionId: this.localSessionId }),
+    shutdown: () => this.lifetime.signal, assertBinding: value => this.assertWorkspaceBinding(typeof value === 'string' ? value : null),
+    entryId: () => this.weixinEntryId, routing: () => this.routingFor(), pilot: () => this.routerPilot,
+    kick: () => this.kickDispatcher(), attach: (message, parent, identity) => this.attachReply(message, parent, identity),
+    submit: (sessionId, requestId, content, timeZone, inboxId) => this.submitToSession(sessionId, requestId, content, timeZone, inboxId),
+    interpret: (system, input) => this.interpretRequirement(system, input),
+  });
+
   private readonly lifetime = new AbortController();
 
   constructor(ctx: DshContext, options: RuntimeOptions) {
@@ -1332,7 +1305,7 @@ export class PaRuntime {
     await this.modelBudgets.recover();
     await this.skillRuns.recover(new Set(unsubmitted.map(item => item.id)));
     await admission?.startClaimed(unsubmitted);
-    await this.reconcileWeixinInputs();
+    await this.weixinEntry.reconcile();
   }
 
   /** After a restart, re-attach the in-memory role map from the durable ledger. */
@@ -2182,187 +2155,9 @@ export class PaRuntime {
         if (routing) await routing.sweep();
         // Work the entry accepted starts when capacity frees, not only when it was accepted.
         await this.admissionFor()?.pump();
-        await this.reconcileWeixinInputs();
+        await this.weixinEntry.reconcile();
       }
     }).catch(() => { /* Shutdown/transition refuses new leases; native evidence remains recoverable. */ }).finally(() => { this.pollingRuns = false; });
-  }
-
-  private async rejectWeixinReference(row: InboxRow, target: WeixinIdentity) {
-    const error = '无法核对引用、原交办或当前权限。请引用同一微信已收到的结果，或单独写明一个交办编号。';
-    await this.weixin.enqueue(`route-unknown:${row.event_id}`, target, { inboxEventId: row.event_id }, error);
-    await this.repos!.inbox.mark(row.event_id, { status: 'rejected', error });
-  }
-
-  private async processWeixinInbox(row: InboxRow): Promise<void> {
-    const payload = row.payload as WeixinEnvelope;
-    let binding;
-    try { binding = await this.weixin.assertActive(payload.sessionId); }
-    catch {
-      await this.repos!.inbox.mark(row.event_id, { status: 'received', error: '微信绑定已停止，保留消息待原身份恢复。' }); return;
-    }
-    if (!row.binding_generation || row.binding_generation !== binding.generation || !sameWeixinIdentity(payload, weixinIdentity(binding)) ||
-        !payload.nativeId || payload.rejection || !payload.text.trim()) {
-      await this.repos!.inbox.mark(row.event_id, { status: 'rejected', error: '微信清洁收件与当前绑定不符。' }); return;
-    }
-    if (this.db?.kind === 'sqlite' && isWeixinConnectionQuestion(payload)) {
-      const target = weixinIdentity(binding);
-      const prior = await this.repos!.inbox.latestWeixinMessage(binding.generation, row.event_id);
-      const evidence = messageProof(prior, prior ? await this.repos!.outbox.messageReplies(prior.event_id) : [], target);
-      await this.weixin.enqueue(`weixin-connection:${row.event_id}`, target, { inboxEventId: row.event_id }, weixinConnectionAnswer(evidence));
-      await this.repos!.inbox.mark(row.event_id, { status: 'delivered' });
-      return;
-    }
-    if (['/24pa', '/帮助'].includes(payload.text.trim())) {
-      await this.weixin.enqueue(`weixin-help:${row.event_id}`, weixinIdentity(binding), { inboxEventId: row.event_id },
-        '24私助已收到你的消息。你可以用文字交办日程、待办、备忘，查看进度，按事项编号补充、停止或继续，也可以管理晨报、复盘等常用计划。配置、资料审核和投递核对请到电脑端。计划结果可以发到微信：在电脑端为选定计划选择「微信本人（文本）」，只发文本。'
-        + (this.routerPilot ? '你还可以引用原消息追问，或引用待办列表说“把第1条截止改到明天”。找不到原消息时，请写明交办编号。' : ''));
-      await this.repos!.inbox.mark(row.event_id, { status: 'delivered' }); return;
-    }
-    await this.weixin.sessions.ensure(binding, { id: this.workspace!.id, path: this.workspace!.statePath }, false);
-    await this.gate(binding.session_id, async () => {
-      const identity = weixinIdentity(await this.weixin.assertActive(binding.session_id));
-      const routing = this.routerPilot && this.routingFor();
-      if (routing) {
-        const message: OwnerMessage = {
-          row, text: payload.text.trim(), originMessageId: payload.nativeId!,
-          source: { kind: 'weixin', account: identity.accountId, owner: identity.ownerId, generation: identity.generation, originEventId: row.event_id },
-          replyTarget: identity,
-        };
-        if (payload.replyTo) {
-          if (await this.attachReply(message, payload.replyTo, identity)) return;
-        } else {
-          const ids = weixinWorkIds(message.text);
-          if (ids.length > 1) return this.rejectWeixinReference(row, identity);
-          if (ids.length === 1) {
-            const workId = ids[0]!;
-            const repos = this.repos!, item = await repos.workItems.get(workId);
-            if (!item || item.origin !== 'weixin' || item.delivery !== 'weixin' ||
-              !await this.remoteBusinessWork(item, identity.sessionId)) return this.rejectWeixinReference(row, identity);
-            const revision = item.revision ?? 0;
-            const located = await routing.attach.locateWeixin(null, message.text, identity);
-            if (located.kind === 'invalid') return this.rejectWeixinReference(row, identity);
-            const prior = row.payload.numberedIntent as WeixinNumberedIntent | undefined;
-            let state = prior?.workId === workId && prior.revision === revision ? prior.state : 'unconfirmed';
-            if (!prior && await repos.inbox.startNumberedIntent(row.event_id, identity.generation, workId, revision)) {
-              const verdict = await numberedReplyIntent(this.interpretRequirement, message.text, item);
-              const current = await repos.workItems.get(workId);
-              const binding = await this.weixin.assertActive(identity.sessionId).catch(() => null);
-              state = binding && sameWeixinIdentity(weixinIdentity(binding), identity) && current
-                && (current.revision ?? 0) === revision && await this.remoteBusinessWork(current, identity.sessionId) ? verdict : 'unconfirmed';
-              if (!await repos.inbox.finishNumberedIntent(row.event_id, identity.generation, { workId, revision, state })) return;
-            }
-            if (state === 'checking' || state === 'unconfirmed') return this.rejectWeixinReference(row, identity);
-            if (state === 'supplement' && await this.attachReply(message, null, identity)) return;
-          }
-        }
-        await routing.receive(message);
-        return;
-      }
-      await this.submitToSession(binding.session_id, `weixin:${row.event_id}`, [{ type: 'text', text: payload.text }], this.config!.timeZone, row.event_id);
-    });
-  }
-
-  async weixinDesktop(input: Record<string, unknown>, action?: string): Promise<unknown> {
-    return this.executions.run(async () => {
-      this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
-      if (!this.localSessionId || !this.repos) throw new Error('电脑端管理会话未就绪。');
-      const read = async () => {
-        const state = await this.weixin.loginState(), generation = typeof input.generation === 'string' ? input.generation : state.binding?.generation;
-        const offset = Number(input.offset ?? 0);
-        if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('页码无效。');
-        const bindings = (await this.repos!.weixin.list()).filter(row => row.workspace_id === this.backupWorkspaceId)
-          .map(({ cursor: _cursor, ...row }) => row);
-        if (generation && !bindings.some(row => row.generation === generation)) throw new Error('微信历史不属于此工作区。');
-        const original = state.binding && this.db?.kind === 'sqlite' ? await this.repos!.inbox.latestWeixinMessage(state.binding.generation) : null;
-        const reply = original && state.binding ? messageProof(original, await this.repos!.outbox.messageReplies(original.event_id), weixinIdentity(state.binding)) : null;
-        return { ...state, bindings, generation, offset, workspaceBinding: this.workspaceBinding, reply,
-          inbox: generation ? await this.repos!.inbox.weixinRows(generation, offset) : [],
-          deliveries: generation ? await this.repos!.outbox.weixinRows(generation, offset) : [] };
-      };
-      if (!action) return read();
-      return this.gate('weixin-desktop', async () => {
-        if (action === 'login') await this.weixin.startLogin();
-        else if (action === 'cancel') this.weixin.cancelLogin();
-        else if (action === 'code') this.weixin.submitCode(String(input.code ?? ''));
-        else if (action === 'preview') {
-          if (typeof input.op !== 'string' || !WEIXIN_BINDING_OPS.includes(input.op as typeof WEIXIN_BINDING_OPS[number])) throw new Error('微信绑定操作无效。');
-          return { ...await this.weixin.preview(input.op as typeof WEIXIN_BINDING_OPS[number]), workspaceBinding: this.workspaceBinding };
-        } else if (action === 'apply') {
-          if (input.confirm !== true) throw new Error('请确认预览中的微信身份与影响。');
-          await this.weixin.apply(String(input.previewId ?? ''));
-          const sessionId = this.weixinEntryId;
-          if (sessionId) await this.gate(sessionId, async () => {
-            await this.routingFor()?.arrangeNext(await this.repos!.triggerEvents.routeKeys(sessionId));
-          });
-          this.inboxLifecycle.dispatch(); void this.kickDispatcher();
-        } else if (action === 'delivery' || action === 'input-close') {
-          const generation = String(input.generation ?? ''), binding = await this.repos!.weixin.get(generation);
-          const evidence = String(input.evidence ?? '').trim(), requestId = String(input.requestId ?? '');
-          if (binding.workspace_id !== this.backupWorkspaceId || input.confirm !== true || !evidence || evidence.length > 2000 || !/^[a-zA-Z0-9-]{16,100}$/.test(requestId)) throw new Error('请核对原微信身份，并填写本人核对依据。');
-          if (action === 'delivery') {
-            if (typeof input.op !== 'string' || !['received', 'retry', 'abandon'].includes(input.op) || !Number.isSafeInteger(input.id) || !Number.isSafeInteger(input.revision)) throw new Error('投递操作或版本无效。');
-            await this.repos!.outbox.review({ id: Number(input.id), revision: Number(input.revision), requestId, actorSessionId: this.localSessionId!,
-              generation, action: input.op as 'received' | 'retry' | 'abandon', evidence });
-          } else {
-            await this.gate(binding.session_id, async () => {
-              if (binding.enabled) throw new Error('先停止微信入口，再核对未结输入。');
-              const row = await this.repos!.inbox.get(String(input.eventId ?? ''));
-              if (!row || row.source !== 'weixin' || row.binding_generation !== generation) throw new Error('原输入身份不符。');
-              const review = () => this.repos!.weixin.reviewInput({ eventId: row.event_id, generation, requestId, actorSessionId: this.localSessionId!, evidence });
-              if (row.status !== 'admitted') return review();
-              const target = row.target_session, request = row.request_id;
-              if (!target || !request) throw new Error('原输入缺少会话或请求编号。');
-              const close = async () => {
-                const current = await this.repos!.inbox.get(row.event_id);
-                if (current?.status !== 'admitted' || current.target_session !== target || current.request_id !== request
-                  || current.binding_generation !== generation) throw new Error('原输入状态或身份已改变。');
-                await this.checkWeixinInputIdle(target, request, binding.session_id);
-                // Commit the owner's decision even when the in-memory reply was lost on restart.
-                await review();
-                await this.inboxLifecycle.complete(target, new Set([request]), async () => {});
-              };
-              if (target === binding.session_id) return close();
-              await this.verifyWeixinChild(row, target, weixinIdentity(binding));
-              await this.gate(target, close);
-            });
-          }
-        } else throw new Error('未知微信管理操作。');
-        return read();
-      });
-    });
-  }
-
-  private async verifyWeixinChild(row: InboxRow, target: string, identity: WeixinIdentity): Promise<void> {
-    const repos = this.repos!, trigger = await repos.triggerEvents.byOrigin('weixin', row.event_id);
-    const work = await repos.workItems.byWorkerSession(target);
-    if (trigger && matchesWeixinInput(this.backupWorkspaceId, identity, trigger, row)
-      && work?.origin === 'weixin' && work.parent_session_id === identity.sessionId && work.child_session_id === target
-      && work.delivery === 'weixin' && isDeepStrictEqual(work.delivery_target, identity)) {
-      for (const link of await repos.triggerDispositions.ofTrigger(trigger.id)) {
-        if (link.kind !== 'decision' || !link.decision_id || link.work_item_id !== work.id) continue;
-        const decision = await repos.routingDecisions.get(link.decision_id);
-        if (decision?.kind === 'attach' && decision.work_item_id === work.id && decision.decision_item_id === link.decision_item_id) return;
-      }
-    }
-    throw new Error('无法核对微信补充与原交办会话的归属。');
-  }
-
-  private async checkWeixinInputIdle(target: string, request: string, entry: string): Promise<void> {
-    let history: DshSession;
-    try { history = await readWeixinSession(this.ctx, target); }
-    catch (error) {
-      // #338: a genuinely absent session cannot run or queue the input.
-      if ((error as Error).name === 'SessionPersistenceNotFoundError' && !this.ctx.sessions.get?.(target)) return;
-      throw error;
-    }
-    const parent = history.header.parentSession, child = target !== entry;
-    if (history.id !== target || history.header.cwd !== this.workspace?.statePath
-      || (typeof parent === 'string' ? parent : parent?.id) !== (child ? entry : undefined)) throw new Error('原会话工作区或父子归属不符。');
-    const host = await this.ctx.sessionController.state?.({ sessionId: target }, this.lifetime.signal);
-    if (!host || host.running || (child ? host.queue?.length || hasQueuedWorkerInput(history)
-      : host.queue?.some(item => item.rpcId === request) || inspectWeixinInput(history, request).state === 'queued')) {
-      throw new Error('原会话仍在运行或排队，请先在原会话取消或完成；不会重复提交。');
-    }
   }
 
   /** Whether the turn that took `row` had taken work from it before the process was lost (#346). Through the
@@ -2384,81 +2179,6 @@ export class PaRuntime {
     return found.rowCount > 0;
   }
 
-  private async reconcileWeixinInputs(sessionId?: string): Promise<void> {
-    const repos = this.repos, workspace = this.workspace;
-    if (!repos || !workspace) return;
-    for (const candidate of await repos.inbox.listAdmitted()) {
-      if (candidate.source !== 'weixin' || !candidate.request_id || !candidate.target_session || sessionId && candidate.target_session !== sessionId) continue;
-      // Share the admission/manual-close gate, then read the current row. A
-      // snapshot taken before the owner closed an input must not revive it.
-      await this.gate(candidate.target_session, async () => {
-        const row = await repos.inbox.get(candidate.event_id);
-        if (!row || row.status !== 'admitted' || !row.request_id || !row.target_session ||
-            row.request_id !== candidate.request_id || row.target_session !== candidate.target_session) return;
-        const trigger = await repos.triggerEvents.byOrigin('weixin', row.event_id);
-        if (trigger && trigger.session_id !== row.target_session) {
-          if (!await weixinSupplementFinished(repos, this.backupWorkspaceId, trigger, row).catch(() => false)) return;
-          this.inboxLifecycle.restore(row);
-          await this.inboxLifecycle.complete(row.target_session, new Set([row.request_id]), async () => {});
-          return;
-        }
-        if (trigger) {
-          try {
-            await recoverWeixinReply({ repos, host: this.ctx, routing: this.routingFor(), workspaceId: this.backupWorkspaceId,
-              cwd: workspace.statePath, inbox: this.inboxLifecycle, weixin: this.weixin }, row, trigger);
-          } catch {
-            await repos.inbox.mark(row.event_id, { status: 'admitted', error: '原微信输入或回执待核对；未重新提交。' },
-              { sessionId: row.target_session, requestId: row.request_id }).catch(() => {});
-          }
-          return;
-        }
-        this.inboxLifecycle.restore(row);
-        try {
-          const envelope = row.payload as WeixinEnvelope, binding = await repos.weixin.get(row.binding_generation!);
-          if (binding.workspace_id !== this.backupWorkspaceId || !sameWeixinIdentity(envelope, weixinIdentity(binding)) || row.target_session !== binding.session_id) throw new Error('原微信输入归属无法核对。');
-          const history = await readWeixinSession(this.ctx, row.target_session);
-          if (history.id !== binding.session_id || history.header.cwd !== workspace.statePath || history.header.parentSession) throw new Error('原微信会话历史归属不符。');
-          const evidence = inspectWeixinInput(history, row.request_id);
-          if (evidence.state === 'complete' || evidence.state === 'canceled') {
-            await this.inboxLifecycle.complete(row.target_session, new Set([row.request_id]), async inboxId => {
-              await this.weixin.enqueue(`weixin-reply:${inboxId}`, weixinIdentity(binding), { inboxEventId: inboxId }, evidence.text);
-            }, evidence.state === 'canceled' ? '原输入已取消，不重复执行。' : undefined);
-          } else {
-            // Follow the adopted input through its durable WorkerRun even when a
-            // continuation reports to the work's original (different) entrance.
-            const results = await repos.workerRuns.ownerInputResults(row.event_id);
-            const complete = results.length > 0 && results.every(result => {
-              const source = result.scope.ownerInput;
-              return result.scope.workspaceId === this.backupWorkspaceId && source?.kind === 'weixin' && source.remoteIdentity &&
-                sameWeixinIdentity(source.remoteIdentity, weixinIdentity(binding)) && result.adopted === 'adopted' &&
-                ['completed', 'failed'].includes(result.status) && !!result.outbox_key;
-            });
-            if (complete) await this.inboxLifecycle.complete(row.target_session, new Set([row.request_id]), async () => {});
-            else if ('reason' in evidence && row.error !== evidence.reason) await repos.inbox.mark(row.event_id, { status: 'admitted', error: evidence.reason });
-          }
-        } catch {
-          const reason = '原微信输入持久记录待核对；未自动重发，请在电脑端核对原交办。';
-          if (row.error !== reason) await repos.inbox.mark(row.event_id, { status: 'admitted', error: reason }).catch(() => {});
-        }
-      });
-    }
-  }
-
-  private async remoteBusinessWork(item: WorkItemRow, sessionId: string): Promise<boolean> {
-    if (await isPlanReadWork(this.repos!, item) || await hasCalendarReturn(this.repos!, item)) return false;
-    if (item.origin === 'weixin' || item.delivery === 'weixin') {
-      const binding = this.weixin.remote(sessionId);
-      if (!binding?.enabled || binding.state !== 'active' || binding.workspace_id !== this.backupWorkspaceId
-        || item.parent_session_id !== sessionId || !item.delivery_target || !sameWeixinIdentity(item.delivery_target, weixinIdentity(binding))) return false;
-    }
-    return item.execution_mode !== 'skill' && !item.id.startsWith('pa24-material-') &&
-      !!this.config?.enabledWorkers.includes(item.role) && !['handwriting', 'minutes', 'digest'].includes(item.role) &&
-      (item.role !== 'skill' || !!item.skill && this.config.extraBusinessSkills.includes(item.skill));
-  }
-  private remoteWorkView(item: WorkItemRow) {
-    return { id: item.id, title: item.title, role: item.role, status: item.status, progress: item.progress,
-      result: item.result, revision: item.revision, createdAt: item.created_at, updatedAt: item.updated_at };
-  }
   private async remotePlanResult(row: TaskPlanRow): Promise<unknown> {
     if (!weixinPlanAllowed(row)) throw new Error('此计划不在微信业务范围内。');
     const recent = await this.repos!.taskPlans.recentRun(row.id);
@@ -2691,7 +2411,7 @@ export class PaRuntime {
   private async processInbox(row: InboxRow): Promise<void> {
     return this.executions.run(async () => {
       if (!this.config || !this.repos) return;
-      if (row.source === 'weixin') { await this.processWeixinInbox(row); return; }
+      if (row.source === 'weixin') { await this.weixinEntry.receive(row); return; }
       const event = row.payload as InboundEvent;
       // A crash may leave an older receipt queued across an identity or pilot
       // change. Recheck it before processing, including non-routed cards and photos.
@@ -2822,7 +2542,7 @@ export class PaRuntime {
     const { row, text: input } = message;
     const located = remote ? await routing.attach.locateWeixin(parent, input, remote) : await routing.attach.locate(parent!);
     const reject = async () => {
-      if (remote) await this.rejectWeixinReference(row, remote);
+      if (remote) await this.weixinEntry.rejectReference(row, remote);
       else await this.repos!.inbox.mark(row.event_id, { status: 'rejected', error: '原引用、身份或授权无法核验，没有接续。' });
       return true;
     };
@@ -3134,7 +2854,7 @@ export class PaRuntime {
     await this.modelBudgets.observe(session).catch(error => console.warn(`[pa24] 模型用量等待持久事件补录：${(error as Error).message}`));
     if (await this.skillRuns.onSession(session)) return;
     const remote = this.weixin.remote(session.id);
-    if (remote && !this.routerPilot) { await this.reconcileWeixinInputs(session.id); return; }
+    if (remote && !this.routerPilot) { await this.weixinEntry.reconcile(session.id); return; }
     if (session.id === this.accessSessionId || remote) {
       const durable = await this.ctx.sessions.flush(session).catch(() => false);
       if (remote && !durable) return;
@@ -3160,7 +2880,7 @@ export class PaRuntime {
         const row = await this.repos.inbox.leadInput(id, session.id);
         if (row && (!remote || await this.repos.triggerEvents.byOrigin('weixin', row.event_id))) requests.set(row.event_id, id);
       }
-      if (remote && !requests.size) { await this.reconcileWeixinInputs(session.id); return; }
+      if (remote && !requests.size) { await this.weixinEntry.reconcile(session.id); return; }
       const failed = remote ? !output : !!failure || ['error', 'blocked', 'interrupted'].includes(event.data.reason?.kind);
       const answers = turnAnswers(session, turn, failed ? undefined : reply);
       const request = (id: string) => requests.get(id) ?? `feishu:${id}`;
@@ -3254,7 +2974,7 @@ export class PaRuntime {
     }
     if (args.parentWorkId) {
       const parent = await this.repos!.workItems.get(args.parentWorkId);
-      if (!parent || (role === 'weixin-access' && !await this.remoteBusinessWork(parent, agent.id))) throw new Error('关联的原交办不存在。');
+      if (!parent || (role === 'weixin-access' && !await this.weixinEntry.allowsWork(parent, agent.id))) throw new Error('关联的原交办不存在。');
     }
     const title = text(args.title, 200);
     const instruction = text(args.instruction);
@@ -3532,8 +3252,8 @@ export class PaRuntime {
     },
     readAcceptedEvidence: item => this.readAcceptedEvidence(item),
     originalPlanEntry: (item, agent) => this.originalPlanEntry(item, agent),
-    remoteWork: (item, sessionId) => this.remoteBusinessWork(item, sessionId),
-    remoteView: item => this.remoteWorkView(item),
+    remoteWork: (item, sessionId) => this.weixinEntry.allowsWork(item, sessionId),
+    remoteView: item => this.weixinEntry.workView(item),
     checkMaterial: noteId => this.checkMaterialAccess(noteId),
     projector: repos => this.runHistory.workProjector(repos),
     inspect: (workId, workspaceBinding) => this.runHistory.work({ workId, workspaceBinding }),

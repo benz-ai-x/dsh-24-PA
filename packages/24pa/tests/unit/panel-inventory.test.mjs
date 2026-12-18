@@ -22,7 +22,7 @@ const endpoints = {
   'skills.version': 'workspaceSkills.packages.inspect', 'skills.preview': 'skillRuns.preview',
   desktop: 'ownerWorkspace.desktop', 'desktop.change': 'ownerWorkspace.desktop', 'project.meetings': 'ownerWorkspace.meeting',
   sources: 'sourcePanel.sources', calendar: 'sourcePanel.calendar', backups: 'maintenance.backups.list',
-  'backups.detail': 'maintenance.backups.detail', todos: 'sourcePanel.todos', weixin: 'weixinDesktop',
+  'backups.detail': 'maintenance.backups.detail', todos: 'sourcePanel.todos', weixin: 'weixinEntry.panel',
 };
 
 const actions = {
@@ -40,7 +40,7 @@ const actions = {
   'app.change': 'applications.change', 'skill.run': 'skillRuns.command', 'budget.release': 'modelBudgets.grant',
   'plan.change': 'taskPlans.submit', 'plan.delivery': 'planResults.change', 'source.check': 'sourceVerification.source',
   'calendar.verify': 'sourceVerification.calendar', 'todos.verify': 'sourceVerification.todos',
-  'test.inject': 'transport.inject', 'weixin.change': 'weixinDesktop',
+  'test.inject': 'transport.inject', 'weixin.change': 'weixinEntry.panel',
 };
 
 const preflights = new Set([
@@ -78,14 +78,14 @@ function fixture() {
     'materialSnapshot', 'memorySnapshot', 'minutesSnapshot', 'ontologyDesktop', 'openLocalSession',
     'pollPendingNotes', 'registerRole', 'repos', 'reviewQueue',
     'snapshot', 'startWorkspace', 'ttsProbe', 'ttsTestSend', 'weixin',
-    'weixinDesktop', 'workspace',
+    'workspace',
   ]);
   const services = stub('', [
     'applicationAccess', 'applications', 'connectionDiagnostics', 'connectionTests', 'digestCatalog',
     'digestCommands', 'feishuSetup', 'installationStatus', 'maintenance', 'maintenanceHealth',
     'modelBudgets', 'ownerWorkspace', 'planEngine', 'planResults', 'reminders',
     'runHistory', 'skillRuns', 'sourcePanel', 'sourceVerification', 'taskPlans',
-    'workControls', 'workerRuns', 'workspacePreferences', 'workspaceSkills',
+    'weixinEntry', 'workControls', 'workerRuns', 'workspacePreferences', 'workspaceSkills',
   ]);
   registerPanel({ effect: attach => attach(), connection: { fetch: { register: value => { route = value; } } } }, runtime, services);
   const request = async (endpoint, payload) => {
