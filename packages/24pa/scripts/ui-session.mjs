@@ -1,7 +1,7 @@
 // Owns the fixture directory, the hosts and the stop signal for an isolated walkthrough.
-import { mkdir, mkdtemp, open, rm, unlink } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { bootHost } from '../tests/helpers/host.mjs';
 
 export async function withUiSession(label, prepare, publish) {
@@ -57,10 +57,15 @@ export async function withUiSession(label, prepare, publish) {
 export async function serveUiSession(label, prepare, customPath) {
   await withUiSession(label, prepare, async (state, { root, workspace, cleanup }) => {
     const path = customPath ? resolve(customPath) : join(root, 'session.json');
-    const file = await open(path, 'wx', 0o600);
-    cleanup.defer(() => unlink(path));
-    await using sessionFile = file;
-    await sessionFile.writeFile(JSON.stringify({ workspace, ...state }));
+    const pending = await mkdtemp(join(dirname(path), '.pa24-session-'));
+    try {
+      const complete = join(pending, 'session.json');
+      await writeFile(complete, JSON.stringify({ workspace, ...state }), { flag: 'wx', mode: 0o600 });
+      await link(complete, path);
+      cleanup.defer(() => unlink(path));
+    } finally {
+      await rm(pending, { recursive: true, force: true });
+    }
     console.log(JSON.stringify({ session: path }));
   });
 }

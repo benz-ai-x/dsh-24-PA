@@ -66,6 +66,7 @@ it.skipIf(skipSignals).each([
   ['failure', 1, 'fixture preparation failed'],
   ['interrupt', 0, ''],
   ['host-exit', 1, 'walkthrough host exited unexpectedly'],
+  ['occupied', 1, 'EEXIST'],
 ])('collects the host, stubs and directory in reverse order after %s', async (mode, code, message) => {
   await using cleanup = new AsyncDisposableStack();
   const root = await mkdtemp(join(tmpdir(), 'pa24-session-test-'));
@@ -73,6 +74,7 @@ it.skipIf(skipSignals).each([
   const installBin = join(root, 'cli.mjs'), walk = join(root, 'walk.mjs'), trace = join(root, 'trace');
   const pid = join(root, 'host.pid'), sessionPath = join(root, 'session.json');
   await Promise.all([writeFile(installBin, cli), writeFile(walk, fixture)]);
+  if (mode === 'occupied') await writeFile(sessionPath, 'previous walkthrough');
   const env = { ...process.env, DSH_BIN: installBin, TMPDIR: root, PA24_FIXTURE_CASE: mode,
     PA24_FIXTURE_TRACE: trace, PA24_FIXTURE_PID: pid, PA24_FIXTURE_SESSION: sessionPath, PA24_E2E_EXTRA_PLUGINS: '' };
   const child = spawn(process.execPath, [walk], { env, stdio: ['ignore', 'ignore', 'pipe'] });
@@ -101,7 +103,9 @@ it.skipIf(skipSignals).each([
   if (message) expect(stderr).toContain(message);
   expect(await readFile(trace, 'utf8')).toBe('host\nweixin\nmodel\n');
   expect((await readdir(root)).some(name => name.startsWith('pa24-lifecycle-test-'))).toBe(false);
-  await expect(access(sessionPath)).rejects.toMatchObject({ code: 'ENOENT' });
+  if (mode === 'occupied') expect(await readFile(sessionPath, 'utf8')).toBe('previous walkthrough');
+  else await expect(access(sessionPath)).rejects.toMatchObject({ code: 'ENOENT' });
+  expect((await readdir(root)).some(name => name.startsWith('.pa24-session-'))).toBe(false);
   expect(() => process.kill(hostPid, 0)).toThrow(/ESRCH/);
   hostReaped = true;
 }, 12_000);
