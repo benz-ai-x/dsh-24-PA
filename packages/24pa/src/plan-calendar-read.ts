@@ -1,7 +1,6 @@
-import { assertDirectCalendarWords, structuredCalendarInstruction, type CalendarWriteEvidence } from './calendar-instruction.js';
-import { namedCalendarSource, type CalendarCreation } from './calendar-intent.js';
+import { assertDirectCalendarWords, calendarInstruction, namedCalendarSource, type CalendarCreation, type CalendarWriteEvidence } from './calendar-instruction.js';
 import type { CalendarReference } from './calendar-reference.js';
-import { structuredTodoChange, todoSource, type TodoChangeEvidence, type TodoInstruction } from './todo-instruction.js';
+import { todoInstruction as todoChangeInstruction, todoSource, type TodoChangeEvidence, type TodoInstruction } from './todo-instruction.js';
 import type { TodoReference } from './todo-reference.js';
 import { literalTask, resolvePersonalTodo, type PersonalTask } from './todo-intent.js';
 import type { OwnerIntentRef } from './repo/routing-eval.js';
@@ -119,6 +118,11 @@ export function checkWritePartition(parts: readonly Part[], rows: readonly { rol
   const part = partFor(parts, current);
   const requested = business[part.kind]?.writeDomain;
   if (!requested || requested !== domain || parts.length !== rows.length) return clarify();
+  // One native quote supplies one original calendar event. Two changes to
+  // the same field in that reply cannot establish which one should apply.
+  const action = part.write?.action;
+  if ((action === 'calendar_update' || action === 'calendar_reminders') && parts.some(other =>
+    other !== part && other.kind === 'calendar_write' && (!other.write || other.write.action === action))) return clarify();
   for (const { owner_intent_ref: ref, role } of rows) {
     const item = business[partFor(parts, ref).kind];
     // A managed Skill is checked against its own declared actions at admission.
@@ -205,7 +209,7 @@ export async function prepareBatchWrite(write: Write, input: {
   if (write.action === 'task_create' || write.action === 'task_update' || write.action === 'task_complete') {
     const todoInstruction = write.action === 'task_create'
       ? await resolvePersonalTodo(model, { message, item: basis.quote, at: trigger.occurred_at, timeZone, sources }, write.task, check)
-      : structuredTodoChange(basis.quote, trigger.occurred_at, timeZone, write, trigger.source);
+      : todoChangeInstruction(write.action, basis.quote, trigger.occurred_at, timeZone, trigger.source, write);
     const todoReference = write.action === 'task_create' ? undefined : await input.todo?.(trigger, todoInstruction);
     if (write.action !== 'task_create' && !todoReference) throw new Error('请引用要变更的那一条待办的回执。');
     const sourceId = todoSource(sources, todoInstruction, todoReference);
@@ -219,7 +223,8 @@ export async function prepareBatchWrite(write: Write, input: {
   const reference = write.action !== 'calendar_create' ? await input.calendar?.(trigger) : undefined;
   if (!creation && !reference) throw new Error('请引用要变更的那一场日程的回执。');
   const source = calendarSource(sources, creation ?? reference!.sourceId, target);
-  const instruction = structuredCalendarInstruction(basis.quote, trigger.occurred_at, timeZone, sources.meetingDurationMinutes, source, write, reference?.summary);
+  const instruction = calendarInstruction(write.action, basis.quote, trigger.occurred_at, timeZone, sources.meetingDurationMinutes, source,
+    { write, originalTitle: reference?.summary });
   await check();
   return { domain: 'calendar' as const, sourceId: source.id, instruction, reference };
 }

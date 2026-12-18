@@ -558,43 +558,26 @@ const todoCompletion = /^(.*?)(?:标记(?:为)?完成|标为已完成|标记为�
 const todoWords = (quote: string, source?: 'feishu' | 'weixin') => directWords(source === 'weixin'
   ? quote.trim().replace(/^(?:交办(?:编号)?\s*[:：]?\s*)?pa24-work-[a-zA-Z0-9_-]+(?:\s+|\s*[,，:：]\s*)/u, '') : quote);
 
-/** A separate owner instruction for each effect. No LLM-supplied title, GUID, or date identifies a write. */
-export function todoInstruction(action: string, quote: string, at: Date, timeZone: string, source?: 'feishu' | 'weixin'): TodoInstruction {
+/** Freeze one effect from the owner’s words. The reference resolver
+ * separately verifies the original item, binding and delivered result. */
+export function todoInstruction(action: string, quote: string, at: Date, timeZone: string, source?: 'feishu' | 'weixin',
+  evidence?: TodoChangeEvidence): TodoInstruction {
   assertTodoInput(quote, at, timeZone);
-  // The reference resolver separately verifies the ID against the full,
-  // unmodified owner message, binding and delivered result before granting.
-  const words = todoWords(quote, source);
+  if (evidence) assertWriteConsent(quote);
+  if (action !== 'task_update' && action !== 'task_complete') return clarify();
+  const parsed = (action === 'task_update' ? todoDeadlineChange : todoCompletion).exec(todoWords(quote, source));
+  if (!parsed) return clarify();
+  const selector = selectWords(parsed[1]!);
+  if (evidence && (evidence.action !== action || evidence.selector !== selector || selector.trim() !== selector || !quote.includes(selector))) return clarify();
+  const pinned = { timeZone, selector, ...(evidence && { evidence }) };
   if (action === 'task_update') {
-    const change = todoDeadlineChange.exec(words);
-    if (!change) return clarify();
-    return { action, timeZone, selector: selectWords(change[1]!), due: deadline(change[2]!.trim(), at, timeZone) };
+    const due = parsed[2]!.trim();
+    if (evidence?.action === action && evidence.deadline !== due) return clarify();
+    return { action, ...pinned, due: deadline(due, at, timeZone) };
   }
-  if (action === 'task_complete') {
-    const done = todoCompletion.exec(words);
-    if (!done) return clarify();
-    return { action, timeZone, selector: selectWords(done[1]!),
-      ...(done[2] && { effect: done[2] === '只完成我的部分' ? 'self' as const : 'whole' as const }) };
-  }
-  return clarify();
-}
-
-/** Convert only the requested deadline and the selection supplied in this
- * item. The original result and its version are checked by todoReference. */
-export function structuredTodoChange(quote: string, at: Date, timeZone: string, evidence: TodoChangeEvidence, source?: 'feishu' | 'weixin'): TodoInstruction {
-  assertTodoInput(quote, at, timeZone);
-  assertWriteConsent(quote);
-  const { action, selector } = evidence;
-  if (typeof selector !== 'string' || selector.trim() !== selector || !quote.includes(selector)) return clarify();
-  const original = (action === 'task_update' ? todoDeadlineChange : todoCompletion).exec(todoWords(quote, source));
-  if (!original || selectWords(original[1]!) !== selector) return clarify();
-  const pinned = { action, selector, timeZone, evidence };
-  if (evidence.action === 'task_update') {
-    if (original[2]!.trim() !== evidence.deadline) return clarify();
-    return { ...pinned, due: deadline(evidence.deadline, at, timeZone) };
-  }
-  const effect = original[2] === '只完成我的部分' ? 'self' : original[2] ? 'whole' : undefined;
-  if (evidence.effect !== effect) return clarify();
-  return { ...pinned, ...(evidence.effect && { effect: evidence.effect }) };
+  const effect = parsed[2] === '只完成我的部分' ? 'self' : parsed[2] ? 'whole' : undefined;
+  if (evidence?.action === action && evidence.effect !== effect) return clarify();
+  return { action, ...pinned, ...(effect && { effect }) };
 }
 
 function todoDestination(config: SourceConfiguration, { selector, summary = '', intent, actor }: TodoInstruction) {

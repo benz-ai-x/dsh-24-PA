@@ -147,6 +147,7 @@ it('一次理解混合改期和待办，沿原日历事件与明确待办清单�
   await handback(f, original.worker, text);
   await f.finishWork(original.workId);
   const requests = [];
+  const reads = purpose => requests.filter(row => row.system.includes(purpose)).map(row => row.input);
   const interpret = f.rt.interpretRequirement;
   f.rt.interpretRequirement = async (system, input) => {
     requests.push({ system, input:JSON.parse(input) });
@@ -159,7 +160,10 @@ it('一次理解混合改期和待办，沿原日历事件与明确待办清单�
       { quote:todo, line:'记下原待办', writes:[{ domain:'todo', quote:todo, action:'task_create' }] }] };
   const result = await call('pa24_route', batch);
   expect(result.value.results.map(row => row.outcome)).toEqual(['accepted', 'accepted']);
-  expect(requests.map(row => row.input)).toEqual([{ message:text }, { message:text, item:todo }]);
+  expect(reads('PA24_READ_INTENT_V1')).toEqual([{ message:text }]);
+  expect(reads('PA24_TODO_ASSIGNMENTS_V1')).toEqual([{ message:text, item:todo }]);
+  expect(requests).toHaveLength(2);
+  requests.length = 0;
   const [calendarJob, todoJob] = result.value.results;
   await until(() => f.agents.has(calendarJob.workId) && f.agents.has(todoJob.workId), '两项原生运行都已启动');
   const changed = await f.rt.work({ action:'calendar_update' }, f.agents.get(calendarJob.workId));
@@ -175,7 +179,55 @@ it('一次理解混合改期和待办，沿原日历事件与明确待办清单�
   expect((await f.rt.work({ action:'calendar_update' }, f.agents.get(calendarJob.workId))).operationId).toBe(changed.operationId);
   expect((await f.rt.work({ action:'task_create' }, f.agents.get(todoJob.workId))).operationId).toBe(saved.operationId);
   expect(await repos.operations.todoWritesForWork(todoJob.workId)).toHaveLength(1);
-  expect(requests).toHaveLength(2);
+  expect(requests).toEqual([]);
+
+  await f.finishWork(calendarJob.workId);
+  await f.finishWork(todoJob.workId);
+  await f.restart();
+  f.rt.interpretRequirement = async (system, input) => {
+    requests.push({ system, input:JSON.parse(input) });
+    throw new Error('已受理交办的回放不得调用模型');
+  };
+  const restarted = await leadTurn(f, 2, 'om_move');
+  const historical = await restarted.call('pa24_route', { decisions:batch.decisions });
+  expect(historical.value.results.map(row => [row.outcome, row.workId])).toEqual([
+    ['repeated', calendarJob.workId], ['repeated', todoJob.workId],
+  ]);
+  expect(reads('PA24_READ_INTENT_V1')).toEqual([]);
+  expect(reads('PA24_TODO_ASSIGNMENTS_V1')).toEqual([]);
+  expect(requests).toEqual([]);
+});
+
+it.each([
+  ['把这场会议改到明天下午三点，改到后天上午十点', [
+    ['把这场会议改到明天下午三点，改到后天上午十点', { action:'calendar_update', target:'这场会议', time:'明天下午三点' }],
+  ]],
+  ['把这场会议改到明天下午三点，改到后天上午十点', [
+    ['把这场会议改到明天下午三点', { action:'calendar_update', target:'这场会议', time:'明天下午三点' }],
+    ['改到后天上午十点', { action:'calendar_update', time:'后天上午十点' }],
+  ]],
+  ['把提醒改为提前十分钟，再改为提前一小时', [
+    ['把提醒改为提前十分钟，再改为提前一小时', { action:'calendar_reminders', reminder:'十分钟' }],
+  ]],
+  ['这场会议的议程需要十分钟', [
+    ['这场会议的议程需要十分钟', { action:'calendar_reminders', target:'这场会议', reminder:'十分钟' }],
+  ]],
+])('原回执上的改期或提醒歧义不能把模型摘取的子串授权为动作 %s', async (text, proposal) => {
+  const { f, original, repos } = await received({ followup:text });
+  await handback(f, original.worker, text);
+  await f.finishWork(original.workId);
+  f.rt.interpretRequirement = async () => JSON.stringify({
+    items:proposal.map(([quote, write]) => ({ kind:'calendar_write', quote, write })),
+  });
+  const { call } = await leadTurn(f, 2, 'om_move');
+  const result = await call('pa24_route', {
+    items:proposal.map(([quote]) => ({ quote, role:'calendar', title:'项目讨论' })),
+    decisions:proposal.map(([quote, { action }]) => ({ quote, line:'修改原事件', writes:[{ domain:'calendar', action, quote }] })),
+  });
+  expect(result.value.results.map(row => row.outcome)).toEqual(proposal.map(() => 'refused'));
+  expect(await repos.operations.calendarWritesForWork(original.workId)).toHaveLength(1);
+  expect((await f.rows("select id from pa24.work_item where role = 'calendar'")).map(row => row.id)).toEqual([original.workId]);
+  expect(await f.platformEvents()).toMatchObject([{ event_id:original.write.eventId, start:original.write.start }]);
 });
 
 it('入口、引用、身份、来源或原授权变化后不能返回原生日程', async () => {

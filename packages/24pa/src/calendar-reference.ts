@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { quotedWork, singleWrite, verifiedRegistration, type ReferenceContext as Context } from './work-reference.js';
-import { bindCalendarInstruction, calendarInstruction, structuredCalendarInstruction } from './calendar-instruction.js';
+import { bindCalendarInstruction, calendarInstruction } from './calendar-instruction.js';
 import { matchesOperationSource } from './ontology-sources.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';
 import type { ActionOperationRow, WorkItemRow } from './repo/work.js';
@@ -39,9 +39,8 @@ export function calendarGrant(mandate: WorkMandate, action: string, trigger: Tri
     || (action === 'calendar_create' ? !!reference : reference?.sourceId !== sourceId)) throw uncertain();
   const { quote } = mandate.ownerEvidence.ownerIntentRef;
   const duration = instruction.defaultDuration ? instruction.durationMinutes! : null;
-  const verified = instruction.evidence
-    ? structuredCalendarInstruction(quote, trigger.occurred_at, instruction.timeZone, duration, instruction.source, instruction.evidence, reference?.summary)
-    : calendarInstruction(action, quote, trigger.occurred_at, instruction.timeZone, duration, instruction.source, instruction.creation);
+  const evidence = instruction.evidence ? { write: instruction.evidence, originalTitle: reference?.summary } : instruction.creation;
+  const verified = calendarInstruction(action, quote, trigger.occurred_at, instruction.timeZone, duration, instruction.source, evidence);
   if (!isDeepStrictEqual(instruction, verified)) throw uncertain();
   return { grant, instruction, reference, sourceId, operationId };
 }

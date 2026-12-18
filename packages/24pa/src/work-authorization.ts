@@ -2,10 +2,12 @@ import { selectSource, sourceScopeFingerprint, type SourceConfiguration, type So
 import type { CapabilityGrant, WorkMandate } from './repo/work-mandate.js';
 import type { SourceRegistrationRow } from './repo/source.js';
 import type { OwnerIntentRef } from './repo/routing-eval.js';
+import type { TriggerEventRow } from './repo/trigger-event.js';
 import { roleGrant, type WorkerRoleDefinition } from './roles.js';
 import type { SourceCapability } from './source-registry.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
 import { itemReadAllowed, workActionTarget } from './task-plan-access.js';
+import { hash } from './util.js';
 
 /** What one routed item may touch, as its decision says (#350): the platform writes the owner's words asked
  * for, each on the words themselves; the registered source per domain that the item concerns. */
@@ -133,6 +135,13 @@ export function writeBasisInItem(text: string, item?: OwnerIntentRef, basis?: Ow
     && Number.isInteger(ref.start) && ref.start >= 0 && ref.end === ref.start + ref.quote.length
     && text.slice(ref.start, ref.end) === ref.quote;
   return exact(item) && exact(basis) && basis.start >= item.start && basis.end <= item.end;
+}
+
+/** Reopen the owner's immutable words before using a routed item or its write grant. */
+export function matchesOwnerEvidence(trigger: Pick<TriggerEventRow, 'id' | 'text'>,
+  { triggerIds, ownerIntentRef, instructionDigest }: WorkMandate['ownerEvidence'], basis?: OwnerIntentRef) {
+  return !!trigger.text && Array.isArray(triggerIds) && triggerIds.length === 1 && triggerIds[0] === trigger.id && instructionDigest === hash(trigger.text)
+    && writeBasisInItem(trigger.text, ownerIntentRef, basis);
 }
 
 /** An older item could inherit an unclassified action from its executor. Recheck the immutable grant

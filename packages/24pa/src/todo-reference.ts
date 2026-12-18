@@ -8,13 +8,12 @@ import { effectiveSources, type SourceConfiguration } from './source-config.js';
 import type { SourceTarget } from './source-registry.js';
 import { frozenTarget } from './source-write-proof.js';
 import { todoObservation, type TodoObservation } from './source-todo-version.js';
-import { skillHash } from './skill-package.js';
 import { jsonFingerprint } from './util.js';
-import { bindTodoInstruction, matchesTodoCreation, structuredTodoChange, todoInstruction, type TodoInstruction } from './todo-instruction.js';
+import { bindTodoInstruction, matchesTodoCreation, todoInstruction, type TodoInstruction } from './todo-instruction.js';
 import { selectTodo, todoLine, todoLocator, todoPeople, type TodoPage } from './todo-page.js';
 import { todoPlatform } from './todo-selector.js';
 import { wecomWallTime } from './wecom.js';
-import { authorizeWorkAction, writeBasisInItem } from './work-authorization.js';
+import { authorizeWorkAction, matchesOwnerEvidence } from './work-authorization.js';
 import { quotedWork, singleWrite, verifiedRegistration, type ReferenceContext } from './work-reference.js';
 import { WeixinReference } from './weixin-reference.js';
 
@@ -38,15 +37,11 @@ export function todoGrant(mandate: WorkMandate, action: string, trigger: Trigger
   const instruction = grant.todoInstruction, reference = grant.todoReference;
   if (instruction?.action !== action || (action === 'task_create' ? !!reference : reference?.sourceTarget.sourceId !== sourceId))
     throw uncertain();
-  const { triggerIds, instructionDigest, ownerIntentRef } = mandate.ownerEvidence;
-  if (!trigger.text || triggerIds.length !== 1 || triggerIds[0] !== trigger.id || instructionDigest !== skillHash(trigger.text)
-    || !writeBasisInItem(trigger.text, ownerIntentRef, grant.basis)) throw uncertain();
-  const { quote } = ownerIntentRef;
+  if (!matchesOwnerEvidence(trigger, mandate.ownerEvidence, grant.basis)) throw uncertain();
+  const { quote } = mandate.ownerEvidence.ownerIntentRef;
   const matches = action === 'task_create'
     ? matchesTodoCreation(instruction, quote, trigger.occurred_at, sources, sourceId)
-    : isDeepStrictEqual(instruction, instruction.evidence
-      ? structuredTodoChange(quote, trigger.occurred_at, instruction.timeZone, instruction.evidence, trigger.source)
-      : todoInstruction(action, quote, trigger.occurred_at, instruction.timeZone, trigger.source));
+    : isDeepStrictEqual(instruction, todoInstruction(action, quote, trigger.occurred_at, instruction.timeZone, trigger.source, instruction.evidence));
   if (!matches) throw uncertain();
   return { grant, instruction, reference, sourceId, operationId };
 }

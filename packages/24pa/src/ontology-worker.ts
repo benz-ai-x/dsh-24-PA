@@ -11,10 +11,9 @@ import { triggerEventId, triggerIdentity, triggerRouteKey, type TriggerEventRow 
 import type { WorkItemRow } from './repo/work.js';
 import { matchesWeixinInput, weixinIdentity } from './repo/weixin.js';
 import type { CapabilityGrant, WorkMandate } from './repo/work-mandate.js';
-import { skillHash } from './skill-package.js';
 import { readOnlyWorkActions } from './task-plan-access.js';
 import type { WeixinIdentity } from './weixin-protocol.js';
-import { writeBasisInItem } from './work-authorization.js';
+import { matchesOwnerEvidence } from './work-authorization.js';
 
 const pilotPrefix = 'workspace-v1:';
 export const pilotPolicy = (version: string) => pilotPrefix + version;
@@ -135,9 +134,7 @@ export async function assertRoutedEntry(context: EntryContext, item: WorkItemRow
     || row.id !== decision.mandate_id || row.decision_id !== decision.id || row.policy_version !== decision.policy_version
     || mandate.id !== row.id || mandate.decisionId !== decision.id || mandate.workItemId !== item.id
     || mandate.policyVersion !== decision.policy_version || mandate.strength !== 'explicit'
-    || !isDeepStrictEqual(mandate.ownerEvidence.triggerIds, [trigger.id])
-    || !isDeepStrictEqual(mandate.ownerEvidence.ownerIntentRef, words) || !writeBasisInItem(trigger.text, words, mandate.ownerEvidence.ownerIntentRef)
-    || mandate.ownerEvidence.instructionDigest !== skillHash(trigger.text)
+    || !isDeepStrictEqual(mandate.ownerEvidence.ownerIntentRef, words) || !matchesOwnerEvidence(trigger, mandate.ownerEvidence, words)
     || mandate.source.kind !== trigger.source || mandate.source.identityKey !== trigger.source_identity || mandate.source.sessionId !== entryId
     || mandate.source.generation !== identity?.generation || mandate.delivery.generation !== identity?.generation
     || mandate.delivery.identityKey !== trigger.source_identity || !isDeepStrictEqual(mandate.delivery.target, trigger.reply_target)
