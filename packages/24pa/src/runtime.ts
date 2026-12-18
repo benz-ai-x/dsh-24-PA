@@ -100,7 +100,6 @@ import { DigestService } from './digest-service.js';
 import { WorkPlanning } from './work-planning.js';
 import { captureWorkOwnerInput, type WorkOwnerInput } from './work-owner-input.js';
 import { ExternalOperations } from './external-operations.js';
-import { noteDerivedContent } from './note-derivation.js';
 import { OutboxDelivery, DeliveryHeld, checkDeliveryHold } from './outbox-delivery.js';
 import { RunHistory } from './run-history.js';
 import { WaitingFollowups } from './waiting-followups.js';
@@ -661,7 +660,10 @@ export class PaRuntime {
   private readonly digest: DigestService = new DigestService({
     ...this.channelContext,
     startedAt: () => this.startedAt,
-    reviewQueueCount: async () => Number(((await this.reviewQueue()) as { count?: number }).count ?? 0),
+    reviewQueueCount: () => this.executions.run(() => {
+      if (!this.repos) throw new Error('业务账本未就绪。');
+      return this.materialActions.reviewQueueCount();
+    }),
     memory: () => this.memory,
     nativeSchedule: () => detachedSchedule(this.ctx, this.executions),
     planChangesAvailable: () => !this.closed && !this.workspaceChanging,
@@ -3771,12 +3773,7 @@ export class PaRuntime {
         noteId = reminder.note_id;
       }
       if (this.dbRef.kind === 'sqlite' && role !== 'local-robot') {
-        if (action === 'queue') {
-          const queue = await this.reviewQueue() as { items: { noteId: string }[] };
-          const items = [];
-          for (const item of queue.items) if (!await this.repos!.notes.isLocalMaterial(item.noteId)) items.push(item);
-          return { items, count: items.length };
-        }
+        if (action === 'queue') return this.materialActions.reviewQueue(true);
         if (await this.repos!.notes.isLocalMaterial(noteId))
           throw new Error('听记资料只能由本地工作区本人会话核对。');
       }
@@ -4037,54 +4034,9 @@ export class PaRuntime {
 
   /** Review queue and read-only decision history for the Lead tool and the panel (P33). */
   async reviewQueue(): Promise<unknown> {
-    return this.executions.run(async () => {
+    return this.executions.run(() => {
       if (!this.repos) throw new Error('业务账本未就绪。');
-      const hidden = await this.repos.notes.hiddenMaterials(this.dbRef.kind === 'sqlite' ? source => this.mayReadMaterial(source) : undefined);
-      const queue = (await this.repos.notes.reviewQueue()).filter(row => !hidden.includes(row.id));
-      const counts = await this.repos.notes.materialCounts(hidden);
-      const reminders = await this.repos.reviewReminders.activeAll();
-      const history = (await this.repos.notes.versionsWithDecisions(30)).filter(row => !hidden.includes(row.note_id));
-      return {
-        count: (counts.awaiting_review ?? 0) + (counts.needs_rereview ?? 0) + (counts.returned ?? 0),
-        counts,
-        items: queue.map(note => ({
-          noteId: note.id,
-          noteStatus: note.status,
-          title: note.title,
-          pages: note.pages,
-          latestVersion: note.latest
-            ? {
-              version: note.latest.version,
-              status: note.latest.status,
-              docUrl: note.latest.doc_url,
-              fingerprint: note.latest.fingerprint.slice(0, 12) + '…',
-              verifiedAt: isoDate(note.latest.verified_at),
-              verifyResult: note.latest.verify_result,
-            }
-            : null,
-          reminders: reminders
-            .filter(r => r.note_id === note.id)
-            .map(r => ({ id: r.id, kind: r.kind, status: r.status, remindAt: new Date(r.remind_at).toISOString(), sent: r.sent_count })),
-        })),
-        history: history.map(row => {
-          const derived = noteDerivedContent(row);
-          return {
-            noteId: row.note_id,
-            title: row.title ?? row.note_id,
-            version: row.version,
-            status: row.status,
-            decision: row.decision ?? null,
-            summary: String(derived.summary ?? ''),
-            derivedStatus: derived.derivedStatus,
-            docUrl: row.doc_url ?? null,
-            fingerprint: String(row.fingerprint ?? '').slice(0, 12) + '…',
-            decidedAt: isoDate(row.decision_at ?? row.decided_at),
-            verifiedAt: isoDate(row.verified_at),
-            verifyResult: row.verify_result ?? null,
-            createdAt: isoDate(row.created_at),
-          };
-        }),
-      };
+      return this.materialActions.reviewQueue();
     });
   }
 

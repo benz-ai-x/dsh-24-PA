@@ -15,14 +15,14 @@ import type { HandwritingPipeline } from './handwriting-pipeline.js';
 import type { ExternalOperations } from './external-operations.js';
 import type { FeishuChannels } from './feishu-channels.js';
 import type { TaskLifecycle } from './task-lifecycle.js';
-import { text, hash } from './util.js';
+import { text, hash, isoDate } from './util.js';
 
 export const memoAcknowledged = (row: ActionOperationRow) =>
   row.action === 'memo.save_doc' && typeof row.receipt?.docId === 'string';
 
 export class MaterialActions {
   constructor(private readonly deps: {
-    repos(): Repos<'operations' | 'notes' | 'memos' | 'workItems'>;
+    repos(): Repos<'operations' | 'notes' | 'memos' | 'workItems' | 'reviewReminders'>;
     config(): PaConfig;
     gate: KeyedQueue['run'];
     operations: Pick<ExternalOperations, 'stageWithId' | 'perform' | 'fail'>;
@@ -48,6 +48,52 @@ export class MaterialActions {
       if (writing) await assertMeetingSource({ ...await this.deps.ledger(), registry: this.deps.candidates().registry }, material.source);
     }
     return material;
+  }
+
+  private hiddenMaterials() {
+    return this.deps.repos().notes.hiddenMaterials(this.deps.sqlite() ? source => this.deps.canRead(source) : undefined);
+  }
+
+  private countForReview(counts: Record<string, number>): number {
+    return (counts.awaiting_review ?? 0) + (counts.needs_rereview ?? 0) + (counts.returned ?? 0);
+  }
+
+  async reviewQueueCount(): Promise<number> {
+    return this.countForReview(await this.deps.repos().notes.materialCounts(await this.hiddenMaterials()));
+  }
+
+  async reviewQueue(remote = false) {
+    const { notes, reviewReminders } = this.deps.repos();
+    const hidden = new Set(await this.hiddenMaterials());
+    const queue = (await notes.reviewQueue()).filter(row => !hidden.has(row.id));
+    const visible = [];
+    for (const note of queue) {
+      if (!remote || !await notes.isLocalMaterial(note.id)) visible.push(note);
+    }
+    const reminders = await reviewReminders.activeAll();
+    const items = visible.map(note => ({
+      noteId: note.id, noteStatus: note.status, title: note.title, pages: note.pages,
+      latestVersion: note.latest ? {
+        version: note.latest.version, status: note.latest.status, docUrl: note.latest.doc_url,
+        fingerprint: note.latest.fingerprint.slice(0, 12) + '…', verifiedAt: isoDate(note.latest.verified_at), verifyResult: note.latest.verify_result,
+      } : null,
+      reminders: reminders.filter(row => row.note_id === note.id).map(row => ({
+        id: row.id, kind: row.kind, status: row.status, remindAt: new Date(row.remind_at).toISOString(), sent: row.sent_count,
+      })),
+    }));
+    if (remote) return { items, count: items.length };
+    const counts = await notes.materialCounts([...hidden]);
+    const history = (await notes.versionsWithDecisions(30)).filter(row => !hidden.has(row.note_id)).map(row => {
+      const derived = noteDerivedContent(row);
+      return {
+        noteId: row.note_id, title: row.title ?? row.note_id, version: row.version, status: row.status, decision: row.decision ?? null,
+        summary: String(derived.summary ?? ''), derivedStatus: derived.derivedStatus, docUrl: row.doc_url ?? null,
+        fingerprint: String(row.fingerprint ?? '').slice(0, 12) + '…',
+        decidedAt: isoDate(row.decision_at ?? row.decided_at), verifiedAt: isoDate(row.verified_at),
+        verifyResult: row.verify_result ?? null, createdAt: isoDate(row.created_at),
+      };
+    });
+    return { count: this.countForReview(counts), counts, items, history };
   }
 
   async panelRead(input: Record<string, unknown>, binding: string | null): Promise<unknown> {
