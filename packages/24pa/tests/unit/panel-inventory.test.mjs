@@ -36,7 +36,7 @@ const actions = {
   'digest.reschedule': 'digestCommands.change', 'digest.set-skill': 'digestCommands.change', 'digest.set-voice': 'digestCommands.change',
   'digest.run-now': 'digestCommands.change', 'tts.probe': 'ttsProbe', 'tts.test': 'ttsTestSend', 'robot.open': 'openLocalSession',
   'role.register': 'registerRole', 'work.list': 'repos.workItems.list', 'project.meeting': 'ownerWorkspace.meeting',
-  'work.change': 'changeWork', 'work.recheck': 'recheckWork', 'skill.change': 'workspaceSkills.change',
+  'work.change': 'workControls.change', 'work.recheck': 'workControls.recheck', 'skill.change': 'workspaceSkills.change',
   'app.change': 'applications.change', 'skill.run': 'skillRuns.command', 'budget.release': 'modelBudgets.grant',
   'plan.change': 'taskPlans.submit', 'plan.delivery': 'planResults.change', 'source.check': 'sourceVerification.source',
   'calendar.verify': 'sourceVerification.calendar', 'todos.verify': 'sourceVerification.todos',

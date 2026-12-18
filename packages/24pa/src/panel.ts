@@ -366,9 +366,9 @@ const ACTION_HANDLERS: Readonly<Record<ActionName, PanelActionHandler>> = {
     );
     return { roles: runtime.listRoles() };
   },
-  [PANEL_RPC.actions.workRecheck]: (runtime, payload) => runtime.recheckWork(payload),
+  [PANEL_RPC.actions.workRecheck]: (runtime, payload) => runtime.workControls.recheck(payload),
   [PANEL_RPC.actions.projectMeeting]: (runtime, payload) => runtime.ownerWorkspace.meeting(payload),
-  [PANEL_RPC.actions.workChange]: (runtime, payload) => runtime.changeWork(payload),
+  [PANEL_RPC.actions.workChange]: (runtime, payload) => runtime.workControls.change(payload),
   [PANEL_RPC.actions.workList]: runtime => runtime.inspectWorkspace(async () => {
     const repos = runtime.repos;
     return { items: repos ? await projectWorkList(repos, await repos.workItems.list(undefined, 100), await visibleSources(runtime.sourceRegistry)) : [] };

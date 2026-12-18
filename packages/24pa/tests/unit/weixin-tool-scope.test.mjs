@@ -21,7 +21,7 @@ async function fixture(policyFor) {
     roleFor: agent => agent.id === 'wx' ? active ? 'weixin-access' : null : 'worker',
     businessToolPolicy: policyFor ?? (agent => agent?.id === 'wx' ? { allow: leadTools, active }
       : agent?.id === 'worker' ? { allow: workerTools, active: true } : agent?.parentAgent?.id === 'wx' ? { allow: [], active: false } : null) },
-    control: async () => ({ items: [] }), workerActions: { run: async () => ({ ok: true }) },
+    workControls: { tool: async () => ({ items: [] }) }, workerActions: { run: async () => ({ ok: true }) },
   };
   // Use the production plugin with the real Host registry, scope chain and executor.
   apply({ ...ctx, get: name => name === 'pa24' ? runtime : name === 'loader' ? { import: name => import(name) } : ctx.get(name),

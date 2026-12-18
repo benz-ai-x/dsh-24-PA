@@ -158,7 +158,7 @@ export function apply(ctx: DshContext) {
     ['action'],
     // Repositories retain Date values internally; the host validates lossless
     // JSON before rendering, including nested runs and change receipts.
-    async (args, exec) => JSON.parse(JSON.stringify(await runtime.control(args, exec.agent!))),
+    async (args, exec) => JSON.parse(JSON.stringify(await runtime.workControls.tool(args, exec.agent!, typeof exec.callId === 'string' ? exec.callId : undefined))),
   );
 
   register(

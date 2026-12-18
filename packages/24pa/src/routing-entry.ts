@@ -1,3 +1,5 @@
+import type { WorkItemRow } from './repo/work.js';
+import type { WorkEnd } from './work-item-lifecycle.js';
 import type { DshSession } from './host.js';
 import { requestHistory } from './host-turn.js';
 import type { PaDb, PaQueryer } from './db.js';
@@ -350,6 +352,47 @@ export class RoutingEntry {
     await options.settle?.(replies);
     await this.arrangeNext(routeKeys);
     return replies;
+  }
+
+  private async returnInput(trigger: TriggerEventRow, workItem: WorkItemRow, reason: string, code?: 'ended_unread') {
+    const result = await this.deps.db.withTransaction(async () => {
+      const decision = await this.handback.record({ trigger, workItem, reason, code, policyVersion: this.deps.policyVersion() });
+      if (!decision.repeated) await this.repos.inbox.mark(trigger.origin_event_id, { status: 'delivered', requestId: `handback:${trigger.origin_event_id}` });
+      return decision;
+    });
+    if (!result.repeated) await this.returned(trigger);
+    return result;
+  }
+
+  /** A finished run returns supplements it never read. A deliberate owner stop keeps them stopped. */
+  async releaseUnread(item: WorkItemRow, end: WorkEnd): Promise<void> {
+    if (!item.decision_id || !((end === 'timed_out' && item.status === 'stopped') || ['completed', 'failed'].includes(item.status))) return;
+    for (const input of await this.repos.workerRuns.unreadSupplements(item.id)) {
+      const eventId = input.scope.ownerInput?.messages[0]?.id ?? '';
+      const trigger = eventId ? await this.repos.triggerEvents.byOrigin(item.origin === 'weixin' ? 'weixin' : 'feishu', eventId) : null;
+      if (trigger) await this.returnInput(trigger, item,
+        `「${item.title}」已${end === 'timed_out' ? '超时结束' : item.status === 'completed' ? '办完' : '结束（未完成）'}，这条补充没有被读到，也没有答复过。`, 'ended_unread');
+    }
+  }
+
+  /** The run may return its own supplement even after business authority is withdrawn. */
+  static async handbackHeld(routing: RoutingEntry | null, held: { item: WorkItemRow; run: { id: string } } | null, args: Record<string, unknown>) {
+    const refused = (reason: string) => ({ status: 'refused', action: 'handback', reason });
+    if (!held) return refused('此会话不是运行中的 Worker，没有可交回的补充。');
+    const reason = String(args.reason ?? '').trim();
+    if (!reason || reason.length > 2000) return refused('交回须写明理由（reason，1–2000 字）：这条补充为什么不在本项授权之内、办不了。');
+    if (!routing) return refused('本宿主未启用隔离消息入口，交回的补充没有重新评估的入口。');
+    const heldMessages = (await routing.handback.held(held.run.id)).filter(({ trigger }) =>
+      trigger.session_id === held.item.parent_session_id && trigger.session_id === routing.session(trigger.source));
+    if (!heldMessages.length) return refused('这个运行没有持有可交回的补充。');
+    const named = args.text === undefined ? heldMessages : heldMessages.filter(entry => (entry.trigger.text ?? '').includes(String(args.text)));
+    if (!named.length) return refused('交回的 text 须是所持补充原话里的一段。');
+    if (named.length > 1) return refused(`这个运行持有 ${named.length} 条补充，请用 text 写明交回的是哪一条（原话里的一段）。`);
+    const trigger = named[0]!.trigger;
+    const { decision, repeated } = await routing.returnInput(trigger, held.item, reason);
+    return { runId: held.run.id, status: 'handed_back',
+      handedBack: [{ eventId: trigger.origin_event_id, text: trigger.text ?? '', decisionId: decision.id, repeated }],
+      message: '已交回入口重新评估。不要再为这条补充执行动作；照常结束本次运行并答复主人。' };
   }
 
   /** A run handed a message back (#350). The message is the Lead's again, as it was on arrival: evaluated once
