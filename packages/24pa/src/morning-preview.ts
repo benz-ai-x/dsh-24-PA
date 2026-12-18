@@ -1,5 +1,9 @@
-import type { PaRuntime } from './runtime.js';
-import type { TtsConfig } from './config.js';
+import type { PaConfig, TtsConfig } from './config.js';
+import type { Repos } from './repo.js';
+import type { SkillApplications } from './skill-applications.js';
+import type { SourceCalendar } from './source-calendar.js';
+import type { SourceTodo } from './source-todo.js';
+import type { TaskPlanEngine } from './task-plan-engine.js';
 import type { TtsSynth } from './tts.js';
 import type { visibleMorningProgress } from './planning-projection.js';
 import type { SourceTarget } from './source-registry.js';
@@ -21,7 +25,18 @@ import { previewPlanTimes } from './plan-time.js';
 import { listMorningPlans } from './task-plan.js';
 import { taskPlanForm } from './task-plan-service.js';
 
-type MorningHost = Pick<PaRuntime, 'applications' | 'config' | 'planEngine' | 'repos' | 'secretValue' | 'sourceCalendar' | 'sourceTodo'>;
+export interface MorningServices {
+  config: PaConfig;
+  repos: Repos;
+  applications: Pick<SkillApplications, 'preview' | 'change'>;
+  planEngine: Pick<TaskPlanEngine, 'previewRun' | 'runNow'>;
+  sourceCalendar: Pick<SourceCalendar, 'query'>;
+  sourceTodo: Pick<SourceTodo, 'query'>;
+  voiceCredential(): boolean;
+  previous(date: string, zone: string, targets: SourceTarget[]): Promise<Yesterday>;
+  verifyDelivery: TaskPlanAccess['verifyDelivery'];
+  synth(): TtsSynth | null;
+}
 
 type Input = Record<string, unknown>;
 type Report = Awaited<ReturnType<typeof trialReport>>;
@@ -103,8 +118,8 @@ export function trialStatus(rows: OutboxRow[], reviewed?: ReadonlySet<OutboxRow[
   return acceptedMessageState(rows, reviewed);
 }
 
-async function receipt(runtime: MorningHost, plan: TaskPlanRow) {
-  const repos = runtime.repos!, key = firstSend(plan.id);
+async function receipt(services: MorningServices, plan: TaskPlanRow) {
+  const repos = services.repos, key = firstSend(plan.id);
   const original = await repos.planTriggers.get(planTriggerId(plan.id, 'manual:' + key, key));
   if (!original) return null;
   const proof = await planEvidence(repos, original);
@@ -132,27 +147,25 @@ function savedSchedule(row: TaskPlanRow): AppSchedule | undefined {
     channel:row.task_config.delivery.channel, voice:row.task_config.delivery.voice }, row.task_config.timeZone);
 }
 
-async function planStatus(runtime: MorningHost, row: TaskPlanRow) {
+async function planStatus(services: MorningServices, row: TaskPlanRow) {
   const active = row.status === 'active' && row.owner_enabled && !row.delete_when_idle && !row.recycled_at &&
-    !(await runtime.repos!.taskPlans.blocks(row.id)).length;
+    !(await services.repos.taskPlans.blocks(row.id)).length;
   const legacy = row.task_config?.skillId !== MORNING_APPLICATION;
   const schedule = savedSchedule(row);
   return { id:row.id, title:row.title, active, legacy, schedule, target:row.task_authorization?.delivery?.target,
     firstAt:active && schedule ? previewPlanTimes(row.schedule_spec).times[0] : undefined, versionId:row.task_authorization?.skill.versionId };
 }
 
-export async function morningPreview(runtime: MorningHost, scope: DesktopScope, input: Input,
-  services: { previous: (date: string, zone: string, targets: SourceTarget[]) => Promise<Yesterday>;
-    verifyDelivery: TaskPlanAccess['verifyDelivery']; synth: () => TtsSynth | null }) {
-  const config = runtime.config!, workspaceBinding = input.workspaceBinding;
-  const voice = morningVoice(config.tts, !!runtime.secretValue('volcTtsKey'));
+export async function morningPreview(services: MorningServices, scope: DesktopScope, input: Input) {
+  const config = services.config, workspaceBinding = input.workspaceBinding;
+  const voice = morningVoice(config.tts, services.voiceCredential());
   const state = await desktopRead(scope);
   const briefs = state.items.filter(i => i.kind === 'brief' && !i.done);
   const drafts = briefs.filter(i => !i.planId);
   const selected = input.itemId ? briefs.find(i => i.id === input.itemId)
     : !input.planId && drafts.length === 1 ? drafts[0] : undefined;
   if (input.itemId && !selected) throw changed();
-  const plans = await listMorningPlans(runtime.repos!.digests);
+  const plans = await listMorningPlans(services.repos.digests);
   const requestedId = input.planId ?? selected?.planId;
   const original = requestedId ? plans.find(p => p.id === requestedId) : selected ? undefined : plans[0];
   if (requestedId && (!original || selected && requestedId !== selected.planId)) throw changed();
@@ -174,7 +187,7 @@ export async function morningPreview(runtime: MorningHost, scope: DesktopScope, 
   const current = snapshot();
   const view = async (plan: TaskPlanRow | undefined = original, draft = current) => ({
     workspaceBinding, voice, revision:state.revision, timeZone:config.timeZone, ...draft,
-    plan:plan ? await planStatus(runtime, plan) : null, receipt:plan ? await receipt(runtime,plan) : null,
+    plan:plan ? await planStatus(services, plan) : null, receipt:plan ? await receipt(services,plan) : null,
   });
   scope.active();
   if (input.op === 'morning_read') return view();
@@ -188,7 +201,7 @@ export async function morningPreview(runtime: MorningHost, scope: DesktopScope, 
     if (goalId && (item?.sourceId !== goalId || item.id !== input.itemId)) throw changed();
     const audio = await listenMorning(voice, input, services.synth());
     scope.active();
-    if (goalId) await saveGoalProof(runtime.repos!.health, scope, goalId, 'voice', voice.fingerprint,
+    if (goalId) await saveGoalProof(services.repos.health, scope, goalId, 'voice', voice.fingerprint,
       { state: 'generated', checkedAt: new Date().toISOString() });
     return audio;
   }
@@ -197,12 +210,12 @@ export async function morningPreview(runtime: MorningHost, scope: DesktopScope, 
   if (input.op === 'morning_send' || input.op === 'morning_send_preview') {
     if (!original || requestedId !== original.id || original.task_config?.skillId !== MORNING_APPLICATION ||
         original.session_id !== scope.planSessionId || !original.task_authorization?.delivery) throw changed();
-    const prior = await receipt(runtime,original);
+    const prior = await receipt(services,original);
     if (prior) return { receipt:prior, repeated:true };
-    const plan = await planStatus(runtime, original);
+    const plan = await planStatus(services, original);
     if (!plan.active || !plan.schedule || original.task_config.delivery.mode !== 'always') throw changed();
     const request = { workspaceBinding, id:original.id };
-    const check = await runtime.planEngine.previewRun(request);
+    const check = await services.planEngine.previewRun(request);
     // A scheduled WeChat run may continue while offline. A first test delivery
     // explicitly requests this recipient now, so recheck the chosen generation.
     if (check.authorization.delivery?.channel === 'weixin') await services.verifyDelivery(check.authorization.delivery);
@@ -211,8 +224,8 @@ export async function morningPreview(runtime: MorningHost, scope: DesktopScope, 
     if (input.op === 'morning_send_preview') return { plan, fingerprint, voice };
     if (input.confirm !== true || fingerprint !== input.fingerprint) throw changed();
     scope.active();
-    await runtime.planEngine.runNow({ ...request, requestId:firstSend(original.id), confirm:true, fingerprint:check.fingerprint });
-    return { receipt:await receipt(runtime,original) };
+    await services.planEngine.runNow({ ...request, requestId:firstSend(original.id), confirm:true, fingerprint:check.fingerprint });
+    return { receipt:await receipt(services,original) };
   }
   const schedule = applicationSchedule(input.schedule, config.timeZone);
   if (input.op === 'morning_save') {
@@ -246,11 +259,11 @@ export async function morningPreview(runtime: MorningHost, scope: DesktopScope, 
       return view();
     }
     if (input.expectedRevision !== state.revision || item && jsonFingerprint(stored) !== jsonFingerprint(schedule)) throw changed();
-    const check = await runtime.applications.preview(proposal);
+    const check = await services.applications.preview(proposal);
     if (check.purpose !== 'enable' || !check.authorization || !check.fingerprint ||
         input.fingerprint !== jsonFingerprint([check.fingerprint, voice.fingerprint, config.budget, state.revision, item?.id])) throw changed();
     scope.active();
-    const result = await runtime.applications.change({ ...proposal, op:'enable', confirm:true, fingerprint:check.fingerprint,requestId:input.requestId });
+    const result = await services.applications.change({ ...proposal, op:'enable', confirm:true, fingerprint:check.fingerprint,requestId:input.requestId });
     if (!('plan' in result) || !result.plan) throw changed();
     scope.active();
     if (item) await desktopBind(scope,{ id:item.id, planId:result.plan.id,expectedRevision:state.revision,requestId:input.requestId });
@@ -258,8 +271,8 @@ export async function morningPreview(runtime: MorningHost, scope: DesktopScope, 
   }
   // Resolve the proposed read permissions first. The preview can then use
   // the verified targets, including sources verified for the first time here.
-  const check = !original && await runtime.applications.preview(proposal);
-  const trial = await runtime.applications.preview({ id:MORNING_APPLICATION, workspaceBinding, purpose:'trial' });
+  const check = !original && await services.applications.preview(proposal);
+  const trial = await services.applications.preview({ id:MORNING_APPLICATION, workspaceBinding, purpose:'trial' });
   if (trial.purpose !== 'trial') throw changed();
   // A later grant for another calendar or task list must not widen a preview
   // of an existing plan. Missing or changed sources remain explicit.
@@ -271,7 +284,7 @@ export async function morningPreview(runtime: MorningHost, scope: DesktopScope, 
       textEn:'Only verified sources authorized for the original schedule are included. Check that schedule for missing calendars or task lists.' });
   }
   const report = await trialReport('day', {timeZone:schedule.timeZone, targets, missing, permissions:trial.permissions},
-    {calendar:runtime.sourceCalendar,todo:runtime.sourceTodo});
+    {calendar:services.sourceCalendar,todo:services.sourceTodo});
   const previous = await services.previous(report.first, schedule.timeZone, targets.filter(target => report.facts.some(row => row.sourceId === target.sourceId)));
   const text = morningCopy(report, previous), textEn = morningCopy(report, previous, true);
   scope.active();

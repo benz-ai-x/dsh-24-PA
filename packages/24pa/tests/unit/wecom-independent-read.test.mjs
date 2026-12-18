@@ -6,7 +6,7 @@ import { effectiveSources } from '../../lib/source-config.js';
 
 let f, state, calls;
 const actor = () => ({ extra_identity_context: `授权真人用户身份： 名字：测试主人 ID：${state.owner} 机器人身份： 名字：测试机器人 ID：${state.bot}` });
-const act = (op, input = {}) => f.rt.desktopWorkspace({ op, workspaceBinding: f.rt.workspaceBinding, ...input });
+const act = (op, input = {}) => f.rt.ownerWorkspace.desktop({ op, workspaceBinding: f.rt.workspaceBinding, ...input });
 const preview = (service = 'calendar') => act('wecom_preview', { service });
 const approve = (offer, input = {}) => act('wecom_confirm', { previewId: offer.previewId, organization: '示例组织', confirm: true, ...input });
 const calendar = () => calls.filter(row => row.startsWith('calendar '));
@@ -47,8 +47,8 @@ it('空白工作区先预览后查一次。旧入口和角色不变，新增待�
   await expect(approve(offer, { organization: '  ' })).rejects.toThrow();
   const result = await approve(offer);
   expect(result).toMatchObject({ state: 'verified', complete: true, source: { platform: 'wecom' }, items: [{ title: '唯一日程' }] });
-  expect((await f.rt.wecomReadStatus()).calendar.state).toBe('verified');
-  expect(JSON.stringify(await f.rt.wecomReadStatus())).not.toContain('唯一日程');
+  expect((await f.rt.ownerWorkspace.wecomStatus()).calendar.state).toBe('verified');
+  expect(JSON.stringify(await f.rt.ownerWorkspace.wecomStatus())).not.toContain('唯一日程');
   expect((await act('read')).wecomRead.calendar).toMatchObject({ count:1, complete:true, result:{items:[{ title:'唯一日程' }]} });
   await expect(approve(offer)).rejects.toThrow();
   expect(calendar()).toHaveLength(1);
@@ -65,7 +65,7 @@ it('本人撤回、跨工作区、未核对组织及旧确认都不能查询', a
   await expect(approve(offer, { organization: '未知公司' })).rejects.toThrow();
   await act('wecom_revoke', { confirm: true });
   await expect(approve(offer)).rejects.toThrow();
-  expect((await f.rt.wecomReadStatus()).calendar.state).not.toBe('verified');
+  expect((await f.rt.ownerWorkspace.wecomStatus()).calendar.state).not.toBe('verified');
   expect(JSON.stringify(await act('read'))).not.toContain('唯一日程');
   const old = await preview();
   await f.rt.bind(await f.workspace('other', { storage: 'sqlite' }));
@@ -85,7 +85,7 @@ it.each(['swap','reply','expired','missing'])('身份中途改变、回执冲突
   const result = await approve(offer);
   expect(result.state).toBe('blocked');
   expect(JSON.stringify(result)).not.toMatch(/唯一日程|private/);
-  expect((await f.rt.wecomReadStatus()).calendar.state).not.toBe('verified');
+  expect((await f.rt.ownerWorkspace.wecomStatus()).calendar.state).not.toBe('verified');
   expect(JSON.stringify(await act('read'))).not.toContain('唯一日程');
 });
 it('按本次交办关联回执，变更绑定或失效后不回显。平台撤权的更新覆盖旧观察', async () => {
@@ -168,7 +168,7 @@ it('同一会话的两次交办各自保留当时的范围与结果，其他入�
   expect((await act('read')).wecomRead.calendar).toMatchObject({ goalId:second, count:0, complete:true,
     earlier:[{ goalId:first, result:{items:[{title:'唯一日程'}]} }] });
   expect((await act('wecom_status')).calendar).not.toHaveProperty('earlier');
-  expect(JSON.stringify(await f.rt.wecomReadStatus())).not.toContain('唯一日程');
+  expect(JSON.stringify(await f.rt.ownerWorkspace.wecomStatus())).not.toContain('唯一日程');
   await act('wecom_revoke',{confirm:true});
   expect(JSON.stringify(await act('read'))).not.toContain('唯一日程');
 });

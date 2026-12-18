@@ -23,7 +23,7 @@ it.each([
   try {
     const {rt} = f;
     await rt.bind(await f.workspace('scope', {storage:'sqlite'}));
-    const call = (op, args={}) => rt.desktopWorkspace({op, workspaceBinding:rt.workspaceBinding, expectedRevision:0, ...args});
+    const call = (op, args={}) => rt.ownerWorkspace.desktop({op, workspaceBinding:rt.workspaceBinding, expectedRevision:0, ...args});
     const result = await call('goal_preview',{text,requestId:'input'});
     expect(result.steps.map(s => s.title)).toEqual(expected);
     expect((await call('read')).items).toEqual([]);
@@ -87,7 +87,7 @@ it('禁读资料随晨报保留，预览、启用及旧入口都在账号核验�
     await rt.start();
     await rt.bind(await f.workspace('exclude', {storage:'sqlite',mode:'feishu',ownerOpenId:'owner',folderToken:'folder',tasklistId:'list',
       calendarChannel:'wecom',todoChannel:'wecom',enabledWorkers:['calendar','tasks','skill','digest'],extraBusinessSkills:['daily-planning']}));
-    const call = (op, args={}) => rt.desktopWorkspace({ op, workspaceBinding:rt.workspaceBinding, expectedRevision:0, requestId:crypto.randomUUID(), ...args });
+    const call = (op, args={}) => rt.ownerWorkspace.desktop({ op, workspaceBinding:rt.workspaceBinding, expectedRevision:0, requestId:crypto.randomUUID(), ...args });
     for (const source of (await rt.sourceRegistry.list()).entries.filter(s => s.platform === 'wecom')) await rt.sourceRegistry.check(source.id);
     expect(probe).toHaveBeenCalled();
     probe.mockClear();
@@ -111,7 +111,7 @@ it('未指定时区的每日语音晨报也必须从原草稿预览，旧入口�
   const f = await fixture(), {rt} = f;
   try {
     await rt.bind(await f.workspace('spoken',{storage:'sqlite',timeZone:zone}));
-    const call = (op, args={}) => rt.desktopWorkspace({op,workspaceBinding:rt.workspaceBinding,expectedRevision:0,requestId:crypto.randomUUID(),...args});
+    const call = (op, args={}) => rt.ownerWorkspace.desktop({op,workspaceBinding:rt.workspaceBinding,expectedRevision:0,requestId:crypto.randomUUID(),...args});
     const draft = await call('goal_preview',{text:'帮我接入飞书和听记，每天早上八点把语音晨报发到飞书。'});
     const {state} = await call('goal_save',{...draft,confirm:true});
     const brief = state.items.find(row => row.kind === 'brief');
@@ -135,7 +135,7 @@ it.each(['weekly','daily'])('明确的时区不跟随偏好变动，语音可改
       yield {type:'block-end',block:{type:'text',text:JSON.stringify(request)}};
       yield {type:'finish',reason:{kind:'stop'}};
     };
-    const call = (op, args={}) => rt.desktopWorkspace({op,workspaceBinding:rt.workspaceBinding,expectedRevision:0,requestId:crypto.randomUUID(),...args});
+    const call = (op, args={}) => rt.ownerWorkspace.desktop({op,workspaceBinding:rt.workspaceBinding,expectedRevision:0,requestId:crypto.randomUUID(),...args});
     const draft = await call('goal_preview',{text:(repeat === 'weekly' ? '每周一':'每天')+'北京时间8点发语音晨报到飞书'});
     const {state} = await call('goal_save',{...draft,confirm:true});
     const [{id},{id:itemId}] = state.items;
@@ -159,7 +159,7 @@ it('微信即使已绑定，原交办暂缓期间也不能启用投递。仍可�
       yield {type:'block-end',block:{type:'text',text:JSON.stringify(request)}};
       yield {type:'finish',reason:{kind:'stop'}};
     };
-    const call = (op, args={}) => rt.desktopWorkspace({op,workspaceBinding:rt.workspaceBinding,expectedRevision:0,requestId:crypto.randomUUID(),...args});
+    const call = (op, args={}) => rt.ownerWorkspace.desktop({op,workspaceBinding:rt.workspaceBinding,expectedRevision:0,requestId:crypto.randomUUID(),...args});
     const draft = await call('goal_preview',{text:'个人微信稍后再接，工作日早八点把晨报发到我的微信。'});
     const {state} = await call('goal_save',{...draft,confirm:true});
     const [{id},{id:itemId}] = state.items;
@@ -186,7 +186,7 @@ it('从晨报编辑器只保存文字时同步暂缓本组语音，可撤销，�
   const f = await fixture(), {rt} = f;
   try {
     await rt.bind(await f.workspace('voice-edits',{storage:'sqlite',timeZone:zone}));
-    const call = (op, args={}) => rt.desktopWorkspace({op,workspaceBinding:rt.workspaceBinding,requestId:crypto.randomUUID(),...args});
+    const call = (op, args={}) => rt.ownerWorkspace.desktop({op,workspaceBinding:rt.workspaceBinding,requestId:crypto.randomUUID(),...args});
     const prepare = async text => {
       const expectedRevision = (await call('read')).revision;
       const draft = await call('goal_preview',{text,expectedRevision});

@@ -81,7 +81,7 @@ it('昨日复盘后撤销交办或移除成果来源，晨报只列仍可核验�
     await repos.workPlanning.save(reviewId, 0, { ...day, acceptedRevision: 1, results }, 'review', 'review');
     await repos.workPlanning.save(planId, 1, { ...day, accepted: { revision: 2, items: [{ ...items[2], title: '后来改版' }] } }, 'adopt', 'later');
     const query = vi.spyOn(rt.sourceTodo, 'query');
-    const preview = () => rt.desktopWorkspace({ workspaceBinding: rt.workspaceBinding, op: 'morning_preview',
+    const preview = () => rt.ownerWorkspace.desktop({ workspaceBinding: rt.workspaceBinding, op: 'morning_preview',
       schedule: { repeat: 'daily', time: '08:00', channel: 'none', voice: false } });
     const before = await preview();
     expect(before.text).toContain('保密报价 · 底价待确认');
@@ -119,7 +119,7 @@ it('缺少原采纳版本、平台成果证据或本人确认依据时，不能�
     const { timeZone } = rt.config, date = localDay(new Date(), timeZone, -1).date;
     const items = ['platform', 'owner', 'unknown'].map(id => ({ id, title: '历史标题' + id, references: [] }));
     const results = items.map(({ id }) => ({ itemId: id, detail: '历史说明' + id, status: 'completed', evidence: id }));
-    const preview = () => rt.desktopWorkspace({ workspaceBinding: rt.workspaceBinding, op: 'morning_preview',
+    const preview = () => rt.ownerWorkspace.desktop({ workspaceBinding: rt.workspaceBinding, op: 'morning_preview',
       schedule: { repeat: 'daily', time: '08:00', channel: 'none', voice: false } });
     await rt.repos.workPlanning.save(`review:${timeZone}:${date}`, 0, { date, timeZone, acceptedRevision: 1, results }, 'review', 'review');
     const orphan = await preview();
@@ -172,13 +172,13 @@ it('未接入日程、待办或消息时保留空白依据，旧确认不得越�
     const workspaceBinding = rt.snapshot().workspaceBinding;
     const schedule = {repeat:'daily',time:'08:30',channel:'feishu',voice:false};
     const args = {workspaceBinding,schedule};
-    const view = await rt.desktopWorkspace({...args,op:'morning_preview'});
+    const view = await rt.ownerWorkspace.desktop({...args,op:'morning_preview'});
     expect(view.text).toMatch(/尚未接入|尚未核对/);
     expect(view.textEn).toContain('not connected or enabled');
     expect(view.textEn).not.toMatch(/[\u4e00-\u9fff]/);
     expect(view.enable.missing.length).toBeGreaterThan(0);
     expect(view.enable.fingerprint).toBeNull();
-    await expect(rt.desktopWorkspace({...args,op:'morning_enable',requestId:randomUUID(),
+    await expect(rt.ownerWorkspace.desktop({...args,op:'morning_enable',requestId:randomUUID(),
       expectedRevision:view.revision,confirm:true,fingerprint:'old'})).rejects.toThrow();
     expect(await rt.repos.digests.listPlans()).toEqual([]);
     expect(await rt.repos.outbox.recent()).toEqual([]);
@@ -192,7 +192,7 @@ it('新工作区仅保存每周草稿。凭据不足保留文字，改成企微�
     await rt.start();
     await rt.bind(await f.workspace('morning-weekly',{tts:{engine:'volcengine',voice:'zh_female_cancan_uranus_bigtts',speed:1.2}}),true,null);
     const workspaceBinding = rt.snapshot().workspaceBinding;
-    const api = (op, args = {}) => rt.desktopWorkspace({ op:'morning_'+op,workspaceBinding,...args });
+    const api = (op, args = {}) => rt.ownerWorkspace.desktop({ op:'morning_'+op,workspaceBinding,...args });
     const initial = await api('read');
     expect(initial.voice).toMatchObject({available:false,cloud:true,speed:1.2});
     const schedule = {repeat:'weekly',weekdays:[5],time:'07:55',channel:'none',voice:false,timeZone:'Asia/Shanghai'};
@@ -201,7 +201,7 @@ it('新工作区仅保存每周草稿。凭据不足保留文字，改成企微�
     await expect(api('save',{...input,confirm:true,schedule:{...schedule,channel:'wecom',voice:true}})).rejects.toThrow(/仅可选飞书/);
     const saved = await api('save',{...input,confirm:true});
     expect((await api('read',{itemId:saved.itemId})).schedule).toEqual(schedule);
-    const desktop = await rt.desktopWorkspace({op:'read',workspaceBinding});
+    const desktop = await rt.ownerWorkspace.desktop({op:'read',workspaceBinding});
     expect(desktop.gaps).toEqual([]);
     expect(desktop.items[0]).toMatchObject({briefSchedule:schedule});
     expect(desktop.undo).toBeTruthy();

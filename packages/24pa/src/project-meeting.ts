@@ -18,6 +18,7 @@ type Context = {
   review(projectId: string): Promise<{ name: string; goal: string | null; latest: unknown[]; tasks: unknown; discussionsIncomplete: boolean; nextStep: string }>;
   ownerInput?(): Promise<WorkOwnerInput | null>;
   active(): void;
+  verify(): Promise<unknown>;
   admit(row: MeetingRecord, input: WorkOwnerInput, commit: (tx: PaQueryer) => Promise<void>): Promise<WorkItemRow>;
 };
 const changed = () => new Error('这份安排或原日历已变化，请刷新查看最新记录，核对后再继续。');
@@ -241,9 +242,12 @@ async function settle(ctx: Context, input: Input, dismiss: boolean) {
     await ctx.repos.projectMeetings.settle({ meetingId: row.meetingId, revision: row.revision, confirmationId: row.confirmationId,
       confirmedBy: current ? 'chat' : 'panel', proofId, workId }, tx);
   };
-  if (dismiss) await ctx.db.withTransaction(commit);
-  else {
+  if (dismiss) {
+    await ctx.verify();
+    await ctx.db.withTransaction(commit);
+  } else {
     if (ctx.authority !== row.authority || ctx.timeZone !== row.instruction.timeZone || !ctx.enabled) throw changed();
+    await ctx.verify();
     if (row.reference) await cited(ctx, row);
     await verifyWrite(ctx, row.target, row.instruction.action);
     await originalTarget(ctx, row.target);

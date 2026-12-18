@@ -8,18 +8,16 @@ import { apply } from '../../lib/tools.js';
 import { fixture, join, writeFile } from '../helpers/runtime.mjs';
 import { installToolRuntime, executeTool } from '../helpers/tool-runtime.mjs';
 import { desktopCommit, desktopRead } from '../../lib/desktop-journal.js';
-import { desktopHandoff } from '../../lib/desktop-handoff.js';
 import { extractNote, prepareDrafts } from '../../lib/desktop-intent.js';
 import { localDay } from '../../lib/calendar-time.js';
 import { readLedgerOwner } from '../../lib/repo/ledger.js';
 
-let f, scope, toolContext, nativeRows, active, file;
+let f, scope, toolContext, nativeRows, file;
 const event = { id: 'e', kind: 'event', title: '选题会', date: '2099-12-14', time: '16:00', end: '16:30', target: 'feishu' };
 const todo = { id: 't', kind: 'todo', title: '整理反馈', date: '2099-12-14', time: '17:00', target: 'feishu' };
 const brief = { id: 'b', kind: 'brief', title: '工作晨报', repeat: 'weekdays', time: '08:00', target: 'feishu' };
 beforeEach(async () => {
   f = await fixture({ env: { PA24_TRANSPORT: 'fake', PA24_FEISHU_APP_ID: 'app', PA24_FEISHU_APP_SECRET: 'fixture-secret' } });
-  active = true;
   nativeRows = [];
   const native = { create: async (sessionId, input) => {
     const record = createWeeklyScheduleRecord(ScheduleId('test-native-' + randomUUID()), input.prompt, input.weekly, Date.now(), input.title);
@@ -39,7 +37,7 @@ beforeEach(async () => {
     maxWorkers: 8, enabledWorkers: ['reminders', 'skill', 'digest', 'calendar', 'tasks'], extraBusinessSkills: ['daily-planning'] }));
   const sessionId = await f.rt.openLocalSession(), db = f.rt.dbRef, ledger = await readLedgerOwner(db);
   scope = { db, sessionId, workspaceId: ledger.workspace_id, owner: 'owner', planSessionId: f.rt.accessSessionId,
-    active: () => { if (!active) throw new Error('撤权'); } };
+    active: () => {} };
   toolContext = new Context();
   await installToolRuntime(toolContext);
   apply({ get: () => f.rt, on: () => {}, effect: fn => fn(), tools: { register: value => {
@@ -51,7 +49,7 @@ beforeEach(async () => {
 afterEach(async () => { vi.restoreAllMocks(); await toolContext?.fiber.dispose(); await f?.cleanup(); });
 
 const request = (item, expectedRevision = 1) => ({ id: item.id, workspaceBinding: f.rt.workspaceBinding, requestId: randomUUID(), expectedRevision });
-const act = args => f.rt.desktopWorkspace(args);
+const act = args => f.rt.ownerWorkspace.desktop(args);
 const preview = async input => (await act({ ...input, op: 'preview' })).preview;
 const submit = (input, shown) => act({ ...input, op: 'confirm', confirm: true, fingerprint: shown.fingerprint });
 const calls = async () => (await readFile(file + '.calls.jsonl', 'utf8')).trim().split('\n').map(line => JSON.parse(line).args);
@@ -312,9 +310,16 @@ it('会话归属和业务角色变化时，不执行已排队的动作', async (
 it('撤权、旧修订和未确认的请求不提交，旧预览不能覆盖其他窗口的操作', async () => {
   const input = request(todo), shown = await preview(input);
   await expect(act({ ...input, op: 'confirm', fingerprint: shown.fingerprint })).rejects.toThrow();
-  active = false;
-  await expect(desktopHandoff(f.rt, scope, { ...input, op: 'confirm', confirm: true, fingerprint: shown.fingerprint })).rejects.toThrow(/撤权/);
-  active = true;
+  const resolved = await f.ctx.sessionController.resolveAgent(scope.sessionId);
+  const old = resolved.agent;
+  const observation = vi.spyOn(f.ctx.sessionController, 'resolveAgent').mockResolvedValueOnce({
+    agent: { ...old, session: { ...old.session, header: { ...old.session.header, parentSession: 'another-owner' } } },
+  });
+  const callsBefore = await calls();
+  await expect(submit(input, shown)).rejects.toThrow(/原工作区|身份或授权/);
+  expect(await calls()).toEqual(callsBefore);
+  expect(await f.rt.repos.workItems.list()).toEqual([]);
+  observation.mockRestore();
   await desktopCommit(scope, { items: [{ ...todo, done: true }], origin: 'panel', requestId: randomUUID(), label: '完成', expectedRevision: 1 });
   await expect(submit(input, shown)).rejects.toThrow();
   await desktopCommit(scope, { items: [{ ...todo, target: undefined }], origin: 'panel', requestId: randomUUID(), label: '恢复', expectedRevision: 2 });

@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest';
+import { join } from 'node:path';
+import { SqliteDb } from '../../lib/sqlite.js';
 import { withDiscussion } from '../helpers/project-discussion.mjs';
 import { localDay } from '../../lib/calendar-time.js';
 
@@ -93,5 +95,31 @@ it('本人对话和桌面共用日程预览、确认与原件，修改和取消�
     expect(await rows("select id from pa24.work_item where id like 'pa24-work-calendar-project-%'")).toHaveLength(3);
     expect(await rows("select * from pa24.project_meeting where state='confirmed'")).toHaveLength(3);
     expect(await rows('select * from pa24.task')).toHaveLength(0);
+    await ask('明天下午新安排一场项目讨论', { ...prepare, ...slot(18) });
+    const stale = (await list()).find(card => card.state === 'pending');
+    expect(stale).toMatchObject({ state: 'pending', revision: 1 });
+    const before = await rows('select id from pa24.work_item order by id');
+    const { workspace } = await f.host.api('snapshot');
+    const updated = await rpc('workspace.config-update', {
+      config: { enabledWorkers: workspace.config.enabledWorkers.filter(role => role !== 'calendar') },
+    });
+    expect(updated.workspace.localSessionId).toBe(workspace.localSessionId);
+    const previousBinding = f.binding;
+    await expect(f.host.api('action', { type: 'project.meeting', action: 'confirm',
+      ...ids(stale), workspaceBinding: updated.workspaceBinding })).rejects.toThrow(/已变化|重新核对|重新查看/);
+    expect(await reply(stale)).not.toContain('"workId"');
+    expect(await rows('select id from pa24.work_item order by id')).toEqual(before);
+    const alternate = join(f.root, 'alternate-workspace');
+    const switched = await f.host.api('action', { type: 'workspace.bind', path: alternate, workspaceBinding: updated.workspaceBinding });
+    expect(switched.workspaceBinding).not.toBe(previousBinding);
+    const check = new SqliteDb(join(alternate, 'data', 'pa24.db'));
+    try {
+      await expect(panel(stale)).rejects.toThrow(/工作区已切换/);
+      expect((await check.query('select id from pa24.work_item')).rows).toEqual([]);
+      expect(await rows('select id from pa24.work_item order by id')).toEqual(before);
+      expect(await rows("select state from pa24.project_meeting where meeting_id=$1", [stale.meetingId])).toContainEqual({ state: 'pending' });
+      expect((await writes()).map(call => call[2])).toEqual(['create', 'patch', 'delete']);
+    } finally { await check.close(); }
+
   });
 }, 150000);

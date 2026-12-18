@@ -1,6 +1,7 @@
 import { effectiveSources, selectSource, sourceScopeFingerprint, type LegacySourceConfiguration, type SourceRegistration } from './source-config.js';
 import type { SourceRegistry, SourceTarget } from './source-registry.js';
 import type { SourceProjectionRepo, SourceMembershipRow, SourceObservationQuery, SourceObservation, ObservedSourceItem } from './repo/source-projection.js';
+import type { WorkerActionGuard } from './roles.js';
 import { parseZonedRange } from './util.js';
 import { checkExecution } from './execution-cancellation.js';
 import { businessObservation, capturingBusinessReads, currentBusinessRows, unverifiedBusinessRead } from './business-read-scope.js';
@@ -32,6 +33,14 @@ export class SourceCalendar {
       state: 'partial', reason: '仅核验单个日程，未核验完整窗口', observedAt: new Date(), items: [item] });
     return item;
   }
+
+  /** The Worker gateway fixes the source and checks its grant before dispatch.
+   * Recheck before returning an observation that may have arrived after revocation. */
+  readonly workQuery = async (args: Record<string, unknown>, _item: unknown, guard?: WorkerActionGuard) => {
+    const page = await this.query(args);
+    await guard?.check();
+    return page;
+  };
 
   /** Preserve the original location for follow-up plans. IDs shared by two
    * platforms or copies require an explicit source before any plan is bound. */

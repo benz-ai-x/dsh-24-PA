@@ -134,6 +134,31 @@ it('桌面只受理本人确认的两项同步和工作日晨报，重启核对�
       expect((await db.query('select id from pa24.action_operation where work_item_id=$1', [receipt.workId])).rows).toEqual([]);
       expect(await writes()).toEqual(['calendar', 'task']);
     }
+    const stale = await read();
+    const unsynced = stale.items.find(row => row.title === '选题会');
+    const staleRequest = { id: unsynced.id, expectedRevision: stale.revision, requestId: randomUUID() };
+    const { preview: stalePreview } = await change({ op: 'preview', ...staleRequest });
+    expect(stalePreview.fingerprint).toBeTruthy();
+    const oldBinding = binding;
+    const workBefore = (await db.query('select id from pa24.work_item order by id')).rows;
+    const remaining = config.enabledWorkers.filter(role => role !== 'calendar');
+    const updated = await host.api('action', { type: 'workspace.config-update', workspaceBinding: binding, config: { enabledWorkers: remaining } });
+    expect(updated.workspace.localSessionId).toBe(sessionId);
+    binding = updated.workspaceBinding;
+    const confirmation = { ...staleRequest, op: 'confirm', confirm: true, fingerprint: stalePreview.fingerprint };
+    await expect(change(confirmation)).rejects.toThrow(/启用|变化|核对|确认/);
+    expect((await db.query('select id from pa24.work_item order by id')).rows).toEqual(workBefore);
+    expect((await read()).items.find(row => row.id === unsynced.id).workId).toBeUndefined();
+    const alternate = join(root, 'alternate-workspace');
+    const switched = await host.api('action', { type: 'workspace.bind', path: alternate, workspaceBinding: binding });
+    expect(switched.workspaceBinding).not.toBe(oldBinding);
+    const check = new SqliteDb(join(alternate, 'data', 'pa24.db'));
+    try {
+      await expect(host.api('desktop.change', { workspaceBinding: oldBinding, ...confirmation })).rejects.toThrow(/工作区已切换/);
+      expect((await check.query('select id from pa24.work_item')).rows).toEqual([]);
+      expect((await db.query('select id from pa24.work_item order by id')).rows).toEqual(workBefore);
+      expect(await writes()).toEqual(['calendar', 'task']);
+    } finally { await check.close(); }
   } finally {
     await db?.close();
     await host?.stop();

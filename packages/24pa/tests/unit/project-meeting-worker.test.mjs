@@ -123,7 +123,7 @@ it.each(['calendar_update', 'calendar_cancel'])('%s 必须沿用原平台对象�
 function meetingService() {
   let turn = 0;
   const authority = 'authority';
-  const service = { ...ctx, db, enabled: true, active() {}, authority,
+  const service = { ...ctx, db, enabled: true, active() {}, async verify() {}, authority,
     review: async () => ({ name: '星桥', goal: '展陈', latest: [{ discussedAt: '2025-01-05', confirmedAt: '2025-01-07' }],
       discussionsIncomplete: true, nextStep: '部分资料无法核实', tasks: {} }),
     admit: (row, owner_input, commit) => db.withTransaction(async tx => {

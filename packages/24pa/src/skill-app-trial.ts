@@ -21,7 +21,7 @@ type TrialScope = {
 
 /** Project only the current observations into the isolated trial. Do not give
  * the model any channel, planning save, memory, shell or connector tool. */
-export async function trialReport(period: AppDraft['period'], scope: TrialScope, readers: { calendar: SourceCalendar; todo: SourceTodo }) {
+export async function trialReport(period: AppDraft['period'], scope: TrialScope, readers: { calendar: Pick<SourceCalendar, 'query'>; todo: Pick<SourceTodo, 'query'> }) {
   const { timeZone:zone, targets, missing, permissions } = scope;
   const today = localDay(new Date(), zone).date;
   const first = localDay(today, zone, period === 'week' ? 1 - Temporal.PlainDate.from(today).dayOfWeek : 0);

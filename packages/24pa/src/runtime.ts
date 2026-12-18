@@ -2,8 +2,8 @@ import { KeyedQueue } from './keyed-queue.js';
 import { requirementModel } from './requirement-model.js';
 import { understandWith } from './requirement.js';
 import { DesktopConversation } from './desktop-conversation.js';
-import { goalProofs, goalStep, saveGoalProof } from './desktop-goal-proof.js';
-import { desktopHandoff } from './desktop-handoff.js';
+import { goalStep, saveGoalProof } from './desktop-goal-proof.js';
+import { OwnerWorkspace } from './owner-workspace.js';
 import { meetingDetail, assertMeetingSource } from './meeting-material.js';
 import { executeCandidate, materialCandidates, readNoteObject } from './ontology-notes.js';
 import { noteOperationKey, noteRequest, registerNoteAction, candidateDestination, candidateFingerprint, type CandidateSources } from './candidate-target.js';
@@ -29,7 +29,6 @@ import { detachedSchedule } from './schedule-bridge.js';
 import { DigestPlanCatalog, DigestPlanCommands } from './digest-plans.js';
 import { TaskPlanService } from './task-plan-service.js';
 import { SkillApplications } from './skill-applications.js';
-import { projectMeeting } from './project-meeting.js';
 import { ProjectConversation, reviewProject } from './project-conversation.js';
 import { SetupConversation } from './setup-conversation.js';
 import { PlanConversation, WeixinPlanRefusal, weixinPlanAllowed } from './plan-conversation.js';
@@ -58,7 +57,7 @@ import { resolveVersions } from './readiness.js';
 import { lstat, mkdir, mkdtemp, readdir, realpath, rmdir, stat, readFile, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { DshContext, DshAgent, DshSession, ContentBlock, WorkspaceInfo, ContinuableStartSpec, SessionTitleService, AgentRegistry, ProfileContextService } from './host.js';
-import { draftDefaults, quietUntil } from './preferences.js';
+import { quietUntil } from './preferences.js';
 import { ApplicationSamples, sampleHistory } from './application-sample.js';
 import { InstallationStatus } from './installation.js';
 import { MaintenanceHealth } from './maintenance-health.js';
@@ -96,9 +95,9 @@ import { bindTodoInstruction } from './todo-instruction.js';
 import type { TodoPage } from './todo-page.js';
 import { calendarGrant, calendarReference } from './calendar-reference.js';
 import { bindCalendarInstruction } from './calendar-instruction.js';
-import { projectMeetingWorkId, isProjectMeetingWork, projectMeetingGrant, type ProjectMeetingGrant } from './project-meeting-worker.js';
-import { desktopBind, desktopRead, type DesktopScope } from './desktop-journal.js';
-import { desktopAction, desktopGrant, desktopOwnerInput, desktopRole, desktopWorkId, isDesktopWork, type DesktopApproval } from './desktop-work.js';
+import { isProjectMeetingWork, projectMeetingGrant, type ProjectMeetingGrant } from './project-meeting-worker.js';
+import { desktopRead } from './desktop-journal.js';
+import { desktopGrant, isDesktopWork } from './desktop-work.js';
 import { ChangedWork, currentWork, panelSourceActions, workActions } from './ontology-business.js';
 import { isPlanReadWork, planReadCompletion, planReadHold } from './accepted-plan-result.js';
 import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools, isPilotPolicy, knownTenant, pilotPolicy } from './ontology-worker.js';
@@ -111,7 +110,6 @@ import { template, ConfigError, validateConfig, VOLC_TTS_VOICES, requiredNotePar
 import { appEvidence, appTools, checkWecomService } from './application-links.js';
 import { FeishuSetup, feishuBindingConflict } from './feishu-setup.js';
 import { isWeixinConnectionQuestion, messageProof, weixinConnectionAnswer } from './message-proof.js';
-import { morningPreview, morningVoice } from './morning-preview.js';
 import { runLarkCli, sendLarkAudioMessage } from './lark.js';
 import { resolveTtsEngine, probeTts, type TtsReadiness } from './tts.js';
 import { writeSecretStore, secretStatus, resolveSecret, secretRefs, secretEnvironment, SECRET_KEYS, type SecretKey, type SecretStore, type SecretStatus } from './secrets.js';
@@ -122,10 +120,9 @@ import { HandwritingPipeline } from './handwriting-pipeline.js';
 import { matchesMaterialRevision } from './note-trust.js';
 import { candidateParameters, materialFingerprint, qwenAccess, qwenReadObservation, type MaterialSource } from './material-draft.js';
 import { WecomChannels, wecomRepeatRule, type WecomDiagnostics } from './wecom-channels.js';
-import { WecomIndependentRead, wecomReadStatus } from './wecom-independent-read.js';
 import { DigestService } from './digest-service.js';
 import { WorkPlanning } from './work-planning.js';
-import { captureDesktopMessage, captureWorkOwnerInput, workOwnerInputPrompt, type WorkOwnerInput } from './work-owner-input.js';
+import { captureWorkOwnerInput, workOwnerInputPrompt, type WorkOwnerInput } from './work-owner-input.js';
 import { fixedPlanningWindow } from './work-planning-validation.js';
 import { ExternalOperations, isCandidateOperation } from './external-operations.js';
 import { noteDerivedContent } from './note-derivation.js';
@@ -592,7 +589,7 @@ export class PaRuntime {
     assertBinding: value => this.assertWorkspaceBinding(typeof value === 'string' ? value : null),
     configurationVersion: () => this.connectionVersion(), configurationEvidence: () => this.configurationEvidence(),
     checkLedger: () => this.dbRef.check(), sanitize: value => this.sanitizeDiagnostic(value),
-    independentReads: () => this.wecomReadStatus(), memory: () => this.memory!, skills: () => this.workspaceSkills.management,
+    independentReads: () => this.ownerWorkspace.wecomStatus(), memory: () => this.memory!, skills: () => this.workspaceSkills.management,
     context: () => ({ config: this.config, repos: this.repos, binding: this.workspaceBinding, storage: this.db?.kind,
       startedAt: this.startedAt, usage: this.usage, diagnostics: this.diagnostics, wecomDiagnostics: this.wecomChannels.diagnostics,
       voice: this.ttsProbeCache, extraTools: this.extraToolResolution }),
@@ -794,175 +791,7 @@ export class PaRuntime {
     }));
   }
 
-  private readonly desktopConversation: DesktopConversation;
-  private readonly independentRead = new WecomIndependentRead();
-
-  // Only saved, read-only progress uses this narrower version. Every pending
-  // confirmation still checks the full binding, config and live actor.
-  private wecomReadContext() {
-    const { timeZone } = this.config!;
-    const version = hash(JSON.stringify([this.backupWorkspaceId, this.localSessionId, timeZone, this.cliPath('wecom')]));
-    return { health:this.repos!.health, sessionId:this.localSessionId!, sources:effectiveSources(this.config!).entries, timeZone, version };
-  }
-
-  async wecomReadStatus() {
-    if (!this.config || !this.localSessionId || !this.repos || this.dbRef.kind !== 'sqlite') return wecomReadStatus();
-    return wecomReadStatus(this.wecomReadContext());
-  }
-
-  async desktopWorkspace(input: Record<string, unknown>, agent?: DshAgent) {
-    const sessionId = this.localSessionId;
-    const binding = agent ? this.workspaceBinding : typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null;
-    return this.executions.run(() => this.gate('desktop:' + sessionId, async () => {
-      this.assertWorkspaceBinding(binding);
-      const workspaceId = this.backupWorkspaceId;
-      if (!binding || !workspaceId || !sessionId || this.dbRef.kind !== 'sqlite' || !this.config)
-        throw new Error('请先在电脑端绑定本地工作区。');
-      const current = () => taskPlanFingerprint([this.planConversationAuthority(), this.sourceHash, this.connectionVersion()]);
-      const authority = current(), { ownerOpenId: owner, timeZone } = this.config;
-      const active = () => {
-        this.assertWorkspaceBinding(binding);
-        if (sessionId !== this.localSessionId || workspaceId !== this.backupWorkspaceId || authority !== current()
-            || this.config?.timeZone !== timeZone || agent && (agent.id !== sessionId || this.roleFor(agent) !== 'local-robot'))
-          throw new Error('原工作区、身份或授权已变化，请重新核对后再办理。');
-      };
-      active();
-      const sources = effectiveSources(this.config);
-      const destinations = this.config.mode === 'feishu' ? sources.entries
-        .filter(row => row.enabled && row.access === 'readwrite')
-        .map(({ id, name, domain, platform }) => ({ id, name, domain, platform })) : [];
-      const scope = { workspaceId, sessionId, owner, db: this.dbRef, authority, timeZone, destinations, meetingDurationMinutes: sources.meetingDurationMinutes,
-        defaults: draftDefaults(this.config.preferences, sources), notify:this.config.preferences?.notify ?? 'none' as const,
-        planSessionId: this.accessSessionId ?? undefined, active };
-      const proofsFor = (state: Awaited<ReturnType<typeof desktopRead>>) =>
-        goalProofs(this.repos!.health, scope, state.items, { sample: this.connectionVersion(),
-          voice: morningVoice(this.config!.tts, !!this.secretValue('volcTtsKey')).fingerprint });
-      const readWecom = (message?: { id: string; text: string }) => this.independentRead.run({
-        ...scope, ...this.wecomReadContext(), requirement:input => this.desktopConversation.readRequirement(scope, input),
-        ownerIdentity: () => this.wecomChannels.wecomOwnerUserid(true),
-        observe: identity => this.observeWecomIdentity(identity),
-        run: args => this.wecomChannels.wecomRun(args),
-      }, input, message);
-      if (agent) {
-        const message = captureDesktopMessage(agent.session, await this.captureOwnerInput(agent), sessionId);
-        if (String(input.action).startsWith('desktop_wecom_')) return readWecom(message);
-        const result = await this.desktopConversation.run(scope, input, message);
-        if (input.action !== 'desktop_list' && input.action !== 'desktop_goal' && !('goalPreview' in result)) return result;
-        // Match the panel's passive evidence. Never ask a connector to sign
-        // in or run a probe just to answer a question about current status.
-        const { readAt, proofs, connectors, connectorPackages, components, sources, changed, feishuChanged, minutes, docs, samples, messages, schedules, access } =
-          await this.applicationLinks(binding);
-        const goalEvidence = 'state' in result && result.state ? await proofsFor(result.state) : {};
-        active();
-        return { ...result, goalProofs: goalEvidence, environment: { workspace: 'ready', storage: scope.db.kind, mode: this.config.mode },
-          applications: { readAt, proofs, connectors, connectorPackages, components, sources, access,
-            changed, feishuChanged, minutes, docs, samples, messages, schedules } };
-      }
-      if (String(input.op).startsWith('wecom_')) return readWecom();
-      if (String(input.op).startsWith('morning_')) return morningPreview(this, scope, input, {
-        previous: async (day, zone, targets) => visibleMorningProgress(
-          await this.workPlanning.previousDay(day, zone), this.repos!, this.sourceRegistry, targets),
-        verifyDelivery: delivery => this.taskPlanAccess.verifyDelivery(delivery),
-        synth: () => resolveTtsEngine(this.config!.tts, this.secretEnv()),
-      });
-      if (input.op === 'read') {
-        const state = await this.desktopConversation.read(scope);
-        const wecomRead = await wecomReadStatus(this.wecomReadContext(), true);
-        const goalEvidence = await proofsFor(state);
-        active();
-        return { ...state, wecomRead, goalProofs: goalEvidence };
-      }
-      if (input.op === 'preview' || input.op === 'confirm' || input.op === 'inspect') {
-        const { op, id, requestId, expectedRevision, fingerprint, confirm } = input;
-        if (typeof id !== 'string' || typeof requestId !== 'string' || requestId.startsWith('chat-') ||
-            typeof expectedRevision !== 'number') throw new Error('请刷新后核对要办理的事项。');
-        return desktopHandoff(this, scope, { op, id, workspaceBinding: binding, requestId, expectedRevision,
-          locale: input.locale === 'en' ? 'en' : 'zh', fingerprint: typeof fingerprint === 'string' ? fingerprint : undefined, confirm: confirm === true });
-      }
-      return this.desktopConversation.run(scope, input);
-    }));
-  }
-
-  async meetingWorkspace(input: Record<string, unknown>, agent?: DshAgent) {
-    const sessionId = this.localSessionId;
-    const binding = agent ? this.workspaceBinding : typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null;
-    return this.executions.run(() => this.gate('project:' + sessionId, async () => {
-      this.assertWorkspaceBinding(binding);
-      const chat = !!agent;
-      if (!chat && input.action === 'list' && (!sessionId || this.dbRef.kind !== 'sqlite' || !this.config?.ownerOpenId))
-        return { workspaceBinding: binding, items: [] };
-      if (!sessionId || this.dbRef.kind !== 'sqlite' || !this.config?.ownerOpenId)
-        throw new Error('请先在电脑端连接本人的工作区和日历。');
-      const context = await this.ontologyWorkspace();
-      const authority = this.planConversationAuthority(), timeZone = this.config.timeZone;
-      const active = () => {
-        this.assertWorkspaceBinding(binding);
-        if (sessionId !== this.localSessionId || authority !== this.planConversationAuthority()
-          || this.config?.timeZone !== timeZone || (agent && (agent.id !== sessionId || this.roleFor(agent) !== 'local-robot')))
-          throw new Error('请回到原工作区本人会话重新查看安排。');
-      };
-      active();
-      const result = await projectMeeting({
-        ...context, authority, timeZone, db: this.dbRef, registry: this.sourceRegistry, sessionId, active,
-        enabled: this.config.enabledWorkers.includes('calendar'),
-        ownerInput: agent ? () => this.captureOwnerInput(agent) : undefined,
-        review: projectId => reviewProject({
-          ...context, registry: this.sourceRegistry, canRead: source => this.mayReadMaterial(source),
-          withMaterial: (id, work) => this.handwriting.withCurrentMaterial(id, work),
-          tasks: id => readProjectTasks({ repos: context.repos, registry: this.sourceRegistry, todos: this.sourceTodo }, id),
-        }, projectId),
-        admit: async (row, proof, commit) => {
-          const resolved = await this.ctx.sessionController.resolveAgent(sessionId);
-          if ('error' in resolved || this.roleFor(resolved.agent) !== 'local-robot' || resolved.agent.id !== sessionId
-            || resolved.agent.session.header.parentSession || resolved.agent.session.header.cwd !== this.workspace?.statePath)
-            throw new Error('请在原工作区的电脑端本人会话中重新核对。');
-          const id = projectMeetingWorkId(row.confirmationId);
-          const { title, instruction, ownerInput } = await this.prepareDelegation({
-            worker: 'calendar', title: '项目讨论日程',
-            instruction: '本人已确认这次项目讨论。仅调用一次 pa24_work，参数为 ' + JSON.stringify({ action: row.instruction.action })
-              + '。系统已固定日历和参数，不要另选来源、邀请他人或创建其他日程。按真实回执分别报告平台接收和回读结果。'
-          }, resolved.agent, 'local-robot', proof);
-          return this.workLifecycle.admit(() => this.dbRef.withTransaction(async tx => {
-            active();
-            await commit(tx);
-            return context.repos.workItems.insert({ id, title, role: 'calendar', instruction, owner_input: ownerInput,
-              origin: 'local', parent_session_id: sessionId, child_session_id: id, delivery: 'local:' + sessionId,
-              status: 'queued' }, tx);
-          }));
-        },
-      }, input);
-      active();
-      return chat ? result : { ...result, workspaceBinding: binding };
-    }));
-  }
-
-  /** The only writer of a desktop worker proof. Admission and locking the
-   * corresponding draft share the same durable SQLite transaction. */
-  async admitDesktopWork(scope: DesktopScope, approval: DesktopApproval) {
-    scope.active();
-    const resolved = await this.ctx.sessionController.resolveAgent(scope.sessionId);
-    if ('error' in resolved || resolved.agent.id !== this.localSessionId || this.roleFor(resolved.agent) !== 'local-robot'
-      || resolved.agent.session.header.parentSession || resolved.agent.session.header.cwd !== this.workspace?.statePath
-      || this.dbRef !== scope.db || !this.repos) throw new Error('请回到当前工作区的电脑端本人会话确认。');
-    const role = desktopRole(approval), id = desktopWorkId(approval), repos = this.repos;
-    const proof = desktopOwnerInput(approval, this.planConversationAuthority());
-    const { title, instruction } = await this.prepareDelegation({
-      worker: role, title: role === 'tasks' ? '同步待办' : '同步日程',
-      instruction: '仅调用一次 pa24_work，参数为 ' + JSON.stringify({ action: desktopAction(approval) })
-        + '。本人已确认唯一对象和来源，不得添加参数、另行委派或邀请他人。根据真实回执报告平台受理与回读结果。',
-    }, resolved.agent, 'local-robot', proof);
-    return this.workLifecycle.admit(async () => {
-      await desktopBind(scope, { expectedRevision: approval.revision, requestId: approval.requestId, id: approval.itemId, workId: id },
-        async tx => {
-          scope.active();
-          if (!this.sourceRegistry.isOriginalConnection(approval.target) || proof.authority !== this.planConversationAuthority()
-            || !this.config?.enabledWorkers.includes(role)) throw new Error('来源或工作区授权已变化，请重新确认。');
-          await repos.workItems.insert({ id, title, instruction, role, owner_input: proof, origin: 'local',
-            parent_session_id: scope.sessionId, child_session_id: id, delivery: 'local:' + scope.sessionId, status: 'queued' }, tx);
-        });
-      return (await repos.workItems.get(id))!;
-    });
-  }
+  readonly ownerWorkspace: OwnerWorkspace;
 
   private readonly setupConversation = new SetupConversation(this, {
     context: () => {
@@ -1145,7 +974,6 @@ export class PaRuntime {
       ? { repos:this.repos, binding:this.workspaceBinding, config:this.config } : null);
     this.interpretRequirement = (system, input) => model(system, input, this.lifetime.signal);
     const understand = understandWith(this.interpretRequirement);
-    this.desktopConversation = new DesktopConversation(understand);
     this.applications = new SkillApplications({
       understand,
       context: () => this.repos && this.workspaceBinding && this.config
@@ -1154,6 +982,34 @@ export class PaRuntime {
       packages: this.workspaceSkills.packages, management: this.workspaceSkills.management, plans: this.taskPlans, runs: this.skillRuns,
       registry: this.sourceRegistry, calendar: this.sourceCalendar, todo: this.sourceTodo, refresh: () => this.workspaceSkills.refreshDispatchable(),
     });
+    this.ownerWorkspace = new OwnerWorkspace({
+      current: () => ({ binding: this.workspaceBinding, sessionId: this.localSessionId, accessSessionId: this.accessSessionId,
+        workspaceId: this.backupWorkspaceId, directory: this.workspace?.statePath, db: this.db, repos: this.repos, config: this.config }),
+      assertBinding: value => this.assertWorkspaceBinding(value),
+      authority: () => this.planConversationAuthority(), sourceVersion: () => this.sourceHash,
+      connectionVersion: () => this.connectionVersion(), executions: this.executions, gate: this.gate,
+      role: agent => this.roleFor(agent), resolve: id => this.ctx.sessionController.resolveAgent(id),
+      ownerInput: agent => this.captureOwnerInput(agent),
+      prepare: (args, agent, proof) => this.prepareDelegation(args, agent, 'local-robot', proof),
+      admit: create => this.workLifecycle.admit(create), registry: this.sourceRegistry,
+      projectReview: (state, id) => reviewProject({
+        repos: state.repos, workspaceId: state.workspaceId, owner: state.config.ownerOpenId, registry: this.sourceRegistry,
+        canRead: source => this.mayReadMaterial(source),
+        withMaterial: (noteId, work) => this.handwriting.withCurrentMaterial(noteId, work),
+        tasks: projectId => readProjectTasks({ repos: state.repos, registry: this.sourceRegistry, todos: this.sourceTodo }, projectId),
+      }, id),
+      applicationLinks: binding => this.applicationLinks(binding), sanitize: value => this.sanitizeDiagnostic(value),
+      plans: this.taskPlans,
+      morning: { applications: this.applications, planEngine: this.planEngine, sourceCalendar: this.sourceCalendar, sourceTodo: this.sourceTodo,
+        voiceCredential: () => !!this.secretValue('volcTtsKey'),
+        previous: async (day, zone, targets) => visibleMorningProgress(
+          await this.workPlanning.previousDay(day, zone), this.repos!, this.sourceRegistry, targets),
+        verifyDelivery: delivery => this.taskPlanAccess.verifyDelivery(delivery),
+        synth: () => resolveTtsEngine(this.config!.tts, this.secretEnv()),
+      },
+      wecomPath: () => this.cliPath('wecom'), wecom: this.wecomChannels,
+      observeWecomIdentity: value => this.observeWecomIdentity(value),
+    }, new DesktopConversation(understand));
     this.planConversation = new PlanConversation({ plans: this.taskPlans,
       guidedMorning: (id, sessionId) => this.setupConversation.guidedMorning(id, sessionId),
       context: () => { const context = planContext(); return context ? { ...context, authority: this.planConversationAuthority() } : null; },
@@ -1340,7 +1196,7 @@ export class PaRuntime {
       ...this.planningActions,
       focus_update: (args, item) => this.planningResult(this.workPlanning.updateFocus(args, item)),
       daily_plan_confirm: (args, item) => this.planningResult(this.confirmPlanningObject(args, item)),
-      calendar_query: async args => this.sourceCalendar.query(args),
+      calendar_query: this.sourceCalendar.workQuery,
       calendar_busy: async args => this.calendarBusy(args),
       calendar_create: async (args, item, guard) => this.calendarWrite(item, 'create', args, guard?.operationId, guard),
       calendar_update: async (args, item, guard) => this.calendarWrite(item, 'update', args, guard?.operationId, guard),

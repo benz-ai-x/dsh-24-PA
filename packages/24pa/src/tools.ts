@@ -296,8 +296,8 @@ export function apply(ctx: DshContext) {
     async (args, exec) => {
       const role = runtime.roleFor(exec.agent!);
       if (role !== 'local-robot') throw new Error('请在 dsh 的24私助会话中操作。');
-      if (args.action.startsWith('desktop_')) return runtime.desktopWorkspace(args, exec.agent!);
-      if (args.action.startsWith('meeting_')) return runtime.meetingWorkspace({ ...args, action: args.action.slice(8) }, exec.agent!);
+      if (args.action.startsWith('desktop_')) return runtime.ownerWorkspace.desktop(args, exec.agent!);
+      if (args.action.startsWith('meeting_')) return runtime.ownerWorkspace.meeting({ ...args, action: args.action.slice(8) }, exec.agent!);
       if (args.action.startsWith('project_')) return runtime.projectWorkspace(args, exec.agent!);
       if (args.action.startsWith('setup_')) return runtime.setupWorkspace(args, exec.agent!);
       if (!['read', 'reload'].includes(args.action)) throw new Error('工作区操作无效。');

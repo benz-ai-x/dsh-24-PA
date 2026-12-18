@@ -127,8 +127,8 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
           const payload = body.payload ?? {};
           const E = PANEL_RPC.endpoints;
           if (endpoint === E.feishuSetup) return respond({ ok: true, value: await runtime.feishuSetup.handle(payload, request.signal) });
-          if (endpoint === E.desktop) return respond({ ok: true, value: await runtime.desktopWorkspace({ op: 'read', workspaceBinding: payload.workspaceBinding }) });
-          if (endpoint === E.desktopChange) return respond({ ok: true, value: await runtime.desktopWorkspace(payload) });
+          if (endpoint === E.desktop) return respond({ ok: true, value: await runtime.ownerWorkspace.desktop({ op: 'read', workspaceBinding: payload.workspaceBinding }) });
+          if (endpoint === E.desktopChange) return respond({ ok: true, value: await runtime.ownerWorkspace.desktop(payload) });
           if (endpoint === E.action) return respond({ ok: true, value: await action(runtime, payload) });
           if (endpoint === E.snapshot && runtime.closed) return respond({ ok: true, value: { ...runtime.snapshot(), work: [], outbox: [], configMeta: { fields: CONFIG_FIELDS } } });
           return await runtime.inspectWorkspace(async () => {
@@ -154,7 +154,7 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
             if (endpoint === E.skillsPreview) return respond({ ok: true, value: await runtime.skillRuns.preview(payload) });
             if (endpoint === E.backups) return respond({ ok: true, value: await runtime.maintenance.backups.list(payload) });
             if (endpoint === E.backupDetail) return respond({ ok: true, value: await runtime.maintenance.backups.detail(payload) });
-            if (endpoint === E.projectMeetings) return respond({ ok: true, value: await runtime.meetingWorkspace({ action: 'list', workspaceBinding: payload.workspaceBinding }) });
+            if (endpoint === E.projectMeetings) return respond({ ok: true, value: await runtime.ownerWorkspace.meeting({ action: 'list', workspaceBinding: payload.workspaceBinding }) });
             if (endpoint === E.sources) return respond({ ok: true, value: await runtime.sourcesSnapshot(payload) });
             if (endpoint === E.home) return respond({ ok: true, value: await runtime.homeSnapshot(payload) });
             if (endpoint === E.calendar) return respond({ ok: true, value: await runtime.calendarSnapshot(payload) });
@@ -322,7 +322,7 @@ const ACTION_HANDLERS: Readonly<Record<string, PanelActionHandler>> = {
     return { roles: runtime.listRoles() };
   },
   [PANEL_RPC.actions.workRecheck]: (runtime, payload) => runtime.recheckWork(payload),
-  [PANEL_RPC.actions.projectMeeting]: (runtime, payload) => runtime.meetingWorkspace(payload),
+  [PANEL_RPC.actions.projectMeeting]: (runtime, payload) => runtime.ownerWorkspace.meeting(payload),
   [PANEL_RPC.actions.workChange]: (runtime, payload) => runtime.changeWork(payload),
   [PANEL_RPC.actions.workList]: runtime => runtime.inspectWorkspace(async () => {
     const repos = runtime.repos;
