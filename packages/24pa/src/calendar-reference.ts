@@ -31,7 +31,7 @@ const uncertain = () => new Error('无法核对原交办、日程或首次回读
 
 // Both live dispatch and a later citation must reconstruct the same
 // single effect from the immutable words and the original message clock.
-export function calendarGrant(mandate: WorkMandate, action: string, trigger: TriggerEventRow) {
+function calendarGrant(mandate: WorkMandate, action: string, trigger: TriggerEventRow) {
   const { grant, sourceId, operationId } = singleWrite(mandate, action, 'calendar');
   const { instruction, reference } = grant;
   if (instruction?.action !== action || instruction.source?.id !== sourceId
@@ -42,6 +42,20 @@ export function calendarGrant(mandate: WorkMandate, action: string, trigger: Tri
   const verified = calendarInstruction(action, quote, trigger.occurred_at, instruction.timeZone, duration, instruction.source, evidence);
   if (!isDeepStrictEqual(instruction, verified)) throw uncertain();
   return { grant, instruction, reference, sourceId, operationId };
+}
+
+/** Bind the operation before execution and retain the same history check for readback. */
+export function bindGrantedCalendarWrite(context: () => Context, trigger: TriggerEventRow, mandate: WorkMandate,
+  action: string, params: Record<string, unknown>) {
+  const { instruction, reference, operationId } = calendarGrant(mandate, action, trigger);
+  const args = bindCalendarInstruction(instruction, params, reference?.eventId);
+  if (reference) args._sourceTarget = reference.sourceTarget;
+  return {
+    args, operationId, timeZone: instruction.timeZone, defaultDuration: instruction.defaultDuration,
+    expectedVersion: reference?.version, previousOperationId: reference?.operationId,
+    verifyReference: async () => !reference ||
+      matchesCalendarReference(reference, await calendarReference(context(), trigger), !!instruction.evidence),
+  };
 }
 
 async function verifiedTarget(context: Context, item: WorkItemRow, mandate: WorkMandate,
@@ -88,7 +102,7 @@ async function verifiedTarget(context: Context, item: WorkItemRow, mandate: Work
 
 /** Historical grants pinned every object and version field before summaries,
  * which are also required when present on a structured grant. */
-export function matchesCalendarReference(saved: CalendarReference, current: CalendarReference, structured: boolean): boolean {
+function matchesCalendarReference(saved: CalendarReference, current: CalendarReference, structured: boolean): boolean {
   if (structured || Object.hasOwn(saved, 'summary')) return isDeepStrictEqual(saved, current);
   const { summary: _display, ...historical } = current;
   return isDeepStrictEqual(saved, historical);

@@ -1,7 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { localDay } from './calendar-time.js';
-import { bindCalendarInstruction } from './calendar-instruction.js';
-import { calendarGrant, calendarReference, matchesCalendarReference } from './calendar-reference.js';
+import { bindGrantedCalendarWrite, calendarReference } from './calendar-reference.js';
 import type { PaConfig } from './config.js';
 import type { PaDb } from './db.js';
 import { desktopGrant, isDesktopWork } from './desktop-work.js';
@@ -18,9 +17,8 @@ import type { SkillRuns } from './skill-runs.js';
 import { effectiveSources, SourcePreparationError } from './source-config.js';
 import type { SourceRegistry } from './source-registry.js';
 import { taskPlanFingerprint, type TaskPlanAccess } from './task-plan-access.js';
-import { bindTodoInstruction } from './todo-instruction.js';
 import type { TodoPage } from './todo-page.js';
-import { todoGrant, todoPending, todoReference, todoResult } from './todo-reference.js';
+import { bindGrantedTodoWrite, todoPending, todoResult } from './todo-reference.js';
 import type { WeixinAccess } from './weixin-access.js';
 import { WorkAttach } from './work-attach.js';
 import { authorizeWorkAction, type ActionVerdict } from './work-authorization.js';
@@ -101,13 +99,11 @@ export class WorkerActions {
     const exact = mandate && isPilotPolicy(mandate.policyVersion) && grant?.effect === 'write';
     const trigger = exact ? await repos.triggerEvents.get(mandate.ownerEvidence.triggerIds[0]!) : null;
     if (exact && !trigger) throw new ChangedWork();
-    const calendar = exact && trigger && role === 'calendar' ? calendarGrant(mandate, action, trigger) : undefined;
-    const todo = exact && trigger && role === 'tasks' ? todoGrant(mandate, action, trigger, effectiveSources(this.config!)) : undefined;
+    const calendar = exact && trigger && role === 'calendar'
+      ? bindGrantedCalendarWrite(() => this.quotedContext(trigger), trigger, mandate, action, params) : undefined;
+    const todo = exact && trigger && role === 'tasks'
+      ? bindGrantedTodoWrite(() => this.quotedContext(trigger), trigger, mandate, action, params, effectiveSources(this.config!)) : undefined;
     const fixed = calendar ?? todo;
-    const reference = fixed?.reference;
-    const bound = calendar ? bindCalendarInstruction(calendar.instruction, params, calendar.reference?.eventId)
-      : todo ? bindTodoInstruction(todo.instruction, todo.sourceId, params, todo.reference) : params;
-    if (reference) bound._sourceTarget = reference.sourceTarget;
     const check = async () => {
       const live = await this.deps.ontology(), config = this.config!;
       if (live.workspaceId !== workspaceId || live.repos !== repos || !config.enabledWorkers.includes(role)
@@ -119,10 +115,8 @@ export class WorkerActions {
       const now = await this.checkWorkOrigin(current, workspaceId);
       if (mandate && !isDeepStrictEqual(now, mandate)) throw new ChangedWork();
       if (fixed && trigger) {
-        if (fixed.instruction.timeZone !== config.timeZone || !isDeepStrictEqual(trigger, await repos.triggerEvents.get(trigger.id))
-          || (calendar?.reference && !matchesCalendarReference(calendar.reference, await this.quotedCalendar(trigger), !!calendar.instruction.evidence))
-          || (todo?.reference && !isDeepStrictEqual(todo.reference,
-            await todoReference(this.quotedContext(trigger), trigger, todo.instruction.selector)))) throw new ChangedWork();
+        if (fixed.timeZone !== config.timeZone || !isDeepStrictEqual(trigger, await repos.triggerEvents.get(trigger.id))
+          || !await fixed.verifyReference()) throw new ChangedWork();
       }
       const verdict = await this.authorizedWorkAction(current, action, request);
       if (!verdict.allowed || !isDeepStrictEqual(verdict.meeting, meeting)
@@ -132,9 +126,8 @@ export class WorkerActions {
     };
     const report = item.role === 'tasks' && isPilotPolicy(mandate?.policyVersion);
     return actOnObject({ workspaceId, role, check, run: async (_, args) => {
-      if (todo && !todo.reference) {
-        args._sourceTarget = await this.deps.registry.bind('todo', { sourceId: todo.sourceId }, 'create');
-      }
+      const target = await todo?.targetForCreate(this.deps.registry);
+      if (target) args._sourceTarget = target;
       const captureTodos = report && action === 'task_list'
         ? async (page: TodoPage) => {
           await check();
@@ -143,8 +136,8 @@ export class WorkerActions {
         } : undefined;
       const result = await this.deps.dispatch(handler, args, item, {
         check, operationId: meeting?.operationId ?? fixed?.operationId,
-        expectedVersion: meeting?.expectedVersion ?? reference?.version, previousOperationId: meeting?.previousOperationId ?? reference?.operationId,
-        defaultDuration: calendar?.instruction.defaultDuration, captureTodos,
+        expectedVersion: meeting?.expectedVersion ?? fixed?.expectedVersion, previousOperationId: meeting?.previousOperationId ?? fixed?.previousOperationId,
+        defaultDuration: calendar?.defaultDuration, captureTodos,
       }).catch(async error => {
         // An unknown tool outcome blocks the run before there is a final turn to deliver.
         // Give the original sender a durable notice without marking the work complete.
@@ -165,7 +158,7 @@ export class WorkerActions {
           || !await repos.workItems.stageTodoResult(item, todoResult(item, { operation, verification }))) throw new ChangedWork();
       }
       return result;
-    } }, action, { kind: 'work', id: item.id, version: item.revision, workspaceId }, bound);
+    } }, action, { kind: 'work', id: item.id, version: item.revision, workspaceId }, fixed?.args ?? params);
   }
 
   async checkWorkOrigin(item: WorkItemRow, workspaceId: string) {

@@ -4,7 +4,7 @@ import type { TriggerEventRow } from './repo/trigger-event.js';
 import type { ActionOperationRow, WorkItemRow } from './repo/work.js';
 import type { WorkMandate } from './repo/work-mandate.js';
 import { sourceObjectId, effectiveSources, type SourceConfiguration } from './source-config.js';
-import type { SourceTarget } from './source-registry.js';
+import type { SourceRegistry, SourceTarget } from './source-registry.js';
 import { verifiedReceiptTarget } from './source-write-proof.js';
 import { todoObservation, type TodoObservation } from './source-todo-version.js';
 import { jsonFingerprint } from './util.js';
@@ -30,7 +30,7 @@ export interface TodoReference {
 
 const uncertain = () => new Error('原待办、回执、版本或授权无法核对，请重新查询后引用最新结果。');
 
-export function todoGrant(mandate: WorkMandate, action: string, trigger: TriggerEventRow, sources: SourceConfiguration) {
+function todoGrant(mandate: WorkMandate, action: string, trigger: TriggerEventRow, sources: SourceConfiguration) {
   const { grant, sourceId, operationId } = singleWrite(mandate, action, 'todo');
   const instruction = grant.todoInstruction, reference = grant.todoReference;
   if (instruction?.action !== action || (action === 'task_create' ? !!reference : reference?.sourceTarget.sourceId !== sourceId))
@@ -42,6 +42,22 @@ export function todoGrant(mandate: WorkMandate, action: string, trigger: Trigger
     : isDeepStrictEqual(instruction, todoInstruction(action, quote, trigger.occurred_at, instruction.timeZone, trigger.source, instruction.evidence));
   if (!matches) throw uncertain();
   return { grant, instruction, reference, sourceId, operationId };
+}
+
+/** The original list establishes the object version. A create pins its target before dispatch. */
+export function bindGrantedTodoWrite(context: () => ReferenceContext, trigger: TriggerEventRow, mandate: WorkMandate,
+  action: string, params: Record<string, unknown>, sources: SourceConfiguration) {
+  const { instruction, reference, sourceId, operationId } = todoGrant(mandate, action, trigger, sources);
+  const args = bindTodoInstruction(instruction, sourceId, params, reference);
+  if (reference) args._sourceTarget = reference.sourceTarget;
+  return {
+    args, operationId, timeZone: instruction.timeZone,
+    expectedVersion: reference?.version, previousOperationId: reference?.operationId,
+    verifyReference: async () => !reference ||
+      isDeepStrictEqual(reference, await todoReference(context(), trigger, instruction.selector)),
+    targetForCreate: (registry: Pick<SourceRegistry, 'bind'>) =>
+      reference ? undefined : registry.bind('todo', { sourceId }, 'create'),
+  };
 }
 
 function todoHeading({ params }: ActionOperationRow) {
