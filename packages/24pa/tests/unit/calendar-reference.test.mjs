@@ -166,18 +166,18 @@ it('一次理解混合改期和待办，沿原日历事件与明确待办清单�
   requests.length = 0;
   const [calendarJob, todoJob] = result.value.results;
   await until(() => f.agents.has(calendarJob.workId) && f.agents.has(todoJob.workId), '两项原生运行都已启动');
-  const changed = await f.rt.work({ action:'calendar_update' }, f.agents.get(calendarJob.workId));
+  const changed = await f.rt.workerActions.run({ action:'calendar_update' }, f.agents.get(calendarJob.workId));
   expect(changed).toMatchObject({ eventId:original.write.eventId, verification:{ state:'verified' } });
   expect(changed.start).not.toBe(original.write.start);
-  const saved = await f.rt.work({ action:'task_create' }, f.agents.get(todoJob.workId));
+  const saved = await f.rt.workerActions.run({ action:'task_create' }, f.agents.get(todoJob.workId));
   expect(saved).toMatchObject({ verification:{ state:'verified' } });
   const written = await repos.operations.todoWritesForWork(todoJob.workId);
   expect(written).toHaveLength(1);
   expect(written[0].params).toMatchObject({ sourceTarget:{ sourceId:'inbox' }, summary:'核对发票' });
   const replay = await call('pa24_route', { decisions:[...batch.decisions].reverse() });
   expect(replay.value.results.map(row => row.outcome)).toEqual(['repeated', 'repeated']);
-  expect((await f.rt.work({ action:'calendar_update' }, f.agents.get(calendarJob.workId))).operationId).toBe(changed.operationId);
-  expect((await f.rt.work({ action:'task_create' }, f.agents.get(todoJob.workId))).operationId).toBe(saved.operationId);
+  expect((await f.rt.workerActions.run({ action:'calendar_update' }, f.agents.get(calendarJob.workId))).operationId).toBe(changed.operationId);
+  expect((await f.rt.workerActions.run({ action:'task_create' }, f.agents.get(todoJob.workId))).operationId).toBe(saved.operationId);
   expect(await repos.operations.todoWritesForWork(todoJob.workId)).toHaveLength(1);
   expect(requests).toEqual([]);
 
