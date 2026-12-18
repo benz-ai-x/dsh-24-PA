@@ -134,8 +134,18 @@ it('桌面只受理本人确认的两项同步和工作日晨报，重启核对�
       expect((await db.query('select id from pa24.action_operation where work_item_id=$1', [receipt.workId])).rows).toEqual([]);
       expect(await writes()).toEqual(['calendar', 'task']);
     }
+    const pendingTitle = '待核对专场';
+    const pendingText = '明天 18:00 到 18:30 安排' + pendingTitle + '并同步到飞书';
+    const steps = modelSteps('prepare');
+    steps[0].tool.input = { action: 'desktop_prepare', drafts: [{ kind: 'event', title: pendingTitle, day: 'tomorrow',
+      time: '18:00', end: '18:30', target: 'feishu', quote: pendingText }] };
+    await writeFile(scriptPath, JSON.stringify({ steps }));
+    await host.remote('session/prompt', { request: { sessionId, mode: 'queue', requestId: randomUUID(),
+      content: [{ type: 'text', text: pendingText }], clientTimeZone: 'Asia/Shanghai' } });
+    await host.remote('session/wait', { request: { sessionId, timeoutMs: 15000, maxMessages: 1 } });
     const stale = await read();
-    const unsynced = stale.items.find(row => row.title === '选题会');
+    const unsynced = stale.items.find(row => row.title === pendingTitle);
+    expect(unsynced).toMatchObject({ target: 'feishu' });
     const staleRequest = { id: unsynced.id, expectedRevision: stale.revision, requestId: randomUUID() };
     const { preview: stalePreview } = await change({ op: 'preview', ...staleRequest });
     expect(stalePreview.fingerprint).toBeTruthy();

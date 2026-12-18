@@ -337,7 +337,7 @@ async function handoff(services: DesktopHandoffServices, scope: DesktopScope, in
   }
   if (!input.requestId?.trim() || input.requestId.length > 200 || input.expectedRevision !== state.revision) throw changed();
   if (input.op === 'confirm') {
-    if (!input.confirm || !input.fingerprint) throw changed();
+    if (input.confirm !== true) throw changed();
     await services.verify();
   }
   let prepared;
