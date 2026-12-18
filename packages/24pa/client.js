@@ -1563,7 +1563,7 @@ window.__ModuleLoader__.load({
               verified: 'The saved read-only WeCom check passed.',
               fault: 'The saved WeCom check found a problem. Review the connection, then run the read-only check again.',
               stale: 'The saved WeCom check is out of date. Run a read-only check for the current configuration and account.',
-              partial: 'The saved WeCom check verified only part of the configured access.',
+              partial: 'Full WeCom access has yet to be confirmed. Review the available evidence before using this source.',
               unverified: 'The saved WeCom check could not verify access.',
               disabled: 'WeCom access was disabled when this check was recorded.',
             }[c.detail?.state];

@@ -713,6 +713,7 @@ it('英文健康报告显示企微尚未检查及只读指引，不误报故障'
 it.each([
   ['fault', 'error', 'The saved WeCom check found a problem'],
   ['stale', 'warn', 'The saved WeCom check is out of date'],
+  ['partial', 'warn', 'Full WeCom access has yet to be confirmed'],
   ['verified', 'ok', 'The saved read-only WeCom check passed'],
 ])('英文健康报告保留重开后的企微证据状态 %s', async (state, capabilityState, message) => {
   language = 'en';
