@@ -2,29 +2,26 @@ import type { PaConfig } from './config.js';
 import type { PaDb } from './db.js';
 import type { DesktopConversation } from './desktop-conversation.js';
 import { goalProofs } from './desktop-goal-proof.js';
-import { desktopHandoff, type DesktopHandoffServices } from './desktop-handoff.js';
-import { desktopBind, type DesktopScope, type DesktopState } from './desktop-journal.js';
-import { desktopAction, desktopOwnerInput, desktopRole, desktopWorkId, type DesktopApproval } from './desktop-work.js';
+import { admitDesktopWork, desktopHandoff, type DesktopHandoffServices } from './desktop-handoff.js';
+import type { DesktopState } from './desktop-journal.js';
 import type { AgentResolution, DshAgent } from './host.js';
 import type { KeyedQueue } from './keyed-queue.js';
 import { morningVoice, type MorningServices } from './morning-brief.js';
 import { morningPreview } from './morning-preview.js';
 import { checkLedger } from './ontology.js';
-import { draftDefaults } from './preferences.js';
+import { desktopDraftPreferences } from './preferences.js';
 import { ProjectConversation, reviewProject } from './project-conversation.js';
-import { projectMeeting } from './project-meeting.js';
+import { admitProjectMeeting, projectMeeting } from './project-meeting.js';
 import { readProjectTasks } from './project-tasks.js';
-import { projectMeetingWorkId } from './project-meeting-worker.js';
 import type { Repos } from './repo.js';
+import type { WorkItemRepo } from './repo/work.js';
 import type { HealthIdentity } from './repo/health.js';
 import type { RuntimeRole } from './roles.js';
 import type { DelegationArgs } from './routing-tools.js';
-import { effectiveSources } from './source-config.js';
 import type { SourceRegistry } from './source-registry.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
-import { hash } from './util.js';
 import type { WecomChannels } from './wecom-channels.js';
-import { WecomIndependentRead, wecomReadStatus } from './wecom-independent-read.js';
+import { WecomIndependentRead, wecomReadContext, wecomReadStatus } from './wecom-independent-read.js';
 import type { WorkItemLifecycle } from './work-item-lifecycle.js';
 import { captureDesktopMessage, type WorkOwnerInput } from './work-owner-input.js';
 import type { WorkspaceExecution } from './workspace-execution.js';
@@ -76,6 +73,12 @@ interface Dependencies {
   wecomPath(): string;
   wecom: Pick<WecomChannels, 'wecomOwnerUserid' | 'wecomRun'>;
   observeWecomIdentity(identity: HealthIdentity): Promise<void>;
+}
+
+export interface OwnerWorkAdmission {
+  prepare(request: { id: string; worker: string; title: string; instruction: string }, proof: WorkOwnerInput):
+    Promise<{ row: Parameters<WorkItemRepo['insert']>[0]; active(): void }>;
+  admit: WorkItemLifecycle['admit'];
 }
 
 type Input = Record<string, unknown>;
@@ -136,11 +139,20 @@ export class OwnerWorkspace {
     }));
   }
 
+  private localWork(sessionId: string, verify: ReturnType<OwnerWorkspace['ownerScope']>['verify']): OwnerWorkAdmission {
+    return {
+      prepare: async ({ id, worker, ...request }, proof) => {
+        const resolved = await verify();
+        const { title, instruction, ownerInput } = await this.deps.prepare({ ...request, worker }, resolved.agent, proof);
+        return { active: resolved.active, row: { id, title, instruction, role: worker, owner_input: ownerInput,
+          origin: 'local', parent_session_id: sessionId, child_session_id: id, delivery: 'local:' + sessionId, status: 'queued' } };
+      },
+      admit: create => this.deps.admit(create),
+    };
+  }
+
   private wecomContext(state: ConnectedOwner) {
-    const { config, sessionId, workspaceId, repos } = state;
-    const { timeZone } = config;
-    return { health: repos.health, sessionId, timeZone, sources: effectiveSources(config).entries,
-      version: hash(JSON.stringify([workspaceId, sessionId, timeZone, this.deps.wecomPath()])) };
+    return wecomReadContext(state.config, state.repos.health, state.workspaceId, state.sessionId, this.deps.wecomPath());
   }
 
   wecomStatus() {
@@ -156,12 +168,7 @@ export class OwnerWorkspace {
       const { config, binding, sessionId, workspaceId, db, repos } = state;
       const authority = () => taskPlanFingerprint([this.deps.authority(), this.deps.sourceVersion(), this.deps.connectionVersion()]);
       const admission = this.ownerScope(state, agent, authority, desktopChanged);
-      const sources = effectiveSources(config);
-      const destinations = config.mode === 'feishu' ? sources.entries
-        .filter(row => row.enabled && row.access === 'readwrite')
-        .map(({ id, name, domain, platform }) => ({ id, name, domain, platform })) : [];
-      const scope = { workspaceId, sessionId, db, ...admission, destinations, meetingDurationMinutes: sources.meetingDurationMinutes,
-        defaults: draftDefaults(config.preferences, sources), notify: config.preferences?.notify ?? 'none' as const,
+      const scope = { workspaceId, sessionId, db, ...admission, ...desktopDraftPreferences(config),
         planSessionId: state.accessSessionId ?? undefined };
       const proofsFor = (draft: DesktopState) => goalProofs(repos.health, scope, draft.items, {
         sample: this.deps.connectionVersion(), voice: morningVoice(config.tts, this.deps.morning.voiceCredential()).fingerprint,
@@ -200,7 +207,11 @@ export class OwnerWorkspace {
             typeof expectedRevision !== 'number') throw new Error('请刷新后核对要办理的事项。');
         return desktopHandoff({
           config, repos, sanitizeDiagnostic: this.deps.sanitize, sourceRegistry: this.deps.registry, taskPlans: this.deps.plans,
-          verify: admission.verify, admit: approval => this.admitDesktop(state, scope, admission.verify, approval),
+          verify: admission.verify, admit: approval => admitDesktopWork(scope, {
+            repos, registry: this.deps.registry, authority: () => this.deps.authority(),
+            allowed: role => this.deps.current().config?.enabledWorkers.includes(role) === true,
+            work: this.localWork(sessionId, admission.verify),
+          }, approval),
         }, scope, { op, id, workspaceBinding: binding, requestId, expectedRevision,
           locale: input.locale === 'en' ? 'en' : 'zh', fingerprint: typeof fingerprint === 'string' ? fingerprint : undefined, confirm: confirm === true });
       }
@@ -243,48 +254,10 @@ export class OwnerWorkspace {
         enabled: config.enabledWorkers.includes('calendar'),
         ownerInput: agent ? () => this.deps.ownerInput(agent) : undefined,
         review: id => reviewProject(this.projectContext(state), id),
-        admit: async (row, proof, commit) => {
-          const resolved = await scope.verify();
-          const id = projectMeetingWorkId(row.confirmationId);
-          const { title, instruction, ownerInput } = await this.deps.prepare({
-            worker: 'calendar', title: '项目讨论日程',
-            instruction: '本人已确认这次项目讨论。仅调用一次 pa24_work，参数为 ' + JSON.stringify({ action: row.instruction.action })
-              + '。系统已固定日历和参数，不要另选来源、邀请他人或创建其他日程。按真实回执分别报告平台接收和回读结果。'
-          }, resolved.agent, proof);
-          return this.deps.admit(() => db.withTransaction(async tx => {
-            resolved.active();
-            await commit(tx);
-            return repos.workItems.insert({ id, title, instruction, role: 'calendar', owner_input: ownerInput,
-              origin: 'local', parent_session_id: sessionId, child_session_id: id, delivery: 'local:' + sessionId,
-              status: 'queued' }, tx);
-          }));
-        },
+        admit: (row, proof, commit) => admitProjectMeeting(db, repos.workItems, this.localWork(sessionId, scope.verify), row, proof, commit),
       }, input);
       scope.active();
       return agent ? result : { ...result, workspaceBinding: binding };
-    });
-  }
-
-  private async admitDesktop(state: ConnectedOwner, scope: DesktopScope,
-    verify: ReturnType<OwnerWorkspace['ownerScope']>['verify'], approval: DesktopApproval) {
-    const resolved = await verify();
-    const role = desktopRole(approval), id = desktopWorkId(approval), { repos } = state;
-    const proof = desktopOwnerInput(approval, this.deps.authority());
-    const { title, instruction } = await this.deps.prepare({
-      worker: role, title: role === 'tasks' ? '同步待办' : '同步日程',
-      instruction: '仅调用一次 pa24_work，参数为 ' + JSON.stringify({ action: desktopAction(approval) })
-        + '。本人已确认唯一对象和来源，不得添加参数、另行委派或邀请他人。根据真实回执报告平台受理与回读结果。',
-    }, resolved.agent, proof);
-    return this.deps.admit(async () => {
-      await desktopBind(scope, { expectedRevision: approval.revision, requestId: approval.requestId, id: approval.itemId, workId: id },
-        async tx => {
-          resolved.active();
-          if (!this.deps.registry.isOriginalConnection(approval.target) || proof.authority !== this.deps.authority()
-              || !this.deps.current().config?.enabledWorkers.includes(role)) throw new Error('来源或工作区授权已变化，请重新确认。');
-          await repos.workItems.insert({ id, title, instruction, role, owner_input: proof, origin: 'local',
-            parent_session_id: scope.sessionId, child_session_id: id, delivery: 'local:' + scope.sessionId, status: 'queued' }, tx);
-        });
-      return (await repos.workItems.get(id))!;
     });
   }
 }

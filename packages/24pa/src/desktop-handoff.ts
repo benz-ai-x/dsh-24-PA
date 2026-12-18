@@ -1,4 +1,5 @@
 import type { PaConfig } from './config.js';
+import type { OwnerWorkAdmission } from './owner-workspace.js';
 import type { Repos, WorkItemRow } from './repo.js';
 import type { SourceRegistry } from './source-registry.js';
 import type { TaskPlanService } from './task-plan-service.js';
@@ -9,7 +10,8 @@ import { listMorningPlans } from './task-plan.js';
 import { preconfirmedScope } from './preconfirmed-receipts.js';
 import { effectiveSources, selectSource } from './source-config.js';
 import { planAuthorizationFingerprint, taskPlanFingerprint } from './task-plan-access.js';
-import { checkDesktopDependencies, checkMorningSources, DesktopActionError, desktopOperationId, desktopProof, desktopTiming, type DesktopApproval } from './desktop-work.js';
+import { checkDesktopDependencies, checkMorningSources, desktopAction, DesktopActionError, desktopOperationId,
+  desktopOwnerInput, desktopProof, desktopRole, desktopTiming, desktopWorkId, type DesktopApproval } from './desktop-work.js';
 
 export interface DesktopHandoffServices {
   config: PaConfig;
@@ -19,6 +21,33 @@ export interface DesktopHandoffServices {
   sanitizeDiagnostic(value: string): string;
   verify(): Promise<unknown>;
   admit(approval: DesktopApproval): Promise<WorkItemRow>;
+}
+
+/** The approval and the queued write are committed together by the original desk. */
+export async function admitDesktopWork(scope: DesktopScope, services: {
+  repos: Repos<'workItems'>;
+  registry: Pick<SourceRegistry, 'isOriginalConnection'>;
+  authority(): string;
+  allowed(role: string): boolean;
+  work: OwnerWorkAdmission;
+}, approval: DesktopApproval) {
+  const role = desktopRole(approval), id = desktopWorkId(approval), { repos } = services;
+  const proof = desktopOwnerInput(approval, services.authority());
+  const prepared = await services.work.prepare({
+    id, worker: role, title: role === 'tasks' ? '同步待办' : '同步日程',
+    instruction: '仅调用一次 pa24_work，参数为 ' + JSON.stringify({ action: desktopAction(approval) })
+      + '。本人已确认唯一对象和来源，不得添加参数、另行委派或邀请他人。根据真实回执报告平台受理与回读结果。',
+  }, proof);
+  return services.work.admit(async () => {
+    await desktopBind(scope, { expectedRevision: approval.revision, requestId: approval.requestId, id: approval.itemId, workId: id },
+      async tx => {
+        prepared.active();
+        if (!services.registry.isOriginalConnection(approval.target) || proof.authority !== services.authority() ||
+            !services.allowed(role)) throw new Error('来源或工作区授权已变化，请重新确认。');
+        await repos.workItems.insert(prepared.row, tx);
+      });
+    return (await repos.workItems.get(id))!;
+  });
 }
 
 export interface DesktopHandoffInput {

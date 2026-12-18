@@ -7,7 +7,7 @@ import { desktopRead } from './desktop-journal.js';
 import type { DesktopContext } from './desktop-conversation.js';
 import type { HealthRepo, HealthIdentityRow } from './repo/health.js';
 import { checkLedger } from './ontology.js';
-import { sourceIdentityKey, sourceScopeFingerprint, type SourceDomain, type SourceRegistration } from './source-config.js';
+import { effectiveSources, sourceIdentityKey, sourceScopeFingerprint, type SourceDomain, type SourceRegistration } from './source-config.js';
 import type { SourceIdentity, SourceTarget } from './source-registry.js';
 import { SourceCalendarReader } from './source-calendar-reader.js';
 import { SourceTodoReader } from './source-todo-reader.js';
@@ -59,6 +59,13 @@ const scopeKey = (scope: Scope) => digest(JSON.stringify([scope.workspaceId, sco
 const evidence = async (repo: HealthRepo) => await repo.monitor(recordKey) as RecordOfCheck | null;
 const sourceVersion = (sources: SourceRegistration[], service: Service) => digest(JSON.stringify(
   sources.filter(s => s.domain === service && s.platform === 'wecom').map(s => [sourceScopeFingerprint(s), s.filter])));
+
+export function wecomReadContext(config: Parameters<typeof effectiveSources>[0] & { timeZone: string },
+  health: HealthRepo, workspaceId: string, sessionId: string, cliPath: string) {
+  const { timeZone } = config;
+  return { health, sessionId, timeZone, sources: effectiveSources(config).entries,
+    version: digest(JSON.stringify([workspaceId, sessionId, timeZone, cliPath])) };
+}
 
 /** Saved evidence is suitable for the desktop's progress view. It never grants a read. */
 export async function wecomReadStatus(context?: Pick<Scope,'health'|'version'|'sessionId'|'timeZone'|'sources'>, includeDetails = false): Promise<Snapshot> {

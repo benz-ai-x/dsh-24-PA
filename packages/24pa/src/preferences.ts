@@ -1,4 +1,5 @@
-import type { SourceConfiguration, SourcePlatform } from './source-config.js';
+import type { PaConfig } from './config.js';
+import { effectiveSources, type SourceConfiguration, type SourcePlatform } from './source-config.js';
 
 export interface Preferences {
   name: string;
@@ -69,4 +70,13 @@ export function draftDefaults(prefs: Preferences, sources: SourceConfiguration) 
     return target ? { platform: target.platform, id: target.id } : undefined;
   };
   return { calendar: destination('calendar'), todo: destination('todo'), reminderMinutes: prefs.reminderMinutes };
+}
+
+/** The draft editor sees only enabled writable locations and the owner's saved defaults. */
+export function desktopDraftPreferences(config: Parameters<typeof effectiveSources>[0] & Pick<PaConfig, 'mode' | 'preferences'>) {
+  const sources = effectiveSources(config);
+  const destinations = config.mode === 'feishu' ? sources.entries.filter(row => row.enabled && row.access === 'readwrite')
+    .map(({ id, name, domain, platform }) => ({ id, name, domain, platform })) : [];
+  return { destinations, meetingDurationMinutes: sources.meetingDurationMinutes,
+    defaults: draftDefaults(config.preferences, sources), notify: config.preferences?.notify ?? 'none' as const };
 }
