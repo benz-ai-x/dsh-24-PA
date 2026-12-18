@@ -9,7 +9,7 @@ export const reads = Object.keys(readPlatforms) as (keyof typeof readPlatforms)[
 export const channels = ['wecom', 'feishu', 'weixin'] as const;
 const domains = ['calendar', 'todo'] as const;
 const kinds = ['weekly', 'morning', 'daily', 'review'] as const;
-const intents = ['prepare', 'application', 'status', 'other', 'clarify', 'cancel'] as const;
+const intents = ['prepare', 'application', 'status', 'other', 'clarify', 'cancel', 'confirm_preview'] as const;
 const desktopIntents = [...intents, 'draft', 'adjust', 'choose', 'extract', 'undo', 'redo'] as const;
 const exclusions = [...accounts, ...reads, 'feishu-docs', 'wecom-docs'] as const;
 type Channel = typeof channels[number];
@@ -30,7 +30,7 @@ intent 必填，取值 ${(desktop ? desktopIntents : intents).join('/')}。其�
 - application 是创建可复用的个人报告或定制 Skill，包括周报和自选资料的晨报。entry 为 application 时支持生成个人版。普通内置晨报准备仍属 prepare。个人报告只支持日程、待办，未说明资料的通用报告可以建议这两项，不得替换其他主题或擅自扩大范围。报告输入不放入 reads 或 queries。application 的排除项只放在每份报告内。
 - reports 为分别提取的报告数组。每份对象必填 kind（${kinds.join('/')}）和 period（day/week，指资料时段）。同 kind 多份无法区分时澄清。primary 用 kind 指明本次要编辑的报告。提到另一份报告的去向不改变当前报告；先后顺序无关。仅保留未取消的报告。内置晨报只能是 morning、day，资料固定，不指定 sources。
 - 每份报告独立可选 sources 和 excludedSources（数组，calendar/todo）、delivery（unspecified 未说、none 只留工作区或拒绝外发、${channels.join('/')} 发给本人）、excludedChannels（渠道数组）、format（text 文字、voice 飞书文字加语音、listen 只试听后发文字）、repeat（weekly/weekdays/daily 或 null）、weekdays（仅 weekly 时给出，周一到周日为 1 到 7）、time（24 小时 HH:mm 或 null）、timeZone（明确指定的 IANA 时区或 null）。分清资料、收件、试用和通知偏好，其他报告或独立提醒的属性不相互继承。
-- language 取 zh 或 en。有 previous 才可根据本轮修改输出完整修订后的准备范围并置 revision 为 true。未提及的原要求保持。另起需求不要继承。任何确认均不在输出协议中。`;
+- language 取 zh 或 en。有 previous 才可根据本轮修改输出完整修订后的准备范围并置 revision 为 true。未提及的原要求保持。另起需求不要继承。有 previous 且本轮只是同意原预览时，用 confirm_preview，只给 intent 和 language。转述、条件、否定和改口不表示同意。此字段只建议重新展示原预览，实际同意由本人点击保存。`;
 
 export const requirementPrompt = promptFor(true);
 const invalid = () => new Error('未能核对需求范围。请补充说明，或从「查看与调整」手动办理。');
@@ -160,6 +160,7 @@ export function parseRequirement(raw: string, desktop = true) {
   const fields = desktop ? ['drafts','references','change','negated','replaces'] : [];
   const r = object(value, ['intent','language','accounts','reads','queries','deferred','excluded','reports','primary','revision','clarification','mixed',...fields]);
   const intent = choice(r.intent, desktop ? desktopIntents : intents);
+  if (intent === 'confirm_preview' && Object.keys(r).some(key => !['intent', 'language'].includes(key))) throw invalid();
   const language = choice(r.language === undefined ? 'zh' : r.language, ['zh','en']);
   const selected = list(r.accounts, accounts), deferred = list(r.deferred, accounts);
   const services = list(r.reads, reads), queries = list(r.queries, domains);

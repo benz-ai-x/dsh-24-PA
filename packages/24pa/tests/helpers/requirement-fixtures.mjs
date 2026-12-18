@@ -167,6 +167,9 @@ for (const [quote, selector] of [
 ]) record({intent:'choose', references:[{quote,kind:'event',...selector}]},quote);
 
 export function requirementFixture({ text, previous, choosing }) {
+  if (previous && ['确认并准备', '按这个来'].includes(text)) return { intent:'confirm_preview' };
+  if (previous && text === 'Go ahead with what is shown.') return { intent:'confirm_preview', language:'en' };
+
   if (text === '飞书和企业微信' && choosing) return structuredClone(pair);
   if (text === '把工作日晨报改到九点' && previous === journey.prepare[0])
     return morning({ ...weekdays, time:'09:00' }, { accounts:['feishu','wecom'], mixed:true, revision:true });
