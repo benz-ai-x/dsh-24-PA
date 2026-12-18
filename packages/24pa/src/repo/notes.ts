@@ -3,7 +3,6 @@
 import { updateAssignments } from './update-assignments.js';
 import type { PaDb, PaQueryer } from '../db.js';
 import type { ActionOperationRow } from './work.js';
-import type { PublicationMatcher, PublicationRequest } from '../note-publication.js';
 import { hash } from '../util.js';
 import type { MaterialDraft, MaterialSource } from '../material-draft.js';
 import { qwenEditsFor, qwenMaterialType, type QwenAccess, type QwenReadObservation } from '../qwen-read-evidence.js';
@@ -14,6 +13,15 @@ export interface NoteMaterialRow {
 }
 interface QwenImportClaim { id: string; previewHash: string }
 interface QwenImportRow { preview_hash: string; state: 'claimed' | 'closed' | 'saved'; note_id: string | null }
+export interface PublicationRequest {
+  noteId: string;
+  workItemId: string;
+  contentKey: string;
+  legacyParamsKey: string;
+  republish: boolean;
+  materialRevision?: number;
+  recognitionDigest?: string;
+}
 export interface NoteActionLink {
   note_id: string; candidate_id: string; operation_id: string; version_id: string;
   parameters: Record<string, unknown>; authorization_record: Record<string, unknown>; created_at: Date;
@@ -99,6 +107,17 @@ export interface ReviewDecisionRow {
   decided_at: Date;
   doc_sync_status: 'pending' | 'synced' | 'failed' | string;
   doc_sync_error: string | null;
+}
+
+export interface PublicationLedger {
+  versions: { version: number; revision?: number }[];
+  creations: { version: number }[];
+  readVersion(version: number): Promise<NoteVersionRow | null>;
+}
+interface PublicationMatch { id: string; matched?: ActionOperationRow }
+export interface PublicationMatcher {
+  postgres(input: PublicationRequest, attempts: ActionOperationRow[]): PublicationMatch;
+  sqlite(input: PublicationRequest, attempts: ActionOperationRow[], ledger: PublicationLedger): Promise<PublicationMatch>;
 }
 
 export class NoteRepo {

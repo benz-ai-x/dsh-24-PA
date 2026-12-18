@@ -1,17 +1,8 @@
 import type { ActionOperationRow, NoteVersionRow, Repos } from './repo.js';
+import type { PublicationLedger, PublicationMatcher, PublicationRequest } from './repo/notes.js';
 import { newReviewToken, reviewCard, REVIEW_TOKEN_TTL_MS } from './handwriting.js';
 import { noteDerivedContent } from './note-derivation.js';
 import { hash } from './util.js';
-
-export interface PublicationRequest {
-  noteId: string;
-  workItemId: string;
-  contentKey: string;
-  legacyParamsKey: string;
-  republish: boolean;
-  materialRevision?: number;
-  recognitionDigest?: string;
-}
 
 // Old records may lack a link. Every link that is present has to agree
 // before we use it in a card, a recovery result or another receipt.
@@ -116,11 +107,7 @@ function matchPostgresPublication(input: PublicationRequest, attempts: ActionOpe
 /** Older operations encoded the raw recognition and candidate number in the
  * key. The intermediate format knew the content but had no draft revision.
  * Resolve both under the same lock as reservation of a new candidate. */
-async function matchSqlitePublication(input: PublicationRequest, attempts: ActionOperationRow[], ledger: {
-  versions: { version: number; revision?: number }[];
-  creations: { version: number }[];
-  readVersion: (version: number) => Promise<NoteVersionRow | null>;
-}) {
+async function matchSqlitePublication(input: PublicationRequest, attempts: ActionOperationRow[], ledger: PublicationLedger) {
   const { base, legacyKey } = publicationKeys(input);
   const revision = input.materialRevision;
   const { versions, creations, readVersion } = ledger;
@@ -184,8 +171,7 @@ async function matchSqlitePublication(input: PublicationRequest, attempts: Actio
 
 /** Decide the existing receipt and identity under the repository's lock.
  * This policy reads only from the publication ledger supplied by the transaction. */
-export const publicationMatcher = { postgres: matchPostgresPublication, sqlite: matchSqlitePublication };
-export type PublicationMatcher = typeof publicationMatcher;
+export const publicationMatcher: PublicationMatcher = { postgres: matchPostgresPublication, sqlite: matchSqlitePublication };
 
 /** Called after current-version and remote checks. On SQLite token issuance
  * and the outbox row share a short transaction, with no network I/O. */
