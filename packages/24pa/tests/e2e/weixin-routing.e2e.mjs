@@ -391,7 +391,7 @@ it('同名两项按微信接单回执顺序澄清，选定后只追问该项；�
 });
 
 it('微信已接纳列表但未返回原生号时，按本人明确写出的交办编号核对唯一原列表改期', async () => {
-  const { opened, wx, rows, count, accept, delivery, received, replay, checkTarget, platform, writes, wait } = await scenario();
+  const { opened, wx, rows, count, target, accept, delivery, received, replay, checkTarget, platform, writes, wait } = await scenario();
   wx.state.modeFor = msg => msg.item_list[0].text_item.text.includes(original.summary) ? 'no-id' : 'native';
   const query = await accept(wx.input(list));
   const listed = await delivery(query.inbox.event_id, query.work.id);
@@ -399,6 +399,18 @@ it('微信已接纳列表但未返回原生号时，按本人明确写出的交�
   expect(JSON.parse(listed.acceptance).basis).toBe('explicit_zero');
   wx.state.modeFor = undefined;
   const instruction = `交办编号 ${query.work.id}，${move}`;
+  await writeFile(opened.scriptPath, JSON.stringify({ ...script,
+    numberedReply: [{ includes: instruction, kind: 'supplement', delayMs: 60000 }],
+  }));
+  const timeoutInput = wx.input(instruction);
+  const timedOut = await until(() => rows(`select * from pa24_inbox where source='weixin' and binding_generation=?
+    and json_extract(payload,'$.nativeId')=? and status='rejected'`, target.generation, timeoutInput.message_id)[0],
+  '超时的编号分类', opened.host, 240);
+  expect(JSON.parse(timedOut.payload).numberedIntent).toMatchObject({ workId: query.work.id, state: 'unconfirmed' });
+  expect(await writes()).toEqual([]);
+  await replay(timeoutInput);
+  expect(opened.llm.log.filter(row => row.numberedReply)).toHaveLength(1);
+
   await writeFile(opened.scriptPath, JSON.stringify({ ...script,
     numberedReply: [{ includes: instruction, kind: 'ordinary' }],
     leadTools: [{ includes: instruction, tool: route(instruction, 'task_update') }],
@@ -411,7 +423,7 @@ it('微信已接纳列表但未返回原生号时，按本人明确写出的交�
   await wait(() => opened.llm.log.find(row => row.toolResults.some(result => result.includes('未核验为该交办的补充'))), '普通话题无法沿编号授权待办改期');
   expect(await writes()).toEqual([]);
   await replay(ignoredInput);
-  expect(opened.llm.log.filter(row => row.numberedReply)).toHaveLength(1);
+  expect(opened.llm.log.filter(row => row.numberedReply)).toHaveLength(2);
 
   await writeFile(opened.scriptPath, JSON.stringify({ ...script,
     leadTools: [{ includes: instruction, tool: route(instruction, 'task_update') }],
@@ -427,7 +439,7 @@ it('微信已接纳列表但未返回原生号时，按本人明确写出的交�
     .toEqual([{ reason_code: 'owner_number', work_item_id: query.work.id }]);
   expect(await platform()).toEqual([original, { ...original, due: { is_all_day: true, timestamp: String(Date.parse(DAY)) } }]);
   expect((await writes()).map(call => call.args[2])).toEqual(['patch']);
-  expect(opened.llm.log.filter(row => row.numberedReply).map(row => row.tools)).toEqual([[], []]);
+  expect(opened.llm.log.filter(row => row.numberedReply).map(row => row.tools)).toEqual([[], [], []]);
 });
 
 it('微信退出试点后，已接的引用改期按原交办和原代次收尾，新消息只走普通会话', async () => {

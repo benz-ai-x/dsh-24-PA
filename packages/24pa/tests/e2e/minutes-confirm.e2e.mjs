@@ -80,6 +80,13 @@ it('真实宿主交给官方提问，先显示正文，拒绝和无应答端不�
   const materialCount = () => count('note_material');
   let page;
   if (process.env.PA24_E2E_PLAYWRIGHT) {
+    // The browser may adopt a blank Session under the default preset (#297).
+    // Open the original 24PA conversation with a harmless settled turn first.
+    const ready = '原24私助会话已准备。';
+    await writeFile(scriptPath, JSON.stringify({ steps: [{ text: ready }] }));
+    await host.remote('session/prompt', { request: { sessionId, requestId: randomUUID(), mode: 'queue',
+      clientTimeZone: 'Asia/Shanghai', content: [{ type: 'text', text: '打开本地会话' }] } });
+    await host.waitUntil(() => llm.log.some(row => row.step?.text === ready), { timeoutMs: 15000, label: ready });
     const { chromium } = await import(pathToFileURL(process.env.PA24_E2E_PLAYWRIGHT).href);
     const browser = await chromium.launch({ headless: true });
     cleanup.push(() => browser.close());
@@ -89,8 +96,26 @@ it('真实宿主交给官方提问，先显示正文，拒绝和无应答端不�
     const session = page.locator(`[data-row-key="session:${sessionId}"]`);
     const workspaceRow = page.getByRole('treeitem').first();
     await workspaceRow.waitFor();
+    const modal = page.getByRole('dialog').first();
+    const mask = page.locator('[role="presentation"] > [aria-hidden="true"][class$="_mask"]').first();
+    await Promise.race([modal.waitFor({ timeout: 2500 }).catch(() => {}), mask.waitFor({ timeout: 2500 }).catch(() => {})]);
+    for (let step = 0; step < 3; step++) {
+      const preview = page.getByText('Preview Notice', { exact: true });
+      const proceed = page.getByRole('button', { name: 'Continue', exact: true });
+      const dismiss = modal.getByRole('button', { name: /Later|Skip|Close|Not now|稍后|跳过|关闭/u }).first();
+      if (await preview.isVisible() && await proceed.isVisible()) {
+        if (await proceed.isEnabled()) await proceed.click();
+        await preview.waitFor({ state: 'hidden' });
+      } else if (await dismiss.isVisible()) await dismiss.click();
+      else if (await mask.isVisible()) await mask.click({ position: { x: 2, y: 2 } }).catch(() => {});
+      else break;
+    }
     if (!await session.isVisible()) await workspaceRow.click();
-    await session.click();
+    if (await session.getAttribute('aria-selected') !== 'true') await session.click({ timeout: 6000 }).catch(async error => {
+      const state = await page.locator('body').innerText();
+      throw new Error(state.slice(-4000) + '\n' + String(error));
+    });
+    await page.getByText(ready, { exact: true }).waitFor();
   }
   const decisions = page ? ['reject', 'approve'] : ['reject', 'unavailable', 'approve'];
   for (const [index, decision] of decisions.entries()) {
@@ -101,7 +126,11 @@ it('真实宿主交给官方提问，先显示正文，拒绝和无应答端不�
       clientTimeZone: 'Asia/Shanghai', content: [{ type: 'text', text: instruction }] } });
     if (page) {
       const card = page.locator('[data-question-key]').filter({ hasText: '保存以下听记为本地草稿？' });
-      await card.waitFor({ timeout: 30000 });
+      await card.waitFor({ timeout: 15000 }).catch(async error => {
+        const state = (await page.locator('body').innerText()).slice(-3500);
+        const trace = llm.log.slice(start).map(({ toolResults, step }) => ({ toolResults, step }));
+        throw new Error(state + '\n' + JSON.stringify(trace) + '\n' + String(error));
+      });
       expect(await card.locator('pre').innerText()).toContain(content);
       expect(await card.locator('script').count()).toBe(0);
       expect(materialCount()).toBe(0);

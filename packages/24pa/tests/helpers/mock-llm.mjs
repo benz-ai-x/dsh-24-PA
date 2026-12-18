@@ -120,7 +120,7 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
       if (ownerDecision) {
         const { message } = JSON.parse(lastUserText);
         const matched = (script[ownerDecision] ?? []).find(entry => message.includes(entry.includes));
-        return { value: { text: JSON.stringify({ quote: message,
+        return { value: { delayMs: matched?.delayMs, text: JSON.stringify({ quote: message,
           ...(ownerDecision === 'minutesSave' ? { save: matched?.save === true } : { kind: matched?.kind ?? 'ordinary' }),
         }) } };
       }
@@ -243,6 +243,13 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
     const turn = requests.length;
     // A test may derive the outgoing model text from the tool result in this exact request.
     if (!extraction) await beforeReply?.(body, step);
+    if (step.delayMs) {
+      await new Promise(resolveDelay => {
+        const timer = setTimeout(resolveDelay, step.delayMs);
+        res.once('close', () => { clearTimeout(timer); resolveDelay(); });
+      });
+      if (res.destroyed) return;
+    }
     if (step.httpError) {
       res.writeHead(step.httpError.status, { 'content-type': 'application/json', 'retry-after': '0.01' });
       res.end(JSON.stringify({ error: { type: step.httpError.type, message: step.httpError.message ?? '隔离模型暂时拒绝请求' } }));

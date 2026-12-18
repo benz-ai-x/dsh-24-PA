@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { PaRuntime } from '../../lib/runtime.js';
+import { WeixinEntry } from '../../lib/weixin-entry.js';
 import { inspectWeixinInput, readWeixinSession } from '../../lib/weixin-session.js';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { createRepos } from '../../lib/repo.js';
@@ -24,7 +25,9 @@ for (const [scenario, adopted, status, outbox, generation, expected] of [
     repos: { triggerEvents: { byOrigin: async () => null }, inbox: { listAdmitted: async () => [row], get: async () => row, mark },
       weixin: { get: async () => ({ workspace_id: 'workspace-id', account_id: identity.accountId, owner_id: identity.ownerId, session_id: identity.sessionId, generation: identity.generation }) },
       workerRuns: { ownerInputResults: async () => [{ adopted, status, outbox_key: outbox, scope: { workspaceId: 'workspace-id', parentSessionId: 'original-local-entry', ownerInput: { kind: 'weixin', sourceId: 'input-b', remoteIdentity: { ...identity, generation } } } }] } } };
-  await PaRuntime.prototype.reconcileWeixinInputs.call(runtime);
+  const entry = new WeixinEntry({ context: () => ({ repos: runtime.repos, workspace: runtime.workspace, workspaceId: runtime.backupWorkspaceId }),
+    gate: runtime.gate, host: () => runtime.ctx, access: () => runtime.weixin, inbox: runtime.inboxLifecycle });
+  await entry.reconcile();
   expect(complete).toHaveBeenCalledTimes(expected ? 1 : 0); expect(enqueue).not.toHaveBeenCalled(); expect(close).toHaveBeenCalledOnce();
   if (!expected) expect(mark).toHaveBeenCalledWith('input-b', expect.objectContaining({ status: 'admitted' }));
 });
@@ -77,10 +80,10 @@ it.each([false, true])('微信补充已采用后中断，仅凭原运行及投�
     const scope = { workspaceId, parentSessionId: target.sessionId, childSessionId: 'child', input: 'followup',
       ownerInput: { kind: 'weixin', sourceId: original.origin_event_id, remoteIdentity: target } };
     await db.query("insert into pa24.worker_run_input (execution_id,run_id,scope,instruction,status,native_message_id) values ('exec','run',$1,'核对','adopted','native')", [scope]);
-    const runtime = { backupWorkspaceId: workspaceId, workspace: { statePath: LEDGER.workspacePath }, repos, gate: (_key, work) => work(),
-      inboxLifecycle: new InboxLifecycle({ repo: () => repos.inbox }) };
+    const entry = new WeixinEntry({ context: () => ({ workspaceId, workspace: { statePath: LEDGER.workspacePath }, repos }),
+      gate: (_key, work) => work(), inbox: new InboxLifecycle({ repo: () => repos.inbox }) });
     const reconcile = async () => {
-      await PaRuntime.prototype.reconcileWeixinInputs.call(runtime);
+      await entry.reconcile();
       return (await repos.inbox.get(eventId)).status;
     };
     expect(await reconcile()).toBe('admitted');
