@@ -136,9 +136,9 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
             if (query) return respond({ ok: true, value: await query(runtime, payload) });
             if (endpoint === E.weixin) return respond({ ok: true, value: await runtime.weixinDesktop(payload) });
             if (endpoint === E.applicationSample) return respond({ ok: true, value: await runtime.applicationSample(payload, request.signal) });
-            if (endpoint === E.installation) return respond({ ok: true, value: await runtime.installation(payload.workspaceBinding) });
+            if (endpoint === E.installation) return respond({ ok: true, value: await runtime.installationStatus.read(payload.workspaceBinding) });
             if (endpoint === E.applications) return respond({ ok: true, value: await runtime.applicationLinks(payload.workspaceBinding) });
-            if (endpoint === E.healthSnapshot) return respond({ ok: true, value: await runtime.healthSnapshot(payload.workspaceBinding) });
+            if (endpoint === E.healthSnapshot) return respond({ ok: true, value: await runtime.maintenanceHealth.snapshot(payload.workspaceBinding) });
             if (endpoint === E.healthTestPreview) return respond({ ok: true, value: await runtime.connectionTest(payload, 'preview') });
             if (endpoint === E.configEvidence) return respond({ ok: true, value: await runtime.configurationEvidence(payload.workspaceBinding) });
             if (endpoint === E.configImpact) return respond({ ok: true, value: await runtime.configurationImpact((payload.config ?? {}) as Record<string, unknown>, (payload.secretKeys ?? []) as string[], requiredBinding(payload)) });
@@ -152,8 +152,8 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
             if (endpoint === E.skillsPackageContent) return respond({ ok: true, value: await runtime.workspaceSkills.management.packageContent(payload) });
             if (endpoint === E.skillsVersion) return respond({ ok: true, value: await runtime.workspaceSkills.packages.inspect(payload.id, payload.workspaceBinding, String(payload.versionId ?? '')) });
             if (endpoint === E.skillsPreview) return respond({ ok: true, value: await runtime.skillRuns.preview(payload) });
-            if (endpoint === E.backups) return respond({ ok: true, value: await runtime.backups.list(payload) });
-            if (endpoint === E.backupDetail) return respond({ ok: true, value: await runtime.backups.detail(payload) });
+            if (endpoint === E.backups) return respond({ ok: true, value: await runtime.maintenance.backups.list(payload) });
+            if (endpoint === E.backupDetail) return respond({ ok: true, value: await runtime.maintenance.backups.detail(payload) });
             if (endpoint === E.projectMeetings) return respond({ ok: true, value: await runtime.meetingWorkspace({ action: 'list', workspaceBinding: payload.workspaceBinding }) });
             if (endpoint === E.sources) return respond({ ok: true, value: await runtime.sourcesSnapshot(payload) });
             if (endpoint === E.home) return respond({ ok: true, value: await runtime.homeSnapshot(payload) });
@@ -164,7 +164,7 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
             if (endpoint === E.memory) return respond({ ok: true, value: await runtime.memorySnapshot(payload) });
             if (endpoint === E.budget) return respond({ ok: true, value: await runtime.modelBudgets.snapshot(payload) });
             if (endpoint === E.health) {
-              return respond({ ok: true, value: await runtime.maintenanceHealth() });
+              return respond({ ok: true, value: await runtime.maintenanceHealth.report() });
             }
             if (endpoint === E.notesQueue) {
               return respond({ ok: true, value: await runtime.reviewQueue() });
@@ -258,7 +258,7 @@ const ACTION_HANDLERS: Readonly<Record<string, PanelActionHandler>> = {
   [PANEL_RPC.actions.ontologyCatalog]: (runtime, payload) => runtime.ontologyDesktop(payload),
   [PANEL_RPC.actions.materialChange]: (runtime, payload) => runtime.changeMaterial(payload),
   [PANEL_RPC.actions.applicationCheck]: (runtime, payload) => runtime.checkAppAccess(payload),
-  [PANEL_RPC.actions.healthCheck]: (runtime, payload) => runtime.checkHealth(payload),
+  [PANEL_RPC.actions.healthCheck]: (runtime, payload) => runtime.maintenanceHealth.check(payload),
   [PANEL_RPC.actions.healthTest]: (runtime, payload) => runtime.connectionTest(payload, 'execute'),
   [PANEL_RPC.actions.healthTestCleanup]: (runtime, payload) => runtime.connectionTest(payload, 'cleanup'),
   [PANEL_RPC.actions.healthIdentityAccept]: (runtime, payload) => runtime.acceptWecomIdentity(payload),

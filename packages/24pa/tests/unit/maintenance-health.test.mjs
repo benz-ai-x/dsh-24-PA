@@ -14,7 +14,7 @@ describeStorage('维护健康工具的公开回执 / %s', storage => {
       await f.rt.repos.health.observeIdentity('wecom', { ownerId: 'owner', authority: 'bot:original' });
       await f.rt.repos.health.prepareTest('health-json-test', 'request-hash', 'config-version', { action: 'read-only-evidence' });
       await f.rt.repos.health.saveMonitor('wecom', { notificationKey: 'health-json-notice' });
-      const result = await f.rt.maintenanceTool({ action: 'health' }, local);
+      const result = await f.rt.maintenance.tool({ action: 'health' }, local);
       expect(result).toEqual(JSON.parse(JSON.stringify(result)));
       expect(result.connectionEvidence.traffic.channels[0].since).toEqual(expect.any(String));
       expect(result.connectionEvidence.identity.accepted_at).toEqual(expect.any(String));

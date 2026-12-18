@@ -18,12 +18,20 @@ it('体验模式下，已选来源和只读授权与工作角色分开，查看�
   const { workspaceBinding, workspace } = rt.snapshot();
   await action(rt, { type: 'application.check', scope: 'wecom.calendar', workspaceBinding, configVersion: workspace.configVersion });
   run.mockClear();
-  const report = await rt.checkHealth({ workspaceBinding, scopes: ['wecom'] });
+  const report = await rt.maintenanceHealth.check({ workspaceBinding, scopes: ['wecom'] });
   expect(report.evidence[0]).toMatchObject({ state: 'partial', message: expect.stringContaining('已选择企微来源') });
   const { access } = await rt.applicationLinks(workspaceBinding);
   expect(access.find(row => row.domain === 'calendar' && row.platform === 'wecom')).toMatchObject({
     sourceId: 'legacy-calendar-wecom', roleEnabled: false, reason: 'demo', service: { state: 'verified' } });
-  expect((await rt.healthSnapshot(workspaceBinding)).access).toEqual(access);
+  const snapshots = vi.spyOn(rt.connectionHealth, 'snapshot');
+  const applicationReads = vi.spyOn(rt, 'applicationLinks');
+  const probe = vi.spyOn(rt.connectionHealth, 'check');
+  const evidenceWrites = vi.spyOn(rt.repos.health, 'save');
+  expect((await rt.maintenanceHealth.snapshot(workspaceBinding)).access).toEqual(access);
+  expect(snapshots).toHaveBeenCalledTimes(1);
+  expect(applicationReads).not.toHaveBeenCalled();
+  expect(probe).not.toHaveBeenCalled();
+  expect(evidenceWrites).not.toHaveBeenCalled();
   expect(run).not.toHaveBeenCalled();
 });
 

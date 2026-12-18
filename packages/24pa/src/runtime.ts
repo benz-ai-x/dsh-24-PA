@@ -40,12 +40,12 @@ import { serviceKind, type TaskPlanAuthorization } from './task-plan.js';
 import type { RunInput } from './skill-run-host.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { assertLiveWorkspace } from './backup.js';
-import { BackupService } from './backup-service.js';
+import { WorkspaceMaintenance } from './maintenance.js';
 import { parseWorkspaceIdentity } from './ledger-identity.js';
-import { ConnectionHealth, type HealthScope } from './connection-health.js';
+import { ConnectionHealth } from './connection-health.js';
 import { ConnectionTests } from './connection-tests.js';
 import { redactDiagnostic } from './diagnostic-redaction.js';
-import type { HealthState, HealthIdentity, HealthIdentityRow } from './repo/health.js';
+import type { HealthIdentity, HealthIdentityRow } from './repo/health.js';
 import { isDeepStrictEqual } from 'node:util';
 
 /** Whether a configuration switches the Feishu channel on: sources are verified and used in Feishu mode only. */
@@ -53,14 +53,16 @@ const feishuSwitchedOn = (config: PaConfig | null | undefined): boolean => confi
 
 /** F42：角色注册占位（≥10 字过校验）；真实 persona 在 Worker 启动时自 skill 目录装载。 */
 const SKILL_SOURCED_PERSONA_PLACEHOLDER = '职责、完成标准与边界经任务 skill（worker-persona-*）在会话启动时装载；此处仅注册占位。';
-import { createRequire } from 'node:module';
-import { link, lstat, mkdir, mkdtemp, readdir, realpath, rmdir, stat, readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { createRuntimeJson, replaceRuntimeJson } from './runtime-json.js';
+import { resolveVersions } from './readiness.js';
+import { lstat, mkdir, mkdtemp, readdir, realpath, rmdir, stat, readFile, rm } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { DshContext, DshAgent, DshSession, ContentBlock, WorkspaceInfo, ContinuableStartSpec, SessionTitleService, AgentRegistry, ProfileContextService } from './host.js';
 import { draftDefaults, quietUntil } from './preferences.js';
 import { ApplicationSamples, sampleHistory } from './application-sample.js';
-import { installationHost, inspectComponents } from './installation.js';
-import { VendorClis, CliUnavailableError, CLI_SOURCE_LABELS, hasOfficialConnectors, unusableCli, type CliLocation, type PackageResolver, type VendorCli } from './cli-source.js';
+import { InstallationStatus } from './installation.js';
+import { MaintenanceHealth } from './maintenance-health.js';
+import { VendorClis, CliUnavailableError, hasOfficialConnectors, unusableCli, type CliLocation, type PackageResolver, type VendorCli } from './cli-source.js';
 import type { ChannelCli } from './channel-deps.js';
 import { feishuAccessReport, wecomAccessReport, type AccessAccount } from './connector-account.js';
 import { PaDatabase, resolveDsn } from './pg.js';
@@ -105,14 +107,12 @@ import { WorkHandback } from './work-handback.js';
 import { authorizeWorkAction, type ActionVerdict } from './work-authorization.js';
 import { IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
 import { acquireHostLock, type HostLock } from './lock.js';
-import { template, ConfigError, validateConfig, QWENNOTE_TOOL_PREFIX, QWENNOTE_TOOL_WILDCARD, VOLC_TTS_VOICES, requiredNoteParent, type PaConfig } from './config.js';
+import { template, ConfigError, validateConfig, VOLC_TTS_VOICES, requiredNoteParent, type PaConfig } from './config.js';
 import { appEvidence, appTools, checkWecomService } from './application-links.js';
-import { readAccess } from './read-access.js';
-import { qwennoteChannelState } from './local-tool-access.js';
 import { FeishuSetup, feishuBindingConflict } from './feishu-setup.js';
 import { isWeixinConnectionQuestion, messageProof, weixinConnectionAnswer } from './message-proof.js';
 import { morningPreview, morningVoice } from './morning-preview.js';
-import { DEFAULT_LARK_PROFILE, runLarkCli, sendLarkAudioMessage } from './lark.js';
+import { runLarkCli, sendLarkAudioMessage } from './lark.js';
 import { resolveTtsEngine, probeTts, type TtsReadiness } from './tts.js';
 import { writeSecretStore, secretStatus, resolveSecret, secretRefs, secretEnvironment, SECRET_KEYS, type SecretKey, type SecretStore, type SecretStatus } from './secrets.js';
 import { readWorkspaceConfiguration, writeWorkspaceConfiguration, mergeWorkspaceConfiguration, type ReserveOwner, type WorkspaceConfiguration } from './workspace-config.js';
@@ -148,7 +148,7 @@ import { readDigestTasks, readProjectTasks } from './project-tasks.js';
 import { SourceCalendar } from './source-calendar.js';
 import { SourceCalendarWrites } from './source-calendar-writes.js';
 import { OperationReceipts } from './operation-receipts.js';
-import { effectiveSources, sourceConfigurationFingerprint, sourceScopeFingerprint, SourceError, SourcePreparationError } from './source-config.js';
+import { effectiveSources, usesWecomCli, sourceConfigurationFingerprint, sourceScopeFingerprint, SourceError, SourcePreparationError } from './source-config.js';
 import { legacyContinuationEvidence, type LegacyEvidence } from './legacy-work-evidence.js';
 import { skillHash, readSkillFile } from './skill-package.js';
 import { FeishuChannels } from './feishu-channels.js';
@@ -171,7 +171,6 @@ import { ReminderRouter } from './reminder-router.js';
 import {
   candidateUnknowns, RECOGNITION_PAGE_LIMIT,
   advanceReminder,
-  looksLikeVisionModel,
   type NoteCandidate,
 } from './handwriting.js';
 import type { NoteRow } from './repo.js';
@@ -189,7 +188,6 @@ const WEIXIN_BINDING_OPS = ['activate', 'enable', 'disable', 'retire', 'rebuild'
 export { DIGEST_UNCONFIRMED_GRACE_MS } from './digest-service.js';
 
 export type { RuntimeRole } from './roles.js';
-export type ReadinessItem = { id: string; state: 'ok' | 'warn' | 'error' | 'info'; message: string; detail?: unknown };
 
 export class HostStartupError extends Error {
   constructor(message: string) {
@@ -339,17 +337,6 @@ export class PaRuntime {
   private workspaceBinding: string | null = null;
   private firstSetup: { directory: string; token: string } | null = null;
   private backupWorkspaceId: string | null = null;
-  readonly backups = new BackupService(() => {
-    if (!this.workspace || !this.repos || !this.config || !this.workspaceBinding || !this.backupWorkspaceId) throw new Error('尚未绑定工作区。');
-    const sources = { workspace: this.workspace.statePath, stateDirectory: this.options.stateDirectory,
-      sessions: this.options.backupSessionsRoot, storages: this.options.backupStoragesRoot, attachments: this.options.backupAttachmentsRoot };
-    return { workspace: this.workspace.statePath, workspaceId: this.backupWorkspaceId, ownerOpenId: this.config.ownerOpenId,
-      binding: this.workspaceBinding, host: this.ctx, sourceRoots: Object.values(sources).filter((path): path is string => !!path),
-      db: this.dbRef, repo: this.repos.backups, sources,
-      credentialReferences: [this.config.pgDsnEnv, this.config.appIdEnv, this.config.appSecretEnv, this.config.tts.volcKeyEnv],
-      watermarks: () => this.repos!.maintenance.watermarks() };
-  });
-
   private lock: HostLock | null = null;
   /** Best-effort usage counters since host start (P39 预算观测). */
   readonly usage = { modelRequests: 0, notePagesInput: 0, noteCrops: 0 };
@@ -591,9 +578,34 @@ export class PaRuntime {
 
   readonly connectionHealth = new ConnectionHealth({
     repo: () => this.repos!.health, outbox: () => this.repos!.outbox, config: () => this.config!, version: () => this.connectionVersion(), registry: this.sourceRegistry,
-    feishu: () => this.inspectFeishuAccess(), wecom: () => this.wecomChannels.wecomCheck(), local: scope => this.checkLocalHealth(scope),
+    feishu: () => this.inspectFeishuAccess(), wecom: () => this.wecomChannels.wecomCheck(), local: scope => this.maintenanceHealth.checkLocal(scope),
     notify: (key, body) => this.ownerNotification(key, body), silentUntil: () => this.silencePolicy.silentUntil(), gate: this.gate,
     sanitize: value => this.sanitizeDiagnostic(value),
+  });
+  readonly installationStatus = new InstallationStatus({
+    host: () => this.ctx, read: work => this.executions.read(work),
+    selection: () => ({ workspaceBinding: this.workspaceBinding, setupState: this.setupState }),
+    savedWorkspace: () => this.readSavedWorkspace(),
+    ledger: () => this.db?.kind === 'sqlite' ? this.repos : null,
+    findCli: id => this.findCli(id),
+  });
+  readonly maintenanceHealth: MaintenanceHealth = new MaintenanceHealth({
+    executions: this.executions, connection: this.connectionHealth, sources: this.sourceRegistry,
+    calendar: this.sourceCalendar, installation: this.installationStatus,
+    assertBinding: value => this.assertWorkspaceBinding(typeof value === 'string' ? value : null),
+    configurationVersion: () => this.connectionVersion(), configurationEvidence: () => this.configurationEvidence(),
+    checkLedger: () => this.dbRef.check(), sanitize: value => this.sanitizeDiagnostic(value),
+    independentReads: () => this.wecomReadStatus(), memory: () => this.memory!, skills: () => this.workspaceSkills.management,
+    context: () => ({ config: this.config, repos: this.repos, binding: this.workspaceBinding, storage: this.db?.kind,
+      startedAt: this.startedAt, usage: this.usage, diagnostics: this.diagnostics, wecomDiagnostics: this.wecomChannels.diagnostics,
+      voice: this.ttsProbeCache, extraTools: this.extraToolResolution }),
+    readinessInput: () => ({
+      config: this.config, configError: this.configError, loadedAt: this.loadedAt, sourceHash: this.sourceHash, db: this.db,
+      workspace: this.workspace, startedAt: this.startedAt, startupError: this.startupError, closed: this.closed,
+      transport: this.transport, transportError: this.transportError, lastReceivedAt: this.lastReceivedAt, lastSentAt: this.lastSentAt,
+      accessSessionId: this.accessSessionId, localSessionId: this.localSessionId,
+      connectorVersions: () => this.officialConnectors ? this.vendorClis.connectors() : null, findCli: id => this.findCli(id),
+    }),
   });
   readonly connectionTests = new ConnectionTests({
     repo: () => this.repos!.health, config: () => this.config!, version: () => this.connectionVersion(), registry: this.sourceRegistry,
@@ -1377,7 +1389,7 @@ export class PaRuntime {
         candidate.register({ ...definition, actions: { ...definition.actions, ...this.roleActions(actionNames) } });
         const declared = candidate.list().filter(role => !this.builtInRoles.some(builtin => builtin.id === role.id));
         for (const role of declared) this.roleActions(Object.keys(role.actions));
-        await this.writeRuntimeJson(join(this.workspace.statePath, '.24pa', 'roles.json'), declared.map(role => ({
+        await replaceRuntimeJson(join(this.workspace.statePath, '.24pa', 'roles.json'), declared.map(role => ({
           id: role.id, name: role.name, persona: role.persona, brief: role.brief, available: role.available, actionNames: Object.keys(role.actions),
         })));
         this.roles.replace(candidate.list());
@@ -1406,17 +1418,6 @@ export class PaRuntime {
       candidate.register({ ...role, actions: this.roleActions(Array.isArray(role.actionNames) ? role.actionNames : []) });
     }
     return candidate.list();
-  }
-
-  private async writeRuntimeJson(path: string, value: unknown, options: { createOnly?: boolean } = {}): Promise<void> {
-    const tmp = `${path}.${randomUUID()}.tmp`;
-    await mkdir(join(path, '..'), { recursive: true });
-    try {
-      await writeFile(tmp, JSON.stringify(value, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
-      if (options.createOnly) await link(tmp, path);
-      else await rename(tmp, path);
-    }
-    finally { await rm(tmp, { force: true }); }
   }
 
   registerRoleActions(roleId: string, actionNames: readonly string[]): void {
@@ -1700,7 +1701,7 @@ export class PaRuntime {
       // before writing any data, so even an incomplete workspace is findable.
       path = await mkdtemp(join(setup.directory, '24pa-workspace-'));
       this.configError = `工作区初始化未完成，请核对已创建的目录：${path}`;
-      await this.writeRuntimeJson(record, { path, preparing: await this.setupDirectoryId(path) }, { createOnly: true });
+      await createRuntimeJson(record, { path, preparing: await this.setupDirectoryId(path) });
       reserved = true;
       await this.createWorkspaceTemplate(path);
       return path;
@@ -1815,7 +1816,7 @@ export class PaRuntime {
       if (this.closed) throw new Error('24私助已停止。');
       await this.retireWorkers();
       await this.weixin.stop();
-      await this.writeRuntimeJson(join(this.options.stateDirectory, 'workspace.json'), { path: real });
+      await replaceRuntimeJson(join(this.options.stateDirectory, 'workspace.json'), { path: real });
     } catch (error) {
       connection?.cancel();
       await connection?.transport?.close().catch(() => { });
@@ -2397,28 +2398,6 @@ export class PaRuntime {
     this.extraToolResolution = resolution;
   }
 
-  /** mcp-remote token cache presence for the qwennote channel (F18 WP3):
-   *  existence + mtime only — token contents are never read. */
-  private async qwennoteTokenCache(): Promise<{ exists: boolean; updatedAt: Date | null }> {
-    try {
-      const { stat, readdir } = await import('node:fs/promises');
-      const { homedir } = await import('node:os');
-      const { join } = await import('node:path');
-      const dir = join(homedir(), '.mcp-auth', 'mcp-remote-v1');
-      const info = await stat(dir).catch(() => null);
-      if (!info?.isDirectory()) return { exists: false, updatedAt: null };
-      // The newest file mtime approximates the last token refresh.
-      let latest: Date | null = null;
-      for (const name of await readdir(dir)) {
-        const file = await stat(join(dir, name)).catch(() => null);
-        if (file?.isFile() && (!latest || file.mtime > latest)) latest = file.mtime;
-      }
-      return { exists: true, updatedAt: latest };
-    } catch {
-      return { exists: false, updatedAt: null };
-    }
-  }
-
   readonly modelBudgets = new ModelBudgets({
     host: () => this.ctx,
     context: () => this.repos && this.workspace && this.workspaceBinding && this.config ? { repos: this.repos, path: this.workspace.statePath, binding: this.workspaceBinding,
@@ -2614,7 +2593,7 @@ export class PaRuntime {
 
   /** Whether the configuration switches the WeCom channel on: a WeCom source, WeCom push, or a legacy selector set to WeCom. */
   private wecomSwitchedOn(): boolean {
-    return !!this.config && this.vendorCliCalled(this.config).wecom;
+    return !!this.config && usesWecomCli(this.config);
   }
 
   /** The read-only check the Plugins page starts: each switched-on channel, one after the other, and nothing else. */
@@ -3476,7 +3455,7 @@ export class PaRuntime {
         return;
       }
       if (input === '/24pa' || input === '/帮助') {
-        const ready = this.readiness();
+        const ready = this.maintenanceHealth.readiness();
         const pg = ready.items.find(i => i.id === 'postgres');
         const reply = await this.ownerNotification(
           `status:${event.eventId}`,
@@ -5740,262 +5719,13 @@ export class PaRuntime {
     };
   }
 
-  // ---- maintenance: archive, backup, health (F12) -----------------------------
-
-  /**
-   * Pre-archive inventory (P37): running work, native schedules on the access
-   * session, and PG reminder rules (external Feishu-side reminders) are listed
-   * separately — native plans and external reminders never mix.
-   */
-  async maintenanceArchiveCheck(): Promise<unknown> {
-    return this.executions.run(async () => {
-      if (!this.repos) throw new Error('业务账本未就绪。');
-      const running = await this.repos.workItems.list(UNSETTLED_WORK_STATUSES, 10000);
-      // Native schedules are inventoried from our durable plan rows (every
-      // schedule the plugin creates is mirrored there with its schedule_id);
-      // dsh's own archive gate remains the authoritative blocker.
-      const digestPlans = (await this.repos.digests.listPlans()).filter(plan => plan.status === 'active' || plan.schedule_id || plan.lifecycle).map(plan => ({ id: plan.id, kind: plan.kind, status: plan.status, native: plan.schedule_id != null || plan.lifecycle != null }));
-      // F45：delegated 行（日程化备份）也列出——归档处置需要看到它们，带渠道标记。
-      const reminderRules = (await this.repos.reminders.rulesForArchive())
-        .map(rule => ({ id: rule.id, kind: rule.kind, text: rule.text, status: rule.status, calendarChannel: rule.record?.channel ?? null, eventId: rule.record?.event_id ?? null, nextDueAt: rule.record?.type === 'calendar' ? null : isoDate(rule.next_due_at) }));
-      const reviewReminders = (await this.repos.reviewReminders.activeAll(50)).map(r => ({ id: r.id, noteId: r.note_id, kind: r.kind, remindAt: new Date(r.remind_at).toISOString() }));
-      const outboxPending = (await this.repos.outbox.recent(200)).filter(o => ['pending', 'sending', 'unknown'].includes(o.status)).length;
-      const blocking = running.length > 0 || digestPlans.some(p => p.native) || outboxPending > 0;
-      return {
-        runningWork: running.map(w => ({ id: w.id, title: w.title, role: w.role, status: w.status })),
-        nativeSchedules: digestPlans.filter(p => p.native),
-        externalPgReminders: { reminderRules, reviewReminders },
-        outboxPending,
-        blocking,
-        message: blocking
-          ? '存在运行中事项/原生计划/未确认发送：归档会被原生闸阻止。明确停止请用 archive_execute {confirmStop:true, stopRules:...}；PG 提醒规则默认保留，需明确选择才停止。'
-          : '没有运行中事项或未确认发送；原生计划与外部提醒清单如下（空闲但有计划也需明确处置后再归档）。',
-      };
-    });
-  }
-
-  /**
-   * Explicit stop-and-prepare for archive (P37): stops workers, disposes native
-   * schedules with per-item readback, optionally stops PG reminder rules, and
-   * reports partial failures honestly. Without confirmStop nothing happens.
-   */
-  async maintenanceArchiveExecute(args: Record<string, unknown>): Promise<unknown> {
-    return this.executions.run(async () => {
-      if (!this.repos) throw new Error('业务账本未就绪。');
-      if (args.confirmStop !== true) {
-        return { changed: false, message: '未执行任何变更：归档前的停止需要明确确认（confirmStop:true）。用户取消不产生副作用。' };
-      }
-      const stopRules = args.stopRules === true;
-      const failures: string[] = [];
-      // 1. Stop running work (user-stopped items never resurrect).
-      const running = await this.repos.workItems.list(UNSETTLED_WORK_STATUSES, 10000);
-      await this.workLifecycle.stopMany(running.map(item => item.id));
-      for (const item of running) {
-        await this.inboxLifecycle.cancelTarget(item.child_session_id ?? item.id, '归档前按本人指令停止，补充输入不再续办。');
-      }
-      // 2. Dispose native schedules with readback. Without the schedule service
-      // the mirror must NOT claim disposal — that would be a silent divergence.
-      const plans = await this.repos.digests.listPlans();
-      let nativeDisposed = 0;
-      for (const plan of plans) {
-        if (!plan.schedule_id && !plan.lifecycle && plan.status !== 'active') continue;
-        const result = await this.digest.plans.stop(plan.id, 'paused');
-        if (result.warning) failures.push(`原生计划 ${plan.id} 清理未完成：${result.warning}`);
-        else if (plan.schedule_id) nativeDisposed += 1;
-      }
-      // 3. External PG reminders (both kinds) only when explicitly chosen;
-      // only successful stops are counted.
-      let rulesStopped = 0;
-      if (stopRules) {
-        for (const rule of await this.repos.reminders.rulesForArchive()) {
-          try {
-            const canceled = await this.reminderRouter.cancel({ id: rule.work_item_id ?? 'pa24-system-archive' } as WorkItemRow, rule.id, '本人选择归档时停止整条提醒规则') as { status?: string; message?: string };
-            if (canceled.status !== 'stopped') throw new Error(canceled.message ?? '原日历提醒停止状态尚待核验。');
-            rulesStopped += 1;
-          } catch (error) {
-            failures.push(`提醒 ${rule.id} 停止失败：${(error as Error).message}`);
-          }
-        }
-        for (const reminder of await this.repos.reviewReminders.activeAll(50)) {
-          try {
-            await this.repos.reviewReminders.update(reminder.id, { status: 'canceled' });
-            rulesStopped += 1;
-          } catch (error) {
-            failures.push(`审核催办 ${reminder.id} 停止失败：${(error as Error).message}`);
-          }
-        }
-      }
-      // Readback.
-      const after = await this.maintenanceArchiveCheck() as { runningWork: unknown[]; nativeSchedules: unknown[]; outboxPending: number; externalPgReminders: { reminderRules: unknown[]; reviewReminders: unknown[] } };
-      return {
-        stoppedWork: running.length,
-        nativeDisposed,
-        rulesStopped,
-        failures,
-        remaining: { running: after.runningWork.length, native: after.nativeSchedules.length, outboxPending: after.outboxPending, reminderRules: after.externalPgReminders.reminderRules, reviewReminders: after.externalPgReminders.reviewReminders },
-        message: failures.length
-          ? `已执行停止，但 ${failures.length} 项失败（见明细）；未完全清理前不建议归档。`
-          : `已停止 ${running.length} 个运行中事项、处置 ${nativeDisposed} 个原生计划${stopRules ? `、停止 ${rulesStopped} 条外部提醒` : '（外部提醒按你的选择保留）'}；恢复后不会自动重建已删计划。`,
-      };
-    });
-  }
-
-  async maintenanceBackupCreate(args: Record<string, unknown>): Promise<unknown> {
-    return this.executions.run(() => this.backups.run('create', { ...args, workspaceBinding: args.workspaceBinding ?? this.workspaceBinding, requestId: args.requestId ?? randomUUID() }, String(args.actorSessionId ?? this.localSessionId)));
-  }
-
-  async maintenanceBackupVerify(args: Record<string, unknown>): Promise<unknown> {
-    return this.executions.run(() => this.backups.run('verify', { ...args, workspaceBinding: args.workspaceBinding ?? this.workspaceBinding, requestId: args.requestId ?? randomUUID() }, String(args.actorSessionId ?? this.localSessionId)));
-  }
-
-  /**
-   * F24: the handwriting vision route is a config the "route exists" check
-   * alone used to bless — a text-only model id must warn loudly instead.
-   * Shared by the health report and pa24_connection read so every surface
-   * carries the same verdict.
-   */
-  visionRouteStatus(): { id: string; state: 'ok' | 'warn'; message: string } {
-    const route = this.config?.workerModels.handwriting;
-    if (!route) {
-      return { id: 'vision-route', state: 'warn', message: '未配置 workerModels.handwriting：手写识别不可用（其余能力不受影响，固定提醒继续）' };
-    }
-    if (!looksLikeVisionModel(route.model)) {
-      return { id: 'vision-route', state: 'warn', message: `手写视觉路由 ${route.provider}/${route.model} 疑似非视觉（纯文本）模型——手写识别质量将不可用；请在 AGENTS.md workerModels.handwriting 配置视觉模型（如 GLM-4.5V、Qwen-VL 系列）` };
-    }
-    return { id: 'vision-route', state: 'ok', message: `手写视觉路由 ${route.provider}/${route.model}` };
-  }
-
-  /**
-   * Capability health and budget report (P39): readiness plus per-capability
-   * state, sync freshness, usage counters, and data-flow disclosure. Secrets
-   * never appear; a down dependency is an error, never a silent zero.
-   */
-  async maintenanceHealth(): Promise<unknown> {
-    return this.executions.run(async () => {
-      const ready = this.readiness();
-      const capabilities: { id: string; state: 'ok' | 'warn' | 'error' | 'info'; message: string; detail?: unknown }[] = [];
-      const config = this.config;
-      capabilities.push(this.visionRouteStatus());
-      // CLI presence + authorization verdict from the last access inspection
-      // (on-demand only; no platform calls happen for this report).
-      capabilities.push({ id: 'lark-cli', state: this.diagnostics ? (this.diagnostics.auth?.state === 'ok' ? 'ok' : this.diagnostics.auth?.state === 'error' ? 'error' : 'warn') : 'info', message: this.diagnostics ? `最近检查：${this.diagnostics.auth?.message ?? '未见授权结论'}${this.diagnostics.auth?.state === 'unverified' || this.diagnostics.auth?.state === 'error' ? '；请本人在宿主「插件」页的「飞书插件」里重新登录后再检查' : ''}` : '尚未执行接入检查（用 pa24_connection check 发起只读检查）' });
-      // Inspect the same per-source observations as the calendar card. This
-      // report never probes platforms and cannot certify a live query.
-      let calendarState: Awaited<ReturnType<SourceCalendar['all']>> | null = null;
-      let calendarError = '';
-      if (this.repos && config) {
-        try {
-          const day = localDay(new Date(), config.timeZone);
-          calendarState = await this.sourceCalendar.all({ from: day.from.toISOString(), to: day.to.toISOString() }, false);
-        } catch (error) {
-          calendarError = (error as Error).message;
-        }
-      }
-      capabilities.push({
-        id: 'calendar-sync',
-        state: calendarError ? 'error' : calendarState?.complete ? 'ok'
-          : calendarState?.sources.some(source => ['failed', 'partial'].includes(source.state)) ? 'warn' : 'info',
-        message: calendarError
-          ? `日历同步状态读取失败：${calendarError}`
-          : calendarState?.complete ? '已保存今日各启用日历的完整范围观察；时间见逐来源证据，需要当前状态时请核验日历'
-            : calendarState?.message ?? '尚未执行日历投影同步；请在日程卡核验已登记来源',
-        detail: calendarState ? { from: calendarState.from, to: calendarState.to, sources: calendarState.sources } : undefined,
-      });
-      // F16: wecom channel health mirrors the lark-cli pattern — verdict comes
-      // from the last on-demand wecom_check; no platform calls happen here.
-      if (config && (config.calendarChannel === 'wecom' || config.todoChannel === 'wecom' || config.notifyChannel === 'wecom')) {
-        capabilities.push({
-          id: 'wecom-cli',
-          state: this.wecomChannels.diagnostics ? (this.wecomChannels.diagnostics.cli.state === 'ok' && this.wecomChannels.diagnostics.identity.state === 'ok' ? 'ok' : 'warn') : 'info',
-          message: this.wecomChannels.diagnostics
-            ? `最近检查：${this.wecomChannels.diagnostics.cli.state === 'ok' ? 'CLI 可用' : this.wecomChannels.diagnostics.cli.message}；${this.wecomChannels.diagnostics.identity.message}`
-            : '企微渠道已启用但尚未执行接入检查（用 pa24_connection action=wecom_check 发起只读检查）',
-        });
-      }
-      // F19: voice engine readiness mirrors the lark-cli pattern — verdict from
-      // the last on-demand tts.probe; no subprocess spawns during health.
-      if (config && config.tts.engine !== 'none') {
-        capabilities.push({
-          id: 'tts',
-          state: this.ttsProbeCache ? (this.ttsProbeCache.result.ready ? 'ok' : 'warn') : 'info',
-          message: this.ttsProbeCache
-            ? `语音引擎 ${config.tts.engine}${this.ttsProbeCache.result.ready ? ' 就绪' : `：${this.ttsProbeCache.result.problems.join('；')}`}`
-            : `语音引擎 ${config.tts.engine} 已配置（面板「晨报与复盘」里发起只读预检）`,
-        });
-      }
-      // F18: extraLocalTools resolution — configured names that never mounted
-      // (missing provider bundle or profile mcp-client entry) surface here
-      // instead of failing agent creation.
-      if (config && config.extraLocalTools.length > 0) {
-        capabilities.push({
-          id: 'extra-local-tools',
-          state: this.extraToolResolution ? (this.extraToolResolution.filtered.length ? 'warn' : 'ok') : 'info',
-          message: this.extraToolResolution
-            ? `最近本地会话解析：放行 ${this.extraToolResolution.active.length} 项${this.extraToolResolution.filtered.length ? `；未挂载被过滤：${this.extraToolResolution.filtered.join('、')}` : ''}`
-            : '已配置 extraLocalTools 但本地24私助会话尚未创建',
-        });
-      }
-      // F18 WP3: qwennote channel three-state diagnosis (presence inference —
-      // mcp-client exposes no status service; no tool is called to diagnose).
-      if (config && config.extraLocalTools.some(e => e === QWENNOTE_TOOL_WILDCARD || e.startsWith(QWENNOTE_TOOL_PREFIX))) {
-        // F18 fix: the mount signal must come from the agent-resolution snapshot
-        // (this.ctx's tool view cannot see the mcp-client layer — different
-        // scope; verified on a live reproduction). No snapshot yet = unverified.
-        const snapshot = this.extraToolResolution;
-        const mounted = (snapshot?.active ?? []).some(n => n.startsWith(QWENNOTE_TOOL_PREFIX));
-        if (!snapshot) {
-          capabilities.push({ id: 'qwennote-channel', state: 'info', message: '听记通道未验证：本地24私助会话尚未创建（工具挂载以会话解析为准）。' });
-        } else {
-          const channel = qwennoteChannelState({
-            configured: true,
-            mounted,
-            tokenCache: await this.qwennoteTokenCache(),
-          });
-          const nextSteps = mounted ? channel.nextSteps : [...channel.nextSteps, '宿主重启后工具注册可能尚未完成；确认工具已挂载后重新打开本地会话，再验证实际读取。'];
-          capabilities.push({ id: 'qwennote-channel', state: channel.state, message: channel.message, detail: { nextSteps } });
-        }
-      }
-      const outboxRows = this.repos ? await this.repos.outbox.recent(200) : [];
-      const traffic = this.repos ? await this.repos.health.traffic() : { channels: [] };
-      const outboxCount = (states: string[]) => traffic.channels.reduce((sum: number, row: any) => sum + (states.includes(row.status) ? Number(row.count) : 0), 0);
-      const unknownOps = await this.repos!.maintenance.unknownOperationCount().catch(() => null);
-      const latencies = outboxRows.filter(o => o.status === 'sent' && o.sent_at).map(o => new Date(o.sent_at!).getTime() - new Date(o.created_at).getTime()).sort((a, b) => a - b);
-      const retryTotals = await this.repos!.maintenance.attemptTotals().catch(() => null);
-      const retries = retryTotals ? retryTotals.operations + retryTotals.outbox : null;
-      const pct = (p: number) => (latencies.length ? latencies[Math.min(latencies.length - 1, Math.floor(latencies.length * p))] : null);
-      // Match the public JSON report: database timestamps must be ISO strings
-      // before the host validates and persists the tool result.
-      return JSON.parse(JSON.stringify({
-        connectionEvidence: this.repos ? await this.connectionHealth.snapshot() : null,
-        readiness: ready,
-        capabilities,
-        usage: {
-          since: this.startedAt,
-          modelTurns: this.usage.modelRequests,
-          notePagesInput: this.usage.notePagesInput,
-          noteCrops: this.usage.noteCrops,
-          outboxQueued: outboxCount(['pending', 'sending']),
-          outboxUnknown: outboxCount(['unknown']),
-          operationsUnknown: unknownOps,
-          outboxLatencyMs: { p50: pct(0.5), p95: pct(0.95) },
-          ledgerRetries: retries,
-          quota: '受管模型的持久用量、限额及一次放行见「模型与预算」；此处仅为本 Host 观测。',
-          note: '模型/笔记投入自本 Host 启动累计（重启清零）；发送队列与未知计数覆盖完整账本，各渠道明细另列；延迟仅抽样最近 200 条。ledgerRetries 来自账本，费用口径取决于模型计费。',
-        },
-        dataFlow: {
-          modelInput: '笔记原稿图片与转写文本会作为模型输入发送到所配置的 dsh 模型路由；账本与面板不外发。',
-          extraLogs: 'dsh 原生会话日志保存于 $DSH_HOME/sessions；24PA 不额外上传。Host 级日志开关影响同 Host 全部会话。',
-          retention: 'PG 账本与工作区文件长期保留；备份按部署者执行的维护动作清理。',
-          secrets: '诊断与备份仅含凭据引用名（环境变量名），凭据值不进入任何输出。',
-        },
-        degraded: {
-          modelDown: '模型不可用影响需要模型的步骤；已有结果保存与原生日历提醒按各自机制继续。',
-          pgDown: '业务账本不可用时停止接纳/写入相关业务并保留可恢复状态。',
-          offlineAlert: '完全离线告警依赖独立服务器监控（声明边界）。',
-        },
-      }));
-    });
-  }
+  readonly maintenance = new WorkspaceMaintenance({
+    lease: work => this.executions.run(work), local: agent => this.roleFor(agent) === 'local-robot',
+    health: () => this.maintenanceHealth.report(),
+    current: () => ({ repos: this.repos, binding: this.workspaceBinding, workspaceId: this.backupWorkspaceId,
+      workspace: this.workspace?.statePath, config: this.config, db: this.db, host: this.ctx, options: this.options }),
+    work: this.workLifecycle, inbox: this.inboxLifecycle, plans: this.digest.plans, reminders: this.reminderRouter,
+  });
 
   /** F19（spec 2.3）：语音引擎只读预检（面板按需触发；结果缓存供健康面与快照展示）。 */
   async ttsProbe(): Promise<unknown> {
@@ -6379,27 +6109,6 @@ export class PaRuntime {
     });
   }
 
-  /** Maintenance surface (P37/P38/P39) — local 24私助 session only for mutations. */
-  async maintenanceTool(args: Record<string, unknown>, agent: DshAgent): Promise<unknown> {
-    return this.executions.run(async () => {
-      const role = this.roleFor(agent);
-      const action = String(args.action ?? '');
-      if (['archive_check', 'health'].includes(action)) {
-        if (action === 'archive_check') return this.maintenanceArchiveCheck();
-        return this.maintenanceHealth();
-      }
-      if (role !== 'local-robot') throw new Error('归档执行、备份与恢复操作只在 dsh 的24私助本地会话进行。');
-      if (action === 'archive_execute') return this.maintenanceArchiveExecute(args);
-      if (action === 'backup_create') return this.maintenanceBackupCreate({ ...args, actorSessionId: agent.id });
-      if (action === 'backup_verify') return this.maintenanceBackupVerify({ ...args, actorSessionId: agent.id });
-      if (action === 'backup_list') return this.backups.list({ ...args, workspaceBinding: this.workspaceBinding });
-      if (action === 'backup_detail') return this.backups.detail({ ...args, workspaceBinding: this.workspaceBinding });
-      if (action === 'backup_preview') return this.backups.preview({ ...args, workspaceBinding: this.workspaceBinding });
-      if (action === 'backup_restore_check') return this.backups.run('restore_check', { ...args, workspaceBinding: this.workspaceBinding }, agent.id);
-      throw new Error('未知维护操作。');
-    });
-  }
-
   /** Review queue and read-only decision history for the Lead tool and the panel (P33). */
   async reviewQueue(): Promise<unknown> {
     return this.executions.run(async () => {
@@ -6483,29 +6192,6 @@ export class PaRuntime {
       nextSteps: [], detail }).catch(error => console.warn(`[pa24] 接入证据未保存：${(error as Error).message}`));
   }
 
-  private installationComponents() {
-    const supply = (id: VendorCli) => {
-      const item = this.findCli(id);
-      return item instanceof CliUnavailableError ? 'missing' : item.source;
-    };
-    return inspectComponents(this.ctx, { feishu: supply('lark'), wecom: supply('wecom') });
-  }
-
-  /** The installation panel also runs before a workspace is bound. It may only inspect the current instance. */
-  installation(binding: unknown) {
-    return this.executions.read(async () => {
-      if (binding !== this.workspaceBinding) throw new Error('工作区已切换，请刷新后重新选择。');
-      const setupState = this.setupState;
-      const originalPath = setupState === 'recovery' ? (await this.readSavedWorkspace().catch(() => null))?.path ?? null : null;
-      const active = this.db?.kind === 'sqlite' && this.repos ? await Promise.all([
-        this.repos.health.impacts(), this.repos.health.unsettledWrites(), this.repos.skillRuns.hasUnsettled(),
-      ]).then(([impact, writes, skills]) => ({ work: impact.work, outbox: impact.outbox, writes, skills })) : null;
-      const components = await this.installationComponents();
-      return { workspaceBinding: this.workspaceBinding, setupState, originalPath, active, components,
-        ...installationHost(this.ctx), checkedAt: nowIso() };
-    });
-  }
-
   private readonly applicationSamples = new ApplicationSamples();
 
   applicationSample(input: Record<string, unknown>, signal: AbortSignal) {
@@ -6575,13 +6261,13 @@ export class PaRuntime {
         return kind === 'morning' || kind === 'evening'
           ? [{ id: row.id, title: row.title, goal: kind === 'morning' ? 'brief' : 'review', active: row.status === 'active' }] : [];
       });
-      const components = await this.installationComponents();
+      const components = await this.installationStatus.components();
       const samples = this.db?.kind === 'sqlite' && this.localSessionId ? await sampleHistory(this.repos!.health,
         { owner: config.ownerOpenId, sessionId: this.localSessionId, version: health.configVersion }) : null;
       const evidence = appEvidence(health, catalog);
       const messages = await this.messageReceipts(evidence.proofs['feishu.receive']?.state === 'verified'
         ? health.evidence.find(row => row.scope === 'feishu.receive')?.detail : undefined);
-      const access = readAccess({ config, evidence, components, independent: await this.wecomReadStatus() });
+      const access = await this.maintenanceHealth.access(config, evidence, components);
       this.assertWorkspaceBinding(typeof binding === 'string' ? binding : null);
       return { workspaceBinding: this.workspaceBinding, configVersion: health.configVersion, readAt: health.readAt, access,
         schedules, messages, preferenceKey: this.backupWorkspaceId ? hash(JSON.stringify([this.backupWorkspaceId, config.ownerOpenId])) : null,
@@ -6629,26 +6315,6 @@ export class PaRuntime {
     }));
   }
 
-  async healthSnapshot(binding?: unknown): Promise<unknown> {
-    if (binding !== undefined) this.assertWorkspaceBinding(typeof binding === 'string' ? binding : null);
-    if (!this.repos || !this.config) throw new Error('尚未绑定工作区。');
-    const current = this.workspaceBinding;
-    const snapshot = await this.connectionHealth.snapshot();
-    if (this.dbRef.kind !== 'sqlite') return snapshot;
-    const { access } = await this.applicationLinks(current);
-    this.assertWorkspaceBinding(current);
-    if (snapshot.configVersion !== this.connectionVersion()) throw new Error('配置已变化，请重新读取接入判断。');
-    return { ...snapshot, access };
-  }
-
-  async checkHealth(input: Record<string, unknown>): Promise<unknown> {
-    return this.executions.run(async () => {
-      this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
-      if (input.scopes !== undefined && (!Array.isArray(input.scopes) || !input.scopes.every(scope => typeof scope === 'string'))) throw new Error('健康检查范围必须为列表。');
-      return this.connectionHealth.check(input.scopes as string[] | undefined);
-    });
-  }
-
   async connectionTest(input: Record<string, unknown>, operation: 'preview' | 'execute' | 'cleanup'): Promise<unknown> {
     return this.executions.run<unknown>(async () => this.connectionTests[operation](input));
   }
@@ -6668,7 +6334,7 @@ export class PaRuntime {
     });
   }
 
-  async configurationEvidence(binding?: unknown): Promise<unknown> {
+  async configurationEvidence(binding?: unknown) {
     if (binding !== undefined) this.assertWorkspaceBinding(typeof binding === 'string' ? binding : null);
     if (!this.workspace || !this.config || !this.repos) throw new Error('尚未绑定工作区。');
     let savedHash: string | null = null, error: string | null = null, secretsApplied = false;
@@ -6681,33 +6347,6 @@ export class PaRuntime {
       state: error ? 'source_error' : savedHash === this.sourceHash && secretsApplied ? 'applied' : 'saved_not_applied', error,
       impacts: await this.repos.health.impacts(), configVersion: this.connectionVersion(),
       message: '源文件和生效配置分别标识；更换默认来源不迁移旧对象、计划或待发。身份变更前先核对进行中交办、待审版本与原渠道回执。' };
-  }
-
-  private async checkLocalHealth(scope: HealthScope): Promise<{ state: HealthState; coverage: string; message: string; impact: string; nextSteps: string[]; detail?: unknown }> {
-    const result = (state: HealthState, coverage: string, message: string, detail?: unknown) => ({ state, coverage, message,
-      impact: '本项只覆盖列明的本地证据；不代表真实账号、模型或设备已验收。', nextSteps: state === 'fault' ? ['在对应卡片修复后重新检查。'] : [], detail });
-    if (scope === 'workspace') {
-      const evidence = await this.configurationEvidence() as { state: string };
-      await this.dbRef.check();
-      return result(evidence.state === 'applied' ? 'verified' : 'partial', '实际工作区配置源与生效版本、账本连通性、在途影响', evidence.state === 'applied' ? '源文件与生效配置一致，实际账本可读取。' : '源文件尚未生效或不可读取，当前旧配置仍在使用。', evidence);
-    }
-    if (scope === 'memory') {
-      const memory = await this.memory!.search({ limit: 1 });
-      return result('verified', '当前 JSON 权威文件可解析；不确认记忆内容真实性', '记忆权威文件可读取。', { total: memory.total });
-    }
-    if (scope === 'materials') return result('unverified', '本地笔记账本和听记工具配置；不读取外部资料或核验手写质量', '材料来源、识别质量及当前听记资料可读性需在资料卡逐项核验。', { qwennoteConfigured: this.config!.extraLocalTools.some(name => name.startsWith(QWENNOTE_TOOL_PREFIX)) });
-    if (scope === 'skills') {
-      await this.workspaceSkills.management.list(this.workspaceBinding);
-      return result('verified', '本地 Skill 管理目录及版本登记可读取；不运行 Skill', 'Skill 管理目录可读取，具体依赖与运行结果以单项记录为准。');
-    }
-    if (scope === 'plans') {
-      const taskPlans = await this.repos!.taskPlans.summary();
-      return result('verified', '旧计划与通用定时任务的配置、启停和阻断账本可读取；不补触发、不执行 Skill',
-        '计划账本可读取；每条计划的独立阻断与运行证据请在定时任务卡查看。', { taskPlans });
-    }
-    if (scope === 'models') return result('unverified', '已生效的模型路由声明，不请求模型', '路由存在不代表模型可用或账单预算已核验。', { workerModels: this.config!.workerModels });
-    if (scope === 'voice') return result(this.config!.tts.engine === 'none' ? 'disabled' : this.ttsProbeCache?.result.ready ? 'verified' : 'unverified', '语音配置与最近显式预检；不合成、不发送', this.config!.tts.engine === 'none' ? '语音未启用。' : '语音状态以当前配置的显式预检和试听回执为准。', this.ttsProbeCache);
-    return result('unverified', '账本存储类型与备份能力说明；不执行备份或恢复演练', '本次只读检查不证明备份完整或恢复成功，请查看备份、校验和演练各自记录。', { storage: this.config!.storage });
   }
 
   async checkAccess(): Promise<AccessDiagnostics> {
@@ -6752,103 +6391,6 @@ export class PaRuntime {
     });
   }
 
-  readiness(): { startedAt: string | null; items: ReadinessItem[] } {
-    const items: ReadinessItem[] = [];
-    const config = this.config;
-    const versions = resolveVersions();
-    // On the official-connector line the readiness says which connector versions are installed (#306).
-    const connectors = this.officialConnectors ? this.vendorClis.connectors() : null;
-    items.push({
-      id: 'host',
-      state: this.startupError ? 'error' : this.closed ? 'error' : 'ok',
-      message: this.startupError
-        ? `启动未完成：${this.startupError.message}`
-        : this.closed
-          ? '插件已停止'
-          : `24私助 Host 运行中（Node ${process.version}，dsh ${versions.dsh}，24私助插件 ${versions.plugin}，飞书 SDK ${versions.sdk}${connectors ? `，官方连接器 ${connectors.join('、') || '未安装'}` : ''}）`,
-    });
-    items.push({
-      id: 'config',
-      state: config ? 'ok' : 'error',
-      message: config
-        ? `配置有效：模式=${config.mode === 'feishu' ? '飞书' : '体验'}，profile=${config.larkProfile}${config.larkProfile === DEFAULT_LARK_PROFILE ? '' : '（具名 profile：官方飞书插件页只管理 lark-cli 当前生效的配置，是否同一份需本人核对）'}，加载于 ${this.loadedAt ? new Date(this.loadedAt).toLocaleString('zh-CN', { timeZone: config.timeZone, hour12: false }) : '未知'}`
-        : (this.configError ?? '尚未加载配置'),
-      detail: config ? { source: join(this.workspace?.statePath ?? '', 'AGENTS.md'), hash: this.sourceHash.slice(0, 16) } : undefined,
-    });
-    items.push({
-      id: 'postgres',
-      state: this.db ? 'ok' : 'error',
-      message: this.db
-        ? this.db.kind === 'sqlite'
-          ? `SQLite 业务账本已连接（${basename(this.db.filePath ?? '')}）`
-          : 'PostgreSQL 业务账本已连接'
-        : (this.configError && this.configError.includes('数据库') ? this.configError : 'PostgreSQL 未连接'),
-    });
-    items.push({
-      id: 'workspace',
-      state: this.workspace ? 'ok' : 'error',
-      message: this.workspace ? `工作区：${this.workspace.statePath}` : '尚未绑定工作区目录',
-    });
-    items.push({
-      id: 'feishu',
-      // Feishu mode without a lark-cli that can run is a channel that was refused, not a soft state.
-      state: this.transport ? 'ok' : this.configError && this.config?.mode === 'demo' ? 'info'
-        : config?.mode === 'feishu' && this.larkProblem() !== null ? 'error' : 'warn',
-      message: this.transport
-        ? `飞书长连接已启动（${this.transport.name}）；收 ${this.lastReceivedAt ?? '无'} / 发 ${this.lastSentAt ?? '无'}`
-        : (this.transportError ?? '未启动'),
-    });
-    const cli = this.cliReadiness(config);
-    if (cli) items.push(cli);
-    items.push({
-      id: 'sessions',
-      state: this.accessSessionId && this.localSessionId ? 'ok' : 'warn',
-      message: this.accessSessionId
-        ? `飞书接入会话 ${this.accessSessionId}；本地助理会话 ${this.localSessionId ?? '未建立'}`
-        : '固定会话尚未建立',
-    });
-    return { startedAt: this.startedAt, items };
-  }
-
-  /** Which vendor CLIs the configuration can call: lark-cli in Feishu mode; wecom-cli for a WeCom source, WeCom push, or a legacy selector set to WeCom. */
-  private vendorCliCalled(config: PaConfig): Record<VendorCli, boolean> {
-    const sources = effectiveSources(config).entries.filter(row => row.enabled);
-    return {
-      // Demo mode reaches no platform through lark-cli; sources are verified and used in Feishu mode only.
-      lark: feishuSwitchedOn(config),
-      // Beside registered sources, the legacy channel selectors still route reminders without a bound target and projections.
-      wecom: sources.some(row => row.platform === 'wecom') || [config.calendarChannel, config.todoChannel, config.notifyChannel].includes('wecom'),
-    };
-  }
-
-  /**
-   * How each CLI is supplied (#306). A CLI the configuration calls for is an error when nothing supplies it or it
-   * cannot run as given. Demo mode calls for no lark-cli: a missing one is then information, not a fault.
-   */
-  private cliReadiness(config: PaConfig | null): ReadinessItem | null {
-    if (!config) return null;
-    const called = this.vendorCliCalled(config);
-    const lines: string[] = [];
-    let state: ReadinessItem['state'] = 'ok';
-    for (const cli of ['lark', 'wecom'] as const) {
-      const name = `${cli}-cli`, found = this.findCli(cli);
-      // A CLI the configuration calls for, but that cannot run, is an error that says what to do: install, set the row, or drop a refused entry.
-      const report = (refused: CliUnavailableError) => {
-        if (called[cli]) { state = 'error'; lines.push(refused.message); return; }
-        // A wecom-cli the configuration does not call for is no fault: said is what is wrong — and what to do with the row's own entry,
-        // where that is what cannot run — not the whole way to supply it.
-        if (cli !== 'lark') { lines.push(`${name}：当前配置不会调用它；${refused.headline}`); return; }
-        // Demo mode reaches no platform through lark-cli either, but it is the CLI switching to Feishu would need first, so the whole
-        // way is said, without a lead-in; as information, not a fault.
-        if (state === 'ok') state = 'info';
-        lines.push(`${name}：体验模式未启用飞书接入；登记飞书来源或切换到飞书模式前，需处理：${refused.whole}`);
-      };
-      if (found instanceof CliUnavailableError) { report(found); continue; }
-      lines.push(`${name}：${CLI_SOURCE_LABELS[found.source]}（${found.connector ? `${found.connector}，` : ''}${found.path}）`);
-    }
-    return { id: 'vendor-cli', state, message: lines.join('；') };
-  }
-
   /** A blank local session can be claimed by the host under a different preset
    * (#297). Browsing never reclaims it or materializes a cold conversation. */
   async desktopSessionId(): Promise<string | null> {
@@ -6871,7 +6413,7 @@ export class PaRuntime {
       setupState,
       ...(setupState === 'new' && this.firstSetup ? { setupDirectory: this.firstSetup.directory, setupToken: this.firstSetup.token } : {}),
       workspaceBinding: this.workspaceBinding,
-      readiness: this.readiness(),
+      readiness: this.maintenanceHealth.readiness(),
       workspace: this.workspace
         ? {
           path: this.workspace.statePath,
@@ -6924,20 +6466,3 @@ function requireStatus(value: unknown): 'confirmed' | 'unverified' {
   if (!['confirmed', 'unverified'].includes(status)) throw new Error('记忆状态无效。');
   return status as any;
 }
-
-/** Cached dependency versions surfaced by readiness (P01). */
-let cachedVersions: { dsh: string; sdk: string; plugin: string } | null = null;
-function resolveVersions(): { dsh: string; sdk: string; plugin: string } {
-  if (cachedVersions) return cachedVersions;
-  const require = createRequire(import.meta.url);
-  const read = (name: string): string => {
-    try {
-      return String(require(`${name}/package.json`).version ?? '未知');
-    } catch {
-      return '未解析';
-    }
-  };
-  cachedVersions = { dsh: read('@deepseek-ai/dsh'), sdk: read('@larksuiteoapi/node-sdk'), plugin: read('..') };
-  return cachedVersions;
-}
-

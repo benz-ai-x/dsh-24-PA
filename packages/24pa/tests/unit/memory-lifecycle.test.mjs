@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import nodeFs from 'node:fs';
-import { mkdtemp, mkdir, readFile, writeFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, readdir, rm, stat } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -101,7 +101,10 @@ it('回收/恢复保留内容与来源；永久删除清除修订正文、审计
 it('永久删除清理中断如实返回已提交，重启只清理派生历史且不会重写权威', async () => {
   const { store, dir, fs, memoryPath } = await fixture(); await store.put(record('r', { content: 'interrupt-private-body' }), opts(0)); await store.remove('r', opts(1));
   const changesetsDir = join(dir, '.24pa/changesets'), rename = nodeFs.promises.rename;
+  const pending = join(dir, '.24pa/memory-audit-pending.json');
+  let pendingMode;
   const publication = vi.spyOn(nodeFs.promises, 'rename').mockImplementation(async (source, target) => {
+    if (target === pending) pendingMode = (await stat(source)).mode & 0o777;
     if (dirname(target) === changesetsDir) throw Object.assign(Error('disk unavailable'), { code: 'EIO' });
     return rename(source, target);
   });
@@ -110,6 +113,8 @@ it('永久删除清理中断如实返回已提交，重启只清理派生历史�
   try { result = await store.transition('r', 'purge', opts(2)); }
   finally { publication.mockRestore(); syncBuiltinESMExports(); }
   expect(result).toMatchObject({ revision: 3, audit: 'pending' }); expect(result.warning).toContain('清理待完成');
+  if (process.platform !== 'win32') expect(pendingMode).toBe(0o600);
+  expect((await readdir(changesetsDir)).some(name => name.endsWith('.tmp'))).toBe(false);
   const raw = await readFile(memoryPath, 'utf8'); expect(raw).not.toContain('interrupt-private-body');
   const interruptedHistory = await Promise.all((await readdir(changesetsDir)).map(name => readFile(join(changesetsDir, name), 'utf8')));
   expect(interruptedHistory.some(content => content.includes('interrupt-private-body'))).toBe(true);

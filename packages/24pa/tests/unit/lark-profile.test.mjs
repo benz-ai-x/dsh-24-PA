@@ -44,7 +44,7 @@ describe('lark-cli profile（#307）', () => {
     const f = await fixture(); cleanup.push(() => f.cleanup());
     const configMessage = async patch => {
       await f.rt.bind(await f.workspace(`profile-${patch.larkProfile ?? 'default'}`, patch));
-      return f.rt.readiness().items.find(row => row.id === 'config').message;
+      return f.rt.maintenanceHealth.readiness().items.find(row => row.id === 'config').message;
     };
     expect(await configMessage({})).toContain('profile=default');
     expect(await configMessage({})).not.toContain('具名 profile');

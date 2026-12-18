@@ -7,7 +7,7 @@ import { WorkspaceBackup } from './backup.js';
 import { inspectRecovery, previewRestore } from './backup-restore.js';
 import type { RestoreContext } from './backup-restore.js';
 import { canonical } from './memory-model.js';
-import { sha256Hex } from './handwriting.js';
+import { hash } from './util.js';
 
 export interface BackupContext extends RestoreContext {
   db: PaDb; repo: BackupRepo;
@@ -49,7 +49,7 @@ export class BackupService {
       const backupDir = typeof input.backupDir === 'string' ? input.backupDir : undefined;
       const targetDir = typeof input.targetDir === 'string' ? input.targetDir : undefined;
       if (operation === 'restore_check' && input.confirm !== true) throw new Error('准备恢复副本需要明确 confirm=true；先通过 backup_preview 查看记忆保护与冲突。');
-      const requestHash = sha256Hex(Buffer.from(canonical({ operation, backupDir, targetDir, previewToken: input.previewToken ?? null, confirm: input.confirm === true, actor })));
+      const requestHash = hash(canonical({ operation, backupDir, targetDir, previewToken: input.previewToken ?? null, confirm: input.confirm === true, actor }));
       const admission = await ctx.repo.begin({ requestId, requestHash, workspaceId: ctx.workspaceId, operation, actor, backupDir, targetDir });
       if (!admission.admitted) return { ...(admission.row.result ?? {}), record: admission.row, repeated: true,
         message: admission.row.result?.message ?? admission.row.error ?? '同一操作已接纳，尚无完成凭据；请查阅记录，不能自动重复执行。' };

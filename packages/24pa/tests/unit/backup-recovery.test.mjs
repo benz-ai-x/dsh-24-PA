@@ -217,6 +217,40 @@ describeStorage(`M09 %s durable records and isolated restore`, kind => {
   }, 180_000);
 });
 
+it('格式 3 备份按原始字节验证并恢复二进制附件，源清单保持原样', async () => {
+  const f = await fixture();
+  const bytes = Buffer.from([0, 255, 128, 13, 10, 195, 40, 0]);
+  await writeFile(join(f.sources.attachments, 'old.bin'), bytes);
+  const { backupDir } = await f.create();
+  const listing = JSON.parse(await readFile(join(backupDir, 'attachments-manifest.json'), 'utf8'));
+  expect(listing.files).toEqual([{ path: 'old.bin', bytes: bytes.length, sha256: sha(bytes) }]);
+
+  // Format 3 used a consistent SQLite snapshot, without the format 4 execution fence.
+  const path = join(backupDir, 'backup-manifest.json');
+  const manifest = JSON.parse(await readFile(path, 'utf8'));
+  manifest.formatVersion = 3;
+  const name = 'workspace-manifest.json';
+  const workspace = JSON.parse(await readFile(join(backupDir, name), 'utf8'));
+  const marker = '.24pa/restore-isolation.json';
+  workspace.files = workspace.files.filter(file => file.path !== marker);
+  await rm(join(backupDir, 'workspace', marker));
+  const index = Buffer.from(JSON.stringify(workspace));
+  await writeFile(join(backupDir, name), index);
+  Object.assign(manifest.parts.find(part => part.path === name), { sha256: sha(index), bytes: index.length });
+  manifest.coverage.find(item => item.id === 'workspace').files = workspace.files.length;
+  const source = Buffer.from(JSON.stringify(manifest));
+  await writeFile(path, source);
+
+  const target = join(f.root, 'copy');
+  const preview = await previewRestore(f.context, backupDir);
+  expect(preview.manifestHash).toBe(sha(source));
+  const restored = await inspectRecovery(f.context, backupDir, target, true, preview.previewToken);
+  expect(restored.steps.find(step => step.id === 'ledger').status).toBe('passed');
+  expect(await readFile(join(target, 'attachments', 'old.bin'))).toEqual(bytes);
+  await expect(assertLiveWorkspace(join(target, 'workspace'))).rejects.toThrow(/隔离/);
+  expect(await readFile(path)).toEqual(source);
+});
+
 it('old backup merge retains current changes and purges old derived bodies, without modifying authority or backup', async () => {
   const f = await fixture(); const store = new MemoryStore(f.sources.workspace, { fs });
   await store.put(record('purged'), opts(0)); await store.put(record('kept'), opts(1));

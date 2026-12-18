@@ -1,3 +1,5 @@
+import nodeFs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { mkdtemp, readdir, rename, stat, symlink } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -138,8 +140,15 @@ it('模板生成后会话创建失败不重复建目录，重启恢复已确认�
 it('发现记录写入失败不遗留模板，重启仍可安全确认一次', async () => {
   await f.rt.start();
   const token = f.rt.snapshot().setupToken;
-  vi.spyOn(f.rt, 'writeRuntimeJson').mockRejectedValueOnce(new Error('disk full'));
-  await expect(start(token)).rejects.toThrow(/disk full/);
+  const link = nodeFs.promises.link;
+  const reserve = vi.spyOn(nodeFs.promises, 'link').mockImplementation(async (source, target) => {
+    if (target === record) throw new Error('disk full');
+    return link(source, target);
+  });
+  syncBuiltinESMExports();
+  try { await expect(start(token)).rejects.toThrow(/disk full/); }
+  finally { reserve.mockRestore(); syncBuiltinESMExports(); }
+  expect((await readdir(f.options.stateDirectory)).some(name => name.endsWith('.tmp'))).toBe(false);
   expect(await created()).toEqual([]);
   await expect(stat(record)).rejects.toMatchObject({ code: 'ENOENT' });
   await f.rt.stop();

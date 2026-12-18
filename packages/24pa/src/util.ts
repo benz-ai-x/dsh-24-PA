@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 // Tiny shared helpers (F29): used by both the runtime and the handwriting
 // pipeline — a leaf module so the two never import each other for values.
 
-export const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+export const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 
 // Persisted request keys sort object fields recursively and preserve array order.
 // Keep Date as an object ({}), unlike the ISO representation in Skill run evidence.

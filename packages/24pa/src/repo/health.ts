@@ -84,8 +84,8 @@ export class HealthRepo {
   async cleanupTest(id: string, cleanup: Record<string, unknown>): Promise<HealthTestRow> {
     return (await this.db.query<HealthTestRow>('update pa24.health_test set cleanup=$2,updated_at=now() where id=$1 returning *', [id, JSON.stringify(cleanup)])).rows[0]!;
   }
-  async traffic(): Promise<{ channels: unknown[]; inbox: unknown[]; since: string | null }> {
-    const channels = (await this.db.query(`select channel,status,count(*) as count,min(created_at) as since,max(sent_at) as last_sent_at from pa24.outbox group by channel,status order by channel,status`)).rows;
+  async traffic(): Promise<{ channels: { status: string; count: string | number }[]; inbox: unknown[]; since: string | null }> {
+    const channels = (await this.db.query<{ status: string; count: string | number }>(`select channel,status,count(*) as count,min(created_at) as since,max(sent_at) as last_sent_at from pa24.outbox group by channel,status order by channel,status`)).rows;
     const inbox = (await this.db.query(`select source,kind,status,count(*) as count,min(created_at) as since,max(created_at) as last_received_at from pa24.inbox group by source,kind,status order by source,kind,status`)).rows;
     return { channels, inbox, since: null };
   }

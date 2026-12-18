@@ -235,10 +235,10 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
     const child = await worker('reminders');
     const one = await f.rt.work({ action: 'reminder_create', text: '一', afterSeconds: 300 }, child);
     const two = await f.rt.work({ action: 'reminder_create', text: '二', afterSeconds: 600 }, child);
-    await f.rt.maintenanceArchiveExecute({ confirmStop: true, stopRules: false });
+    await f.rt.maintenance.tool({ action: 'archive_execute', confirmStop: true, stopRules: false }, local);
     expect((await f.rt.repos.reminders.getRule(one.ruleId)).status).toBe('delegated');
     const write = f.rt.calendarWrite.bind(f.rt); f.rt.calendarWrite = async (item, kind, args, id) => { if (args.eventId === two.eventId) throw new Error('platform unavailable'); return write(item, kind, args, id); };
-    const result = await f.rt.maintenanceArchiveExecute({ confirmStop: true, stopRules: true });
+    const result = await f.rt.maintenance.tool({ action: 'archive_execute', confirmStop: true, stopRules: true }, local);
     expect(result.rulesStopped).toBe(1); expect(result.failures).toHaveLength(1); expect(result.remaining.reminderRules.map(row => row.id)).toEqual([two.ruleId]);
     expect((await f.rt.repos.reminders.getRule(two.ruleId)).status).toBe('delegated');
   });
@@ -398,8 +398,8 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
   it('归档盘点并停止已完成但仍在途的一次性提醒', async () => {
     const ruleId = await legacyRule({ status: 'completed' });
     await legacyOccurrence(ruleId, 'pending');
-    expect((await f.rt.maintenanceArchiveCheck()).externalPgReminders.reminderRules).toEqual([expect.objectContaining({ id: ruleId, status: 'completed' })]);
-    const result = await f.rt.maintenanceArchiveExecute({ confirmStop: true, stopRules: true });
+    expect((await f.rt.maintenance.tool({ action: 'archive_check' }, local)).externalPgReminders.reminderRules).toEqual([expect.objectContaining({ id: ruleId, status: 'completed' })]);
+    const result = await f.rt.maintenance.tool({ action: 'archive_execute', confirmStop: true, stopRules: true }, local);
     expect(result).toMatchObject({ rulesStopped: 1, failures: [], remaining: { reminderRules: [], outboxPending: 0 } });
     expect(await f.rt.repos.reminders.getRule(ruleId)).toMatchObject({ status: 'stopped' });
     expect(await f.rt.repos.reminders.occurrence('pending')).toMatchObject({ status: 'canceled' });
@@ -415,7 +415,7 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
     const result = await f.rt.work({ action: 'reminder_cancel', ruleId }, child);
     expect(result).toMatchObject({ pendingCanceled: status === 'pending' ? 1 : 0, unresolvedSends: status === 'unknown' ? 1 : 0 });
     expect((await f.rt.repos.outbox.get(row.id)).status).toBe(status === 'pending' ? 'expired' : 'unknown');
-    expect((await f.rt.maintenanceArchiveCheck()).externalPgReminders.reminderRules).toHaveLength(status === 'unknown' ? 1 : 0);
+    expect((await f.rt.maintenance.tool({ action: 'archive_check' }, local)).externalPgReminders.reminderRules).toHaveLength(status === 'unknown' ? 1 : 0);
   });
 
   it.each(['paused', 'completed'])('历史 %s 延期实例被公开取消后不能被晚到的写入复活', async status => {
@@ -426,7 +426,7 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
     await f.rt.work({ action: 'reminder_cancel', ruleId }, child);
     await f.rt.repos.reminders.updateOccurrence('delayed', patch, 'pending');
     expect((await f.rt.repos.reminders.occurrence('delayed')).status).toBe('canceled');
-    expect((await f.rt.maintenanceArchiveCheck()).externalPgReminders.reminderRules).toHaveLength(0);
+    expect((await f.rt.maintenance.tool({ action: 'archive_check' }, local)).externalPgReminders.reminderRules).toHaveLength(0);
   });
 
   it('升级清理规则级旧通知，退役来源不阻断公开任务更新', async () => {
@@ -434,7 +434,7 @@ describeStorage(`R3 周期与等待公开入口 (%s)`, backend => {
     const ruleId = await legacyRule({ taskGuid: task.guid, status: 'stopped' });
     await legacyOccurrence(ruleId, 'old-instance');
     for (const prefix of ['remindsrc', 'srccorr']) await f.rt.repos.outbox.enqueue({ dedupKey: `${prefix}:${ruleId}:fingerprint`, channel: 'feishu', target: 'owner', kind: 'text', content: { text: '旧来源通知' } });
-    expect((await f.rt.maintenanceArchiveCheck()).externalPgReminders.reminderRules).toHaveLength(1);
+    expect((await f.rt.maintenance.tool({ action: 'archive_check' }, local)).externalPgReminders.reminderRules).toHaveLength(1);
     await reopen();
     expect((await f.rt.repos.outbox.recent()).every(row => row.status === 'expired')).toBe(true);
     const updated = await f.rt.work({ action: 'task_update', guid: task.guid, summary: '最新来源' }, await worker('tasks'));
