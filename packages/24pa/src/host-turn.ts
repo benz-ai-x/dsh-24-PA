@@ -41,61 +41,86 @@ export function hostContext(message: { source?: { kind?: string } }): boolean {
   return ['agent-instructions', 'runtime-context'].includes(message.source?.kind ?? '');
 }
 
-/** Explicit cancellation is different from a crash or an authorization gate.
- * Keep queue cancellation by identity, allowing an atomic replacement or an
- * internal recovery move to retain the same original input. */
-export function canceledInputIds(session: DshSession, recoveryInputId: (message: any) => string | null = () => null, preserveInputsOnParentAbort: boolean | ((turn: number) => boolean) = false): Set<string> {
-  const canceled = new Set<string>(), explicitlyCanceled = new Set<string>();
-  const recovering = new Set<string>(), queues = new Map<string, any[]>();
-  let turn: number | undefined;
-  for (const event of session.ownEvents()) {
-    if (event.type === 'turn/start') { turn = event.data.turn; explicitlyCanceled.clear(); recovering.clear(); }
-    if (event.type === 'agent/inbox/spliced') {
-      const { target, start, removedCount = 0, inserted = [], outcome } = event.data;
-      const queue = queues.get(target) ?? [], removed = queue.splice(start, removedCount, ...inserted);
-      queues.set(target, queue);
-      if (outcome !== 'canceled' && turn !== undefined) for (const message of removed) {
-        const id = recoveryInputId(message); if (id) recovering.add(id);
-      }
-      if (outcome === 'canceled' && !inserted.length) for (const message of removed) if (!recovering.has(message.id)) {
+/** Replay one session snapshot. Queue acceptance, cancellation, and model adoption
+ * are independent facts. This projection lives only for the caller's operation. */
+export function inputEvidence(events: readonly SessionEvent[], options: {
+  recoveryInputId?: (message: any) => string | null;
+  preserveInputsOnParentAbort?: boolean | ((turn: number) => boolean);
+  includeAdoption?: boolean;
+} = {}) {
+  const { recoveryInputId = () => null, preserveInputsOnParentAbort = false, includeAdoption = true } = options;
+  const canceled = new Set<string>(), explicit = new Set<string>(), recovering = new Set<string>();
+  const userMessages = new Set<string>(), endedOrStarted = new Set<number>(), modelInput = new Set<number>();
+  const turnInputs = new Map<number, Set<string>>();
+  visitInputs(events, {
+    consumed(turn, message) {
+      if (typeof message?.id !== 'string') return;
+      let ids = turnInputs.get(turn);
+      if (!ids) turnInputs.set(turn, ids = new Set());
+      ids.add(message.id);
+    },
+    removed(message, outcome, replacing, open) {
+      if (outcome !== 'canceled' && open !== undefined) {
+        const id = recoveryInputId(message);
+        if (id) recovering.add(id);
+      } else if (outcome === 'canceled' && !replacing && !recovering.has(message.id)) {
         const id = recoveryInputId(message) ?? message.id;
-        canceled.add(id); explicitlyCanceled.add(id);
+        canceled.add(id);
+        explicit.add(id);
       }
-    }
-    if (event.type === 'turn/end') {
-      const reason = event.data.reason;
-      const consumed = new Set([...consumedTurn(session, event.data.turn).messageIds, ...recovering]);
-      const preserved = reason?.reason?.kind === 'disposed' || (reason?.reason?.kind === 'parent'
-        && (typeof preserveInputsOnParentAbort === 'function' ? preserveInputsOnParentAbort(event.data.turn) : preserveInputsOnParentAbort));
-      if (reason?.kind === 'aborted' && preserved) {
-        for (const id of consumed) if (!explicitlyCanceled.has(id)) canceled.delete(id);
-      } else if (reason?.kind === 'aborted' && ['user', 'parent', 'legacy'].includes(reason.reason?.kind)) {
-        for (const id of consumed) canceled.add(id);
+    },
+    event({ type, data }, open) {
+      if (type === 'turn/start') {
+        explicit.clear();
+        recovering.clear();
       }
-      turn = undefined; recovering.clear(); explicitlyCanceled.clear();
-    }
+      if (includeAdoption) {
+        if (type === 'user/message') userMessages.add(data.id);
+        if (open !== undefined && (type === 'user/message' || type === 'assistant/message' || type === 'assistant/attempt')) modelInput.add(open);
+        if (type === 'step/start' || type === 'turn/end') endedOrStarted.add(data.turn);
+      }
+      if (type !== 'turn/end') return;
+      const cause = data.reason?.reason?.kind;
+      if (data.reason?.kind === 'aborted' && ['disposed', 'user', 'parent', 'legacy'].includes(cause)) {
+        const preserved = cause === 'disposed' || (cause === 'parent' && (typeof preserveInputsOnParentAbort === 'function'
+          ? preserveInputsOnParentAbort(data.turn) : preserveInputsOnParentAbort));
+        for (const ids of [turnInputs.get(data.turn), recovering]) {
+          for (const id of ids ?? []) {
+            if (!preserved) canceled.add(id);
+            else if (!explicit.has(id)) canceled.delete(id);
+          }
+        }
+      }
+      // Cancellation-only callers keep no consumed inputs from finished turns.
+      if (!includeAdoption) turnInputs.delete(data.turn);
+      recovering.clear();
+      explicit.clear();
+    },
+  });
+  const taken = new Set<string>();
+  if (includeAdoption) for (const [turn, ids] of turnInputs) {
+    if (endedOrStarted.has(turn) && modelInput.has(turn)) for (const id of ids) if (userMessages.has(id)) taken.add(id);
   }
-  return canceled;
+  return { canceled, taken };
+}
+
+/** Explicit cancellation includes turn aborts and queue removals. An atomic replacement can keep an input. */
+export function canceledInputIds(session: DshSession, recoveryInputId?: (message: any) => string | null, preserveInputsOnParentAbort?: boolean | ((turn: number) => boolean)): Set<string> {
+  return inputEvidence(session.ownEvents(), { recoveryInputId, preserveInputsOnParentAbort, includeAdoption: false }).canceled;
 }
 
 /** The host remembers even a request it has already taken. Reusing that id would acknowledge it
  * without starting a turn. A request still queued, on the other hand, needs only its reply tracking. */
 export function leadRequests(session: DshSession): Map<string, 'queued' | 'taken' | 'canceled'> {
   const requests = new Map<string, 'queued' | 'taken' | 'canceled'>();
-  const queues = new Map<string, any[]>();
   const remember = (message: any, state: 'queued' | 'taken' | 'canceled') => {
     const id = message.source?.rpcId;
     if (typeof id === 'string') requests.set(id, state);
   };
-  for (const event of session.ownEvents()) {
-    if (event.type === 'user/message') remember(event.data, 'taken');
-    if (event.type !== 'agent/inbox/spliced') continue;
-    const { target, start, removedCount = 0, inserted = [], outcome } = event.data;
-    const queue = queues.get(target) ?? [];
-    const removed = queue.splice(start, removedCount, ...inserted);
-    for (const message of removed) remember(message, outcome === 'canceled' ? 'canceled' : 'taken');
-    queues.set(target, queue);
-  }
+  const queues = visitInputs(session.ownEvents(), {
+    event(event) { if (event.type === 'user/message') remember(event.data, 'taken'); },
+    removed(message, outcome) { remember(message, outcome === 'canceled' ? 'canceled' : 'taken'); },
+  });
   for (const queue of queues.values()) for (const message of queue) remember(message, 'queued');
   return requests;
 }
@@ -173,7 +198,7 @@ export function turnHasModelInput(session: DshSession, turn: number): boolean {
  * user/message is additional evidence for injected/steered model-visible input. */
 export function consumedTurn(session: DshSession, turn: number): { messageIds: Set<string>; requestIds: Set<string> } {
   const messageIds = new Set<string>(), requestIds = new Set<string>();
-  visitInputs(session, { consumed(open, message) {
+  visitInputs(session.ownEvents(), { consumed(open, message) {
     if (open !== turn) return;
     if (typeof message?.id === 'string') messageIds.add(message.id);
     if (typeof message?.source?.rpcId === 'string') requestIds.add(message.source.rpcId);
@@ -187,7 +212,7 @@ export function requestHistory(session: DshSession, requestId: string) {
   const turns = new Set<number>(), ids = new Set<string>();
   let missingId = false;
   const matches = (message: any) => message?.source?.kind === 'user' && message.source.rpcId === requestId;
-  const queues = visitInputs(session, {
+  const queues = visitInputs(session.ownEvents(), {
     admitted(message) {
       if (!matches(message)) return;
       if (typeof message.id === 'string' && message.id.trim()) ids.add(message.id);
@@ -198,21 +223,25 @@ export function requestHistory(session: DshSession, requestId: string) {
   return { turns, ids, missingId, queued: [...queues.values()].some(queue => queue.some(matches)) };
 }
 
-function visitInputs(session: DshSession, visitor: {
+function visitInputs(events: readonly SessionEvent[], visitor: {
+  event?(event: SessionEvent, turn?: number): void;
   admitted?(message: any): void;
-  consumed(turn: number, message: any): void;
+  removed?(message: any, outcome: unknown, replacing: boolean, turn?: number): void;
+  consumed?(turn: number, message: any): void;
   through?: number;
 }) {
   const queues = new Map<string, any[]>();
   let open: number | undefined;
-  const consume = (message: any) => { if (open !== undefined) visitor.consumed(open, message); };
-  for (const event of session.ownEvents()) {
+  const consume = (message: any) => { if (open !== undefined) visitor.consumed?.(open, message); };
+  for (const event of events) {
     if (event.type === 'turn/start') open = event.data.turn;
+    visitor.event?.(event, open);
     if (event.type === 'agent/inbox/spliced') {
       const { target, start, removedCount = 0, inserted = [], outcome } = event.data;
       const queue = queues.get(target) ?? [];
       const removed = queue.splice(start, removedCount, ...inserted);
       queues.set(target, queue);
+      if (visitor.removed) for (const message of removed) visitor.removed(message, outcome, inserted.length > 0, open);
       if (visitor.admitted) inserted.forEach(visitor.admitted);
       if (outcome !== 'canceled' && !inserted.length) removed.forEach(consume);
     }
