@@ -261,6 +261,47 @@ it('企微覆盖不完整仍可引用已核验的条目，问清多人范围后�
     owner: second.receipt.todoReadback.ownerStatus, overall: second.receipt.todoReadback.status, wecomWrites: mutations.length, feishuWrites: 0 }));
 });
 
+it('同一次无工具理解安排日程和待办，两项按锁定来源写入；重启重收不再理解或写入', async () => {
+  const calendar = '明天下午三点安排项目讨论，提前半小时提醒';
+  const todo = '记个待办：核对发票，明天截止', message = calendar + '，再' + todo;
+  const batch = [{ quote:calendar, role:'calendar', title:'项目讨论', domain:'calendar', action:'calendar_create' },
+    { quote:todo, role:'tasks', title:'核对发票', domain:'todo', action:'task_create' }];
+  const opened = await boot({ entry:false, text:message, config:{ timeZone:'Asia/Shanghai', sources:{ ...SOURCES, meetingDurationMinutes:45 } },
+    script:{ mode:'dispatch', leadRequestText:message, leadTool:{ name:'pa24_route', input:{
+      items:batch.map(({ quote, role, title }) => ({ quote, role, title })),
+      decisions:batch.map(({ quote, title, domain, action }) => ({ quote, line:title, writes:[{ quote, action, domain }] })),
+    } }, workerScripts:batch.map(({ quote, action }) => ({
+      includes:`本项原文依据：「${quote}」`, steps:[{ action }], reply:'已处理本项。',
+    })) } });
+  const { workspaceId } = await opened.host.api('action', { type:'ontology.catalog', workspaceBinding:opened.binding });
+  const restart = async () => {
+    await opened.host.stop({ keepRoot:true });
+    await opened.relaunch({ PA24_ROUTER_WORKSPACES:workspaceId });
+  };
+  const operations = () => opened.rows('select id, action, status, params, receipt from pa24_action_operation order by action');
+  await restart();
+  await opened.inject('mixed_calendar_todo');
+  await until(() => (opened.count('work_item', "where status='completed'") === 2 ? true : undefined), '两项实际宿主运行办完', opened.host);
+  const stored = operations();
+  expect(stored.map(({ action, status, params, receipt }) => [action, status, JSON.parse(params).sourceTarget.sourceId,
+    JSON.parse(receipt).platformAccepted])).toEqual([
+    ['calendar.create', 'succeeded', 'cal-personal', true], ['task.create', 'succeeded', 'todo-main', true],
+  ]);
+  const [event] = await opened.platformEvents();
+  expect(event).toMatchObject({ summary:'项目讨论', calendar_id:'cal_personal' });
+  expect(event.start).toBe(new Date(`${DAY}T15:00:00+08:00`).toISOString());
+  expect(JSON.parse(stored[1].receipt).todoReadback).toMatchObject({ dueDate:DAY, guid:expect.any(String) });
+  checkTodoIntent(opened.llm, todo, true, message);
+
+  await restart();
+  await opened.inject('mixed_calendar_todo');
+  expect(opened.count('trigger_event')).toBe(1);
+  expect(opened.count('work_mandate')).toBe(2);
+  expect(operations()).toEqual(stored);
+  expect(await opened.platformEvents()).toEqual([event]);
+  checkTodoIntent(opened.llm, todo, true, message);
+});
+
 it.each(['提交复盘', '我来整理客户来公司提交的需求文档附件'])('明确指定清单记录本人待办，日期保留到天，不改投默认企微或重复创建 %s', async summary => {
   const create = `在研发清单记个待办：${summary}，明天截止`;
   const { opened, accept, result, operation, tasks, writes, send, count } = await scenario({ create });

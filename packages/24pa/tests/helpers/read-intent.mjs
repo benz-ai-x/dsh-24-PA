@@ -54,6 +54,7 @@ const vagueMeeting = '把明天下午的产品会议改到周五上午', vagueRe
 record(vagueMeeting + '，另外' + vagueReminder, calendarWrite(vagueMeeting), todoWrite(vagueReminder));
 record('查一下纪要，再' + invoice, other('查一下纪要'), todoWrite(invoice));
 record(createEvent + '，再列出今天到期的待办', calendarWrite(createEvent), todoRead('列出今天到期的待办'));
+record(createEvent + '，再' + invoice, calendarWrite(createEvent), todoWrite(invoice));
 record('查一下团队日历，' + createEvent, calendar('查一下团队日历', '团队日历'), calendarWrite(createEvent));
 record('记个待办：提交复盘，记个待办：核对合同', todoWrite('记个待办：提交复盘'), todoWrite('记个待办：核对合同'));
 record('明天下午三点安排项目讨论，记个待办：整理安排表', calendarWrite('明天下午三点安排项目讨论'), todoWrite('记个待办：整理安排表'));
@@ -108,9 +109,10 @@ record(english + '? Also check My Calendar', all(english), calendar('check My Ca
 export function readFixture(message) {
   const saved = cases.get(message);
   if (saved) return attachWriteFixtures(saved);
-  const calendarChange = calendarWriteFixture(message), taskChange = todoWriteFixture(message);
-  if (calendarChange) return { items:[{ ...calendarWrite(message), write:calendarChange }] };
+  const taskChange = todoWriteFixture(message);
   if (taskChange) return { items:[{ ...todoWrite(message), write:taskChange }] };
+  const calendarChange = calendarWriteFixture(message);
+  if (calendarChange) return { items:[{ ...calendarWrite(message), write:calendarChange }] };
   return { items: [other(message)] };
 }
 
@@ -138,6 +140,9 @@ export function calendarWriteFixture(quote, creation) {
 export const todoWriteFixture = quote => {
   const known = {
     '在研发清单记个待办：提交复盘，明天截止': ['提交复盘', '研发清单', '明天', { verb:'提交' }],
+    '在研发清单记个待办：我来整理客户来公司提交的需求文档附件，明天截止':
+      ['我来整理客户来公司提交的需求文档附件', '研发清单', '明天', { subject:'我' }],
+    '记个待办：我同事李四签字': ['我同事李四签字', '', '', { subject:'我' }],
     '记个待办：核对发票，明天截止': ['核对发票', '', '明天', { verb:'核对' }],
     '记个待办：整理安排表': ['整理安排表', '', '', { verb:'整理' }, { text:'安排表', head:'表' }],
   }[quote];
@@ -147,7 +152,10 @@ export const todoWriteFixture = quote => {
   const completion = /^(.*?)(?:标记(?:为)?完成|标为已完成|标记为已完成|勾选完成)(?:[，,]?(只完成我的部分|确认完成整项))?[。！!]?$/.exec(quote);
   const found = change ?? completion;
   if (!found) return;
-  const selector = /[1-9]\d*/.exec(found[1])?.[0] ?? '';
+  const selection = found[1].replace(/^(?:交办编号\s+)?pa24-work-[a-zA-Z0-9_-]+[，,\s]+/u, '')
+    .replace(/^(?:把|将)?(?:其中的?)?/u, '');
+  const label = /^(.+?)(?:的?(?:这|那)(?:一?条|个)(?:待办)?|的待办)$/u.exec(selection);
+  const selector = /^第?([1-9]\d{0,2})(?:项|条)(?:待办)?$/u.exec(selection)?.[1] ?? label?.[1] ?? '';
   return change ? { action:'task_update', selector, deadline:change[2] }
     : { action:'task_complete', selector, ...(completion[2] && { effect:completion[2] === '只完成我的部分' ? 'self' : 'whole' }) };
 };

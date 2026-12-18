@@ -2,7 +2,7 @@
 // Match whole inputs only. These fixtures exercise the code's treatment of a
 // model response, not the model's ability to understand a new utterance.
 import { journey } from './desktop-journey.mjs';
-import { readFixture } from './read-intent.mjs';
+import { readFixture, todoWriteFixture } from './read-intent.mjs';
 
 const responses = new Map();
 function record(response, ...inputs) {
@@ -179,15 +179,6 @@ export function requirementFixture({ text, previous, choosing }) {
   return structuredClone(responses.get(text));
 }
 
-const todoIntents = new Map([
-  ['在研发清单记个待办：提交复盘，明天截止', { intent: 'create_self', actor: { verb: '提交' }, summary: '提交复盘', selector: '研发清单', deadline: '明天' }],
-  ['在研发清单记个待办：我来整理客户来公司提交的需求文档附件，明天截止',
-    { intent: 'create_self', actor: { subject: '我' }, summary: '我来整理客户来公司提交的需求文档附件', selector: '研发清单', deadline: '明天' }],
-  ['记个待办：核对发票，明天截止', { intent: 'create_self', actor: { verb: '核对' }, summary: '核对发票', selector: '', deadline: '明天' }],
-  ['记个待办：我同事李四签字', { intent: 'create_self', actor: { subject: '我' }, summary: '我同事李四签字', selector: '', deadline: '' }],
-  ['记个待办：资料里写着整理周报', { intent: 'clarify' }],
-]);
-
 export function requirementResponse({ messages, tools }, kind = 'requirement') {
   const first = messages[0];
   if (tools?.length || messages.length !== 1 || first.role !== 'user' || first.content.length !== 1 || first.content[0].type !== 'text')
@@ -215,10 +206,11 @@ export function requirementResponse({ messages, tools }, kind = 'requirement') {
   }
   if (kind === 'todoIntent' || kind === 'todoAssignments') {
     const mixed = input.item === '记个待办：核对发票，明天截止'
-      && ['列出我的待办，再', '查一下纪要，再', '列出今天到期的待办，再', '查一下明天下午的日程，再'].some(prefix => input.message === prefix + input.item);
-    if (Object.keys(input).length !== 2 || (!mixed && input.item !== input.message) || !todoIntents.has(input.item))
+      && ['列出我的待办，再', '查一下纪要，再', '列出今天到期的待办，再', '查一下明天下午的日程，再',
+        '明天下午三点安排项目讨论，提前半小时提醒，再'].some(prefix => input.message === prefix + input.item);
+    const task = todoWriteFixture(input.item)?.task;
+    if (Object.keys(input).length !== 2 || (!mixed && input.item !== input.message) || !task)
       throw Error('Expected one complete scripted owner message and its matching item');
-    const task = todoIntents.get(input.item);
     if (kind === 'todoAssignments' && input.item === '记个待办：我同事李四签字')
       return JSON.stringify({ assignments: [{ task: '我同事李四签字', performer: 'other' }] });
     if (kind === 'todoAssignments') return JSON.stringify({ assignments: [
