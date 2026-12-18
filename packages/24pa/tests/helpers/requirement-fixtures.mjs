@@ -193,6 +193,12 @@ export function requirementResponse({ messages, tools }, kind = 'requirement') {
   if (tools?.length || messages.length !== 1 || first.role !== 'user' || first.content.length !== 1 || first.content[0].type !== 'text')
     throw Error('Expected only the requirement input and no tools or session history');
   const input = JSON.parse(first.content[0].text);
+  if (kind === 'workChoice') {
+    if (input.text !== '改成第一个' || input.candidates?.map(row => row.title).join('/') !== '日程查询/待办清单') {
+      throw Error('Expected the actual ordered candidates and the original answer');
+    }
+    return JSON.stringify({ position:1, quote:input.text });
+  }
   if (kind === 'readIntent') {
     if (Object.keys(input).length !== 1 || typeof input.message !== 'string') throw Error('Expected only the original message');
     return JSON.stringify(readFixture(input.message));

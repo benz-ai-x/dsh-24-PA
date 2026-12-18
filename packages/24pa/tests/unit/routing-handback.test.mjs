@@ -24,7 +24,7 @@ async function supplemented(text = F) {
   await reply(f, 'om_h_f', text, `msg_${E}`);
   await handled(f, 'om_h_f');
   await f.rt.sendOutbox();
-  await reply(f, 'om_h_answer', '日程查询', await f.platformMessage('clarify:om_h_f'));
+  await reply(f, 'om_h_answer', workA, await f.platformMessage('clarify:om_h_f'));
   await handled(f, 'om_h_answer');
   return { f, workA, workB, workerA: f.agents.get(workA), workerB: f.agents.get(workB), supplement: 'om_h_f' };
 }
@@ -170,7 +170,7 @@ describe('执行者交回它办不了的补充（验收 5）', () => {
     await reply(f, 'om_h_g', SECOND, `msg_${E}`);
     await handled(f, 'om_h_g');
     await f.rt.sendOutbox();
-    await reply(f, 'om_h_g_answer', '日程查询', await f.platformMessage('clarify:om_h_g'));
+    await reply(f, 'om_h_g_answer', workA, await f.platformMessage('clarify:om_h_g'));
     await handled(f, 'om_h_g_answer');
     expect(await inputs(f, workA)).toHaveLength(3);
 

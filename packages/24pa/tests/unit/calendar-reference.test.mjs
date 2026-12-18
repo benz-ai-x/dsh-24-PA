@@ -263,15 +263,15 @@ it('合并回执的取消请求必须重读最后一次澄清的原文，不能�
   await handled(f, 'cancel');
   await reply(f, 'unsure', '不是项目讨论，是第二项', await sent('clarify:cancel'));
   await handled(f, 'unsure');
-  await reply(f, 'selected', '第2项', await sent('clarify:unsure'));
+  await reply(f, 'selected', workId, await sent('clarify:unsure'));
   await handled(f, 'selected');
   await handback(f, worker);
   const context = { repos: f.repos, config: f.rt.config, workspaceId, appId: f.appId, entryId: f.access(), routing: f.routing };
   const trigger = await f.repos.triggerEvents.byOrigin('feishu', 'cancel');
   await expect(calendarReference(context, trigger)).resolves.toMatchObject({ workId, eventId: created.eventId });
   const row = await f.repos.inbox.get('selected');
-  await f.rows('update pa24.inbox set payload=$1 where event_id=$2', [JSON.stringify({ ...row.payload, text: '第1项' }), 'selected']);
-  await f.rows('update pa24.trigger_event set text=$1 where origin_event_id=$2', ['第1项', 'selected']);
+  await f.rows('update pa24.inbox set payload=$1 where event_id=$2', [JSON.stringify({ ...row.payload, text: '第二项' }), 'selected']);
+  await f.rows('update pa24.trigger_event set text=$1 where origin_event_id=$2', ['第二项', 'selected']);
   await expect(calendarReference(context, trigger)).rejects.toThrow();
   expect((await f.larkCalls()).some(({ args }) => args[2] === 'delete')).toBe(false);
 });

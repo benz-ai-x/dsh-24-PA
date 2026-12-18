@@ -200,7 +200,14 @@ it('入口打开：主人的补充归到已在办的交办——引用原消息�
     .toEqual([{ kind: 'clarify', inbox_event_id: 'om_follow_f' }, { kind: 'clarify', inbox_event_id: 'om_follow_f2' }]);
 
   // The owner answers the first question by quoting it: the original words, found again by the question's message id, go to the item they named.
-  await inject('om_follow_answer', { text: '日程查询', messageId: 'om_msg_answer', parentMessageId: platformMessageOf(rows, 'clarify:om_follow_f') });
+  await inject('om_follow_proposal', { text: '改成第一个', messageId: 'om_msg_proposal', parentMessageId: platformMessageOf(rows, 'clarify:om_follow_f') });
+  await sent('clarify:om_follow_proposal');
+  const suggested = rows("select content from pa24_outbox where dedup_key = 'clarify:om_follow_proposal'")[0];
+  expect(textOf(suggested)).toContain('先核对第 1 项');
+  expect([inputsOf(a.id).length, inputsOf(b.id).length]).toEqual([1, 1]);
+  expect(count('routing_decision', "where kind = 'attach'")).toBe(0);
+  expect(llm.log.filter(entry => entry.workChoice)).toMatchObject([{ tools:[], toolResults:[] }]);
+  await inject('om_follow_answer', { text: a.id, messageId: 'om_msg_answer', parentMessageId: platformMessageOf(rows, 'clarify:om_follow_proposal') });
   await host.waitUntil(() => inputsOf(a.id).length === 2, { label: '补充交给日程', timeoutMs: 120_000 });
   expect(inputsOf(b.id)).toHaveLength(1);
   expect(count('routing_decision', "where kind = 'attach'")).toBe(1);
@@ -219,12 +226,13 @@ it('入口打开：主人的补充归到已在办的交办——引用原消息�
   expect(handed.length).toBeGreaterThan(0);
   const words = [...new Set(handed.flatMap(request => request.inputs).flatMap(textBlocks).filter(text => text.includes('[本人补充]')))];
   expect(words).toHaveLength(1);
-  expect(words[0]).toContain(`[本人补充] ${supplement}\n[主人在选择时写道] 日程查询\n\n[路由依据：主人回复澄清消息，选定事项「日程查询」]`);
+  expect(words[0]).toContain(`[本人补充] ${supplement}\n[主人在选择时写道] 改成第一个\n${a.id}\n\n[路由依据：主人回复澄清消息，选定事项「日程查询」]`);
   expect(handed.every(request => textBlocks(request.inputs[0]).join('\n').includes(`本项原文依据：「${QUOTE_A}」`))).toBe(true);
   expect(rows("select t.origin_event_id, d.kind, w.role from pa24_trigger_disposition d join pa24_trigger_event t on t.id = d.trigger_id join pa24_work_item w on w.id = d.work_item_id where d.kind in ('decision', 'reached') and t.origin_event_id <> 'om_follow_e' order by t.origin_event_id, d.kind"))
     .toEqual([
       { origin_event_id: 'om_follow_answer', kind: 'decision', role: 'calendar' }, { origin_event_id: 'om_follow_answer', kind: 'reached', role: 'calendar' },
       { origin_event_id: 'om_follow_f', kind: 'decision', role: 'calendar' }, { origin_event_id: 'om_follow_f', kind: 'reached', role: 'calendar' },
+      { origin_event_id: 'om_follow_proposal', kind: 'decision', role: 'calendar' }, { origin_event_id: 'om_follow_proposal', kind: 'reached', role: 'calendar' },
     ]);
   expect(rows("select status from pa24_inbox where event_id = 'om_follow_answer'")).toEqual([{ status: 'delivered' }]);
 
@@ -245,16 +253,16 @@ it('入口打开：主人的补充归到已在办的交办——引用原消息�
   // All along: one message evaluated, two work items, two mandates. Every supplement is an attach decision on the item's own mandate, without an evaluation.
   expect(count('routing_eval')).toBe(1);
   expect([count('work_item'), count('work_mandate')]).toEqual([2, 2]);
-  expect(count('trigger_event')).toBe(5);
+  expect(count('trigger_event')).toBe(6);
   expect(rows("select t.origin_event_id, d.reason_code, w.role, d.mandate_id = w.mandate_id as own_mandate, d.eval_id from pa24_routing_decision d join pa24_trigger_event t on t.id = d.trigger_id join pa24_work_item w on w.id = d.work_item_id where d.kind = 'attach' order by t.origin_event_id"))
     .toEqual([
       { origin_event_id: 'om_follow_f', reason_code: 'owner_answer', role: 'calendar', own_mandate: 1, eval_id: null },
       { origin_event_id: 'om_follow_result', reason_code: 'quoted_result', role: 'calendar', own_mandate: 1, eval_id: null },
     ]);
   expect(rows("select status from pa24_inbox where event_id = 'om_follow_result'")).toEqual([{ status: 'delivered' }]);
-  // Nothing else was sent to the owner: one receipt, two questions, two results of the schedule item, one of the to-do item.
+  // Nothing else was sent to the owner: one receipt, three questions, two results of the schedule item, one of the to-do item.
   expect(rows('select dedup_key from pa24_outbox').map(row => row.dedup_key.replace(/:result:t\d+(:g\d+)?$/, ':result')).sort())
-    .toEqual(['clarify:om_follow_f', 'clarify:om_follow_f2', 'reply:om_follow_e:1', `workitem:${a.id}:result`, `workitem:${a.id}:result`, `workitem:${b.id}:result`].sort());
+    .toEqual(['clarify:om_follow_f', 'clarify:om_follow_f2', 'clarify:om_follow_proposal', 'reply:om_follow_e:1', `workitem:${a.id}:result`, `workitem:${a.id}:result`, `workitem:${b.id}:result`].sort());
 }, 600_000);
 
 it('按项授权：只获准读团队日历的项只读它、答复里有它的日程，另一日历读 0；没拿到写授权的项建日程被拒并留记录，平台写 0；拿到写授权的项在获准日历写 1 次、另一日历 0，操作带主人原话依据；要发给客户的邀请和带参会人的日程都被拒，对客户发 0（验收 3、4）', async () => {
@@ -464,7 +472,7 @@ it('交回：持有补充的运行经 pa24_run 带理由交回——所需的业
   await host.waitUntil(() => llm.log.filter(waitingOnModel).length === 2, { label: '两项都在进行', timeoutMs: 120_000 });
   await inject('om_hand_f', { text: SUPPLEMENT, messageId: 'om_msg_hand_f', parentMessageId: 'om_msg_hand_e' });
   await sent('clarify:om_hand_f');
-  await inject('om_hand_answer', { text: '日程查询', messageId: 'om_msg_hand_answer', parentMessageId: platformMessageOf(rows, 'clarify:om_hand_f') });
+  await inject('om_hand_answer', { text: a.id, messageId: 'om_msg_hand_answer', parentMessageId: platformMessageOf(rows, 'clarify:om_hand_f') });
   await host.waitUntil(() => inputsOf(a.id).length === 2, { label: '补充交给日程', timeoutMs: 120_000 });
   release();
   await host.waitUntil(() => rows("select status from pa24_outbox where dedup_key like 'reply:om_hand_f:%'").some(row => row.status === 'sent'), { label: '重评答复送达', timeoutMs: 120_000 });

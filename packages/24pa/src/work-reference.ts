@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { pickItem, sameNames, type Located } from './work-attach.js';
+import { pickItem, pickWorkNumber, sameNames, type Located } from './work-attach.js';
 import { assertRoutedEntry, checkEntry, isPilotPolicy } from './ontology-worker.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';
 import type { WorkItemRow } from './repo/work.js';
@@ -70,7 +70,8 @@ async function verifyChoice(context: Context, trigger: TriggerEventRow, decision
     const { quoted: shown } = await locateReference(context, answer);
     if (shown.kind !== 'answer' || shown.supplement.id !== trigger.id) throw uncertain();
     if (!sameNames(ids, [trigger.id, ...shown.earlier.map(row => row.id), id])) continue;
-    if (confirmed || pickItem(shown.candidates, answer.text)?.item.id !== workId) throw uncertain();
+    const selected = (shown.explicit ? pickWorkNumber : pickItem)(shown.candidates, answer.text);
+    if (confirmed || selected?.item.id !== workId) throw uncertain();
     confirmed = true;
   }
   if (!confirmed) throw uncertain();

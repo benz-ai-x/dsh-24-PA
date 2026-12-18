@@ -5,7 +5,7 @@ import { MaterialActions, memoAcknowledged } from './material-actions.js';
 import { MinutesActions } from './minutes-actions.js';
 import { KeyedQueue } from './keyed-queue.js';
 import { requirementModel } from './requirement-model.js';
-import { understandWith } from './requirement.js';
+import { suggestWorkChoice, understandWith } from './requirement.js';
 import { DesktopConversation } from './desktop-conversation.js';
 import { OwnerWorkspace } from './owner-workspace.js';
 import { meetingDetail, assertMeetingSource } from './meeting-material.js';
@@ -97,7 +97,7 @@ import { todoCompletion, todoReference, todoScopeQuestion } from './todo-referen
 import { panelSourceActions } from './ontology-business.js';
 import { isPlanReadWork, planReadCompletion, planReadHold } from './accepted-plan-result.js';
 import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools, knownTenant, pilotPolicy } from './ontology-worker.js';
-import { pickItem, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
+import { choiceSnapshot, pickItem, pickWorkNumber, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
 import { IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
 import { acquireHostLock, type HostLock } from './lock.js';
 import { template, ConfigError, VOLC_TTS_VOICES, type PaConfig } from './config.js';
@@ -2923,7 +2923,9 @@ export class PaRuntime {
     if (located.kind === 'invalid') return reject();
     if (located.kind === 'none' || !located.candidates.length) return remote && parent ? reject() : false;
     const candidates = located.candidates;
-    const chosen = located.kind === 'answer' ? pickItem(candidates, input) : candidates.length === 1 ? candidates[0] : null;
+    const structuredChoice = this.dbRef.kind === 'sqlite';
+    const chosen = located.kind !== 'answer' ? candidates.length === 1 ? candidates[0] : null
+      : !structuredChoice ? pickItem(candidates, input) : located.snapshotCurrent ? pickWorkNumber(candidates, input) : null;
     const { trigger, duplicate } = await routing.registerMessage(message);
     if (duplicate) return true;
     if (this.routerPilot) {
@@ -2969,8 +2971,23 @@ export class PaRuntime {
       await this.supplement(candidates[0]!, { supplement: trigger, answers: [], reason: located.reason, inboxEventId: row.event_id });
       return true;
     }
-    // Not settled: the owner is asked. The same message again is the same question.
-    const question = await routing.attach.offer(trigger, candidates, { again: located.kind === 'answer' });
+    let suggestion: number | undefined;
+    if (structuredChoice && located.kind === 'answer') {
+      if (candidates.some(({ item }) => item.mandate_state !== 'active')) {
+        await this.notifyEntry(`choice-stale:${row.event_id}`, '原问题中的交办授权已变化。请引用当前交办的结果或最新回执，再写明完整编号。', trigger);
+        return reject();
+      }
+      const offered = (await routing.repos.triggerDispositions.ofTrigger(trigger.id)).some(row => row.kind === 'offered');
+      if (!offered && located.snapshotCurrent) {
+        try {
+          suggestion = await suggestWorkChoice(this.interpretRequirement, input, candidates.map(({ item, quote }) => ({ title: item.title, quote })));
+        } catch { /* Ask the owner to choose when the model cannot resolve the reply. */ }
+        const current = await Promise.all(candidates.map(async candidate => ({ ...candidate, item: await routing.repos.workItems.get(candidate.item.id) })));
+        if (current.some(row => !row.item) || !isDeepStrictEqual(choiceSnapshot(candidates), choiceSnapshot(current as AttachCandidate[]))
+          || !(await this.routingVerdict(trigger)).admitted) return reject();
+      }
+    }
+    const question = await routing.attach.offer(trigger, candidates, { again: located.kind === 'answer', suggestion });
     await this.notifyEntry(question.key, question.text, trigger);
     await this.repos!.inbox.mark(row.event_id, { status: 'delivered', requestId: question.key });
     return true;

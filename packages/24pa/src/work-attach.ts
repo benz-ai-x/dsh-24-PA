@@ -31,30 +31,51 @@ export type Located =
   | { kind: 'work'; candidates: AttachCandidate[]; reason: AttachReason }
   /** An answer to the entry's question: the supplement it answers, what the owner wrote before while choosing,
    * and what was offered to them. */
-  | { kind: 'answer'; supplement: TriggerEventRow; earlier: TriggerEventRow[]; candidates: AttachCandidate[] };
+  | { kind: 'answer'; supplement: TriggerEventRow; earlier: TriggerEventRow[]; candidates: AttachCandidate[]; snapshotCurrent: boolean; explicit: boolean };
 
 type Question = { kind: 'question'; trigger: TriggerEventRow; parent: string; text: string };
 
 const invalid = { kind: 'invalid' } as const;
-const questionText = (candidates: readonly AttachCandidate[], again: boolean) => whichItemQuestion({
+const questionText = (candidates: readonly AttachCandidate[], again: boolean, suggestion?: number, requireNumber = false) => whichItemQuestion({
   candidates: candidates.map(candidate => ({ title: candidate.item.title, quote: candidate.quote, workItemId: candidate.item.id })), again,
-});
+}) + (suggestion === undefined ? '' : `
+可先核对第 ${suggestion} 项。请回复本消息并写出完整交办编号确认。`) + (requireNumber && suggestion === undefined ? `
+请回复本消息并写出完整交办编号确认。` : '');
 
-/**
- * A choice must account for the whole answer. A substring could name
- * exactly the meeting the owner excluded ("不是项目讨论，是第二项").
- */
+const normalizeAnswer = (answer: string) => answer.trim().replace(/[。.!！]$/u, '').trim();
+const selection = (answer: string) => answer.replace(/^(?:我选|选择|选|是)\s*/u, '').replace(/\s*(?:那件|那项|这一项)$/u, '');
+const exactNumber = (answer: string) =>
+  /^(?:交办|事项)?编号\s*[:：]?\s*(pa24-work-[a-zA-Z0-9_-]+)$/u.exec(answer)?.[1] ?? answer;
+
+export function pickWorkNumber(candidates: readonly AttachCandidate[], answer: string) {
+  const target = exactNumber(selection(normalizeAnswer(answer)));
+  return candidates.find(({ item }) => item.id === target) ?? null;
+}
+
+/** Keep the original spelling of historical answers for receipt verification. */
 export function pickItem(candidates: readonly AttachCandidate[], answer: string): AttachCandidate | null {
-  const said = answer.trim().replace(/[。.!！]$/u, '').trim();
+  const said = normalizeAnswer(answer);
   if (!said || /[?？不别勿或否]/u.test(said)) return null;
-  const choice = said.replace(/^(?:我选|选择|选|是)\s*/u, '').replace(/\s*(?:那件|那项|这一项)$/u, '');
-  const namedId = /^(?:交办|事项)?编号\s*[:：]?\s*(pa24-work-[a-zA-Z0-9_-]+)$/u.exec(choice)?.[1];
+  const choice = selection(said), namedId = exactNumber(choice);
   const number = /^([1-9]\d*)$/.exec(choice)?.[1] ?? /^第\s*([1-9]\d*|[一二三四五六七八九十])\s*[项个条]$/u.exec(choice)?.[1];
   const index = number && /^\d+$/.test(number) ? Number(number) - 1 : '一二三四五六七八九十'.indexOf(number ?? '-');
   const matches = candidates.filter(({ item, quote }, position) =>
     position === index || item.id === namedId || [item.id, quote, item.title].some(label => label && (label === said || label === choice)));
   return matches.length === 1 ? matches[0]! : null;
 }
+
+/** A Worker may report progress while the chooser is open. Its displayed
+ * identity, authorization and execution destination must stay the same. */
+export function choiceSnapshot(candidates: readonly AttachCandidate[]) {
+  return candidates.map(({ item, decisionItemId, quote }) =>
+    [item.id, decisionItemId, quote, item.title, item.mandate_id, item.mandate_state, item.execution_mode, item.child_session_id]);
+}
+
+const choiceLifetime = 15 * 60_000;
+const offerPrefix = 'offer-v2-';
+const offerId = (stamp: string, workId: string) => offerPrefix + short(jsonFingerprint([stamp, workId]));
+const offerStamp = (trigger: TriggerEventRow, candidates: readonly AttachCandidate[]) => jsonFingerprint(
+  [trigger.id, trigger.source_identity, trigger.session_id, trigger.binding_generation, choiceSnapshot(candidates)]);
 
 /** Whether two lists name the same things, whatever their order. */
 export const sameNames = (left: readonly string[], right: readonly string[]): boolean =>
@@ -180,18 +201,19 @@ export class WorkAttach {
 
   /** The owner is asked which of several pieces of work the reply belongs to. On record: the reply was offered
    * to each of them. Asking again about the same reply writes nothing new, and is the same question. */
-  async offer(trigger: TriggerEventRow, candidates: readonly AttachCandidate[], options: { again?: boolean } = {}): Promise<{ key: string; text: string }> {
+  async offer(trigger: TriggerEventRow, candidates: readonly AttachCandidate[], options: { again?: boolean; suggestion?: number } = {}): Promise<{ key: string; text: string }> {
     const { triggerDispositions } = this.deps.repos;
+    const stamp = this.deps.db.kind === 'sqlite' ? offerStamp(trigger, candidates) : null;
     await this.deps.db.withTransaction(async tx => {
       for (const candidate of candidates) {
         if ((await triggerDispositions.kindsFor(trigger.id, candidate.item.id, tx)).includes('offered')) continue;
         await triggerDispositions.record({
-          id: `disposition-${short(jsonFingerprint([trigger.id, 'offered', candidate.item.id]))}`, trigger_id: trigger.id,
+          id: stamp ? offerId(stamp, candidate.item.id) : `disposition-${short(jsonFingerprint([trigger.id, 'offered', candidate.item.id]))}`, trigger_id: trigger.id,
           decision_item_id: candidate.decisionItemId, kind: 'offered', decision_id: null, work_item_id: candidate.item.id,
         }, tx);
       }
     });
-    return { key: `clarify:${trigger.origin_event_id}`, text: questionText(candidates, !!options.again) };
+    return { key: `clarify:${trigger.origin_event_id}`, text: questionText(candidates, !!options.again, options.suggestion, !!stamp && !!options.again) };
   }
 
   /** Whether a message was handed to some piece of work already: the same message again, or another answer
@@ -299,13 +321,22 @@ export class WorkAttach {
     if (original.kind !== 'work' || original.candidates.length < 2) return invalid;
     const candidates = original.candidates;
     const expected = candidates.map(candidate => candidate.item.id);
+    let snapshotCurrent = true, explicit = false;
     for (const [index, { trigger, text }] of chain.entries()) {
       const offered = (await this.deps.repos.triggerDispositions.ofTrigger(trigger.id)).filter(row => row.kind === 'offered');
       if (!sameNames(expected, offered.map(row => row.work_item_id ?? ''))) return invalid;
       const position = (candidate: AttachCandidate) => text.indexOf(`（编号 ${candidate.item.id}）`);
       candidates.sort((a, b) => position(a) - position(b));
-      if (text !== questionText(candidates, index > 0)) return invalid;
+      const versioned = offered.every(row => row.id.startsWith(offerPrefix));
+      if (text !== questionText(candidates, index > 0, undefined, versioned && index > 0)
+        && !(versioned && candidates.some((_, position) => text === questionText(candidates, index > 0, position + 1)))) return invalid;
+      if (versioned && index === chain.length - 1) {
+        explicit = true;
+        const stamp = offerStamp(trigger, candidates);
+        snapshotCurrent = offered.every(row => row.id === offerId(stamp, row.work_item_id!)
+          && Date.now() - row.created_at.getTime() < choiceLifetime);
+      }
     }
-    return { kind: 'answer', supplement: chain[0]!.trigger, earlier: chain.slice(1).map(row => row.trigger), candidates };
+    return { kind: 'answer', supplement: chain[0]!.trigger, earlier: chain.slice(1).map(row => row.trigger), candidates, snapshotCurrent, explicit };
   }
 }
