@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { SourceRegistry } from '../../lib/source-registry.js';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { createRepos } from '../../lib/repo.js';
 import { visiblePlanning, hiddenPlanningItems } from '../../lib/planning-projection.js';
@@ -506,8 +507,9 @@ it.each([undefined, 'event-calendar'])('企微授权范围不限定事件所属�
   const scopeHash = sourceScopeFingerprint(source), nativeId = 'wecom-event';
   await db.query('insert into pa24.source_registration (id, registration, scope_hash, identity_key) values ($1,$2,$3,$4)',
     [source.id, JSON.stringify(source), scopeHash, identityKey]);
-  const registry = { list: async () => ({ entries: [{ ...source, revision: 1, evidence: { state: 'verified', capabilities: { read: 'allowed' },
-    identity, resource: { kind: source.resourceKind, id: source.resourceId } } }] }) };
+  const registry = new SourceRegistry({});
+  registry.list = async () => ({ entries: [{ ...source, revision: 1, evidence: { state: 'verified', capabilities: { read: 'allowed' },
+    identity, resource: { kind: source.resourceKind, id: source.resourceId } } }] });
   const observation = { kind: 'calendar', platform: source.platform, sourceId: source.id, registrationRevision: 1,
     identityKey, nativeId, scopeHash, calendarId, eventId: nativeId, start, end, observedAt: start };
   const reference = { kind: 'calendar', purpose: 'context', id: sourceObjectId({ ...source, identityKey }, nativeId), observation };

@@ -1,3 +1,4 @@
+import { SourceRegistry } from '../../lib/source-registry.js';
 // SQLite and the review pipeline use their production implementations. All
 // meeting records, calendar observations, CLI responses and card clicks are synthetic.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -40,7 +41,7 @@ beforeEach(async () => {
   pipeline = f.rt.handwriting;
   repos = f.rt.repos;
   registry = [];
-  ctx = { workspaceId: f.rt.backupWorkspaceId, owner: 'owner', repos, registry: { list: async () => ({ entries: registry }) },
+  ctx = { workspaceId: f.rt.backupWorkspaceId, owner: 'owner', repos, registry: Object.assign(new SourceRegistry({}), { list: async () => ({ entries: registry }) }),
     canRead: source => source.accountFingerprint === 'allowed' };
 });
 afterEach(async () => { await f?.cleanup(); });
