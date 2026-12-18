@@ -98,8 +98,8 @@ async function response(endpoint, payload, signal) {
   if (op === 'morning_read' && services.plan) return { workspaceBinding, itemId, timeZone, schedule, plan: services.plan,
     receipt: services.receipt, voice: morningVoice(services.tts, false) };
   if (op === 'morning_read' || op === 'morning_listen') {
-    const runtime = { config: { timeZone, tts: services.tts }, secretValue: () => null, repos: { health, digests: { listPlans: async () => [] } } };
-    return morningPreview(runtime, scope, payload, { synth: () => services.synth });
+    return morningPreview({ config: { timeZone, tts: services.tts }, voiceCredential: () => false,
+      repos: { health, digests: { listPlans: async () => [] } }, synth: () => services.synth }, scope, payload);
   }
   return desk.run(scope, payload);
 }
