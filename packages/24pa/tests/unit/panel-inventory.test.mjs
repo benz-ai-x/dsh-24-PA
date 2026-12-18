@@ -61,6 +61,7 @@ function fixture() {
       apply(_value, _scope, args) {
         trace.push({ path, args });
         if (path === 'inspectWorkspace') return args[0]();
+        if (path === 'sourceRegistry.list') return { entries: [] };
         if (path === 'getTransport') return { inject: stub('transport.inject') };
         if (path === 'snapshot') return { workspace: null };
         if (path === 'listRoles') return [];
