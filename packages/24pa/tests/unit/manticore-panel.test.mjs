@@ -26,7 +26,7 @@ beforeEach(async () => {
   language = 'zh'; binding = 'binding-a'; requests = []; fault = null; delayed = null; savedBlob = null; intervals = []; emptyHistory = false; win.localStorage.clear();
   weixin = { phase: 'unbound', binding: null };
   authorizationDelivery = null;
-  wecomHealth = { id: 'wecom-cli', state: 'info', message: '企微来源或渠道已启用，但尚未执行接入检查（用 pa24_connection action=wecom_check 发起只读检查）' };
+  wecomHealth = { id: 'wecom-cli', state: 'info', message: '企微来源或渠道已启用，尚无可用接入检查证据（用 pa24_connection action=wecom_check 发起只读检查）' };
   const draft = taskPlanDraft(form(), 'Asia/Shanghai');
   plan = { id: 'plan-a', kind: 'daily', title: '项目晨报', revision: 1, skill: 'digest-morning', status: 'paused', owner_enabled: false, task_config: draft.configuration, task_authorization: auth(), schedule_spec: draft.scheduleSpec, schedule_id: null, recycled_at: null, blocks: [], nextTimes: draft.nextTimes };
   work = { id: 'work-a', title: '原交办目标', instruction: '原请求', status: 'completed', origin: 'local', delivery: 'local', result: '原交付物', progress_detail: { stage: '等待主人确认', completed: '原资料已核对', next: '交付结果和出处' }, revision: 1, execution_mode: 'worker', acceptance_required: true, acceptance_status: 'pending', completion_criteria: '核对交付物' };
@@ -705,7 +705,7 @@ it('英文健康报告显示企微尚未检查及只读指引，不误报故障'
   await click(container.querySelector('#pa24-tab-ops'));
   await click([...container.querySelectorAll('button')].find(node => node.getAttribute('aria-label')?.endsWith('Full-app health check')));
   const wecom = [...container.querySelectorAll('.pa24-ready-item')].find(node => node.querySelector('strong')?.textContent === 'WeCom CLI');
-  expect(wecom?.textContent).toContain('No check has run');
+  expect(wecom?.textContent).toContain('No access check result is available');
   expect(wecom?.textContent).toContain('action=wecom_check');
   expect(wecom?.textContent).not.toContain('operation could not be completed');
 });
@@ -724,5 +724,5 @@ it.each([
   await click([...wecomCard().closest('section').querySelectorAll('button')].find(node => node.textContent === 'Refresh'));
   const wecom = wecomCard();
   expect(wecom?.textContent).toContain(message);
-  expect(wecom?.textContent).not.toContain('No check has run');
+  expect(wecom?.textContent).not.toContain('No access check result is available');
 });

@@ -20,6 +20,8 @@ interface HealthDeps {
   sanitize?<T>(value: T): T;
 }
 
+export const WECOM_MODE_COVERAGE = '常规企微业务模式';
+
 /** Checks have bounded, declared coverage. Reading this module never probes a platform. */
 export class ConnectionHealth {
   constructor(private readonly deps: HealthDeps) {}
@@ -84,11 +86,11 @@ export class ConnectionHealth {
             const selected = effectiveSources(config).entries.filter(row => row.platform === 'wecom' && row.enabled);
             if (config.mode === 'demo' || !selected.length && config.notifyChannel !== 'wecom') {
               await save(scope, selected.length ? {
-                state: 'partial', coverage: '常规企微业务模式',
+                state: 'partial', coverage: WECOM_MODE_COVERAGE,
                 message: '已选择企微来源。体验模式限制常规业务读取，单次只读由本人单独确认。',
                 impact: '不更改已核验的账号、来源或独立读取记录。',
                 nextSteps: ['在账号与授权中查看所需范围，只确认这次需要的读取。'],
-              } : { state: 'disabled', coverage: '常规企微业务模式', message: config.mode === 'demo'
+              } : { state: 'disabled', coverage: WECOM_MODE_COVERAGE, message: config.mode === 'demo'
                 ? '体验模式未选择企微来源。可单独确认一次读取。' : '尚未启用企微来源或推送',
                 impact: '不影响独立授权的只读查询。', nextSteps: [] });
               continue;

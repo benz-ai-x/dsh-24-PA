@@ -1,6 +1,6 @@
 import type { AccessDiagnostics } from './feishu.js';
 import type { WecomDiagnostics } from './wecom-channels.js';
-import type { ConnectionHealth, HealthScope } from './connection-health.js';
+import { WECOM_MODE_COVERAGE, type ConnectionHealth, type HealthScope } from './connection-health.js';
 import type { HealthEvidence, HealthState } from './repo/health.js';
 import type { Repos } from './repo/index.js';
 import type { PaDb } from './db.js';
@@ -142,7 +142,8 @@ export class MaintenanceHealth {
         detail: calendarState ? { from: calendarState.from, to: calendarState.to, sources: calendarState.sources } : undefined,
       });
       if (config && usesWecomCli(config)) {
-        const evidence = connectionEvidence.evidence.find(row => row.scope === 'wecom' && row.checkedAt && row.state !== 'unchecked' && row.state !== 'no_activity');
+        const evidence = connectionEvidence.evidence.find(row => row.scope === 'wecom' && row.checkedAt && row.coverage !== WECOM_MODE_COVERAGE
+          && row.state !== 'unchecked' && row.state !== 'no_activity');
         capabilities.push(evidence ? {
           id: 'wecom-cli', state: evidence.state === 'verified' ? 'ok' : evidence.state === 'fault' ? 'error' : 'warn',
           message: evidence.message, detail: { state: evidence.state, checkedAt: evidence.checkedAt, nextSteps: evidence.nextSteps },
@@ -151,7 +152,7 @@ export class MaintenanceHealth {
           state: wecomDiagnostics ? (wecomDiagnostics.cli.state === 'ok' && wecomDiagnostics.identity.state === 'ok' ? 'ok' : 'warn') : 'info',
           message: wecomDiagnostics
             ? `最近检查：${wecomDiagnostics.cli.state === 'ok' ? 'CLI 可用' : wecomDiagnostics.cli.message}；${wecomDiagnostics.identity.message}`
-            : '企微来源或渠道已启用，但尚未执行接入检查（用 pa24_connection action=wecom_check 发起只读检查）',
+            : '企微来源或渠道已启用，尚无可用接入检查证据（用 pa24_connection action=wecom_check 发起只读检查）',
         });
       }
       // F19: voice engine readiness mirrors the lark-cli pattern — verdict from

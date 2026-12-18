@@ -40,7 +40,7 @@ it('只启用独立企微来源也在维护报告显示企微检查入口，读�
     const local = f.agents.get(await f.rt.openLocalSession());
     const before = await f.rt.repos.health.latest();
     const result = await f.rt.maintenance.tool({ action: 'health' }, local);
-    expect(result.capabilities).toContainEqual(expect.objectContaining({ id: 'wecom-cli', state: 'info', message: expect.stringContaining('尚未执行接入检查') }));
+    expect(result.capabilities).toContainEqual(expect.objectContaining({ id: 'wecom-cli', state: 'info', message: expect.stringContaining('尚无可用接入检查证据') }));
     expect(await f.rt.repos.health.latest()).toEqual(before);
     expect(await f.rt.repos.outbox.recent()).toEqual([]);
   } finally { await f.cleanup(); }
@@ -75,5 +75,23 @@ it('重启后能力报告复用原企微故障证据，配置变化后标记旧�
     expect(cli).not.toHaveBeenCalled();
     expect((await restarted.repos.health.latest()).find(row => row.scope === 'wecom')).toEqual(saved);
     expect(await restarted.repos.outbox.recent()).toEqual([]);
+  } finally { await f.cleanup(); }
+});
+
+it('体验模式记录读取限制，仍显示实际收到的本地企微 CLI 故障', async () => {
+  const f = await fixture({ wecomCliBin: 'missing-wecom-cli' });
+  try {
+    const workspace = await f.workspace('demo-wecom-cli', { storage: 'sqlite', mode: 'demo', sources: independentWecomSources });
+    await f.rt.bind(workspace);
+    const local = f.agents.get(await f.rt.openLocalSession());
+    const checked = await f.rt.wecomCheck();
+    expect(checked.cli.state).toBe('error');
+    const report = await f.rt.maintenance.tool({ action: 'health' }, local);
+    expect(report.capabilities).toContainEqual(expect.objectContaining({ id: 'wecom-cli', state: 'warn',
+      message: expect.stringContaining(checked.cli.message) }));
+    expect(report.connectionEvidence.evidence.find(row => row.scope === 'wecom')).toMatchObject({
+      state: 'partial', message: expect.stringContaining('体验模式限制常规业务读取'),
+    });
+    expect(await f.rt.repos.outbox.recent()).toEqual([]);
   } finally { await f.cleanup(); }
 });

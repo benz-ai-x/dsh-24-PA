@@ -1569,7 +1569,7 @@ window.__ModuleLoader__.load({
             }[c.detail?.state];
             if (savedStatus) return L(c.message, savedStatus);
             return c.state === 'info'
-              ? L(c.message, 'WeCom is configured. No check has run. To check access without changing it, use pa24_connection with action=wecom_check.')
+              ? L(c.message, 'WeCom is configured. No access check result is available. To run a read-only check, use pa24_connection with action=wecom_check.')
               : technicalText(c.message);
           };
           const button = (name, label, onClick, props = {}) => h('button', { type: 'button', onClick, ...props }, icon(name), label);
