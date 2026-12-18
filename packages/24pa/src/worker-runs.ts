@@ -43,6 +43,7 @@ export class WorkerRuns {
     lease?<T>(work: () => Promise<T>): Promise<T>;
     context(): { repos: Repos; path: string; binding: string } | null;
     allowed(role: string): boolean;
+    authorizeTool?(item: import('./repo.js').WorkItemRow, name: string): Promise<void>;
     expire(workId: string): Promise<void>;
     cancel?(workId: string): Promise<void>;
   }) {
@@ -161,6 +162,7 @@ export class WorkerRuns {
         const execute = async () => {
         const active = await this.authorized(current);
         await this.observe(current.session, true);
+        await this.deps.authorizeTool?.(active.item, call.name);
         const key = await active.context.repos.workerRuns.call(active.run.id, call.name, call.arguments);
         this.activeCalls.add(key);
         this.callKeys.set(call, { runId: active.run.id, key });

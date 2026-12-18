@@ -1,3 +1,4 @@
+import { roleGrant, WORKER_CONTRACTS } from '../../lib/roles.js';
 // B2 prompt snapshot tests: anchors that must survive any prompt change.
 // These are copy guards, not copy approval — a failing anchor means the
 // change was made without bumping/reviewing PROMPTS_VERSION.
@@ -295,3 +296,21 @@ describe('dispatchableExecutors：路由提示段末尾的可分派清单（#350
   });
 });
 
+
+
+it('editing the display for all seven workers leaves registered role grants and completion contracts intact', () => {
+  const ids = Object.keys(WORKER_CONTRACTS);
+  expect(ids).toHaveLength(7);
+  for (const id of ids) {
+    const original = WORKER_PROMPTS[id];
+    const contract = WORKER_CONTRACTS[id];
+    const role = { id, name: id, brief: contract.brief, persona: 'actual role persona', available: true, actions: { calendar_query() {} } };
+    const originalGrant = roleGrant(role);
+    try {
+      WORKER_PROMPTS[id] = { ...original, brief: 'reviewed display copy', doneCriteria: 'new display only' };
+      expect(WORKER_CONTRACTS[id]).toEqual(original);
+      expect(roleGrant(role)).toEqual(originalGrant);
+      expect(roleGrant({ ...role, brief: 'changed actual role responsibilities' }).personaHash).not.toBe(originalGrant.personaHash);
+    } finally { WORKER_PROMPTS[id] = original; }
+  }
+});

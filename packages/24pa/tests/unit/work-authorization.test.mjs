@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { itemCapabilities } from '../../lib/routing-tools.js';
+import { itemCapabilities } from '../../lib/work-authorization.js';
 import { sourceScopeFingerprint } from '../../lib/source-config.js';
 import { authorizeWorkAction } from '../../lib/work-authorization.js';
 

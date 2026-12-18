@@ -21,7 +21,8 @@ import { SkillRunTemplates } from './skill-run-template.js';
 import { toolStateForResume, initialRunControl, beginRunAttempt, blockRun, clearRunBlock, runControlSummary, type RunBlockKind } from './run-control.js';
 import { isDeepStrictEqual } from 'node:util';
 import { planTriggerId } from './repo/plan-trigger.js';
-import { actionGrants, type SkillDispatch } from './work-router.js';
+import { actionGrants } from './roles.js';
+import type { SkillDispatch } from './work-router.js';
 import type { LaunchOutcome } from './run-admission.js';
 import { dispatchBasis } from './dispatch-basis.js';
 

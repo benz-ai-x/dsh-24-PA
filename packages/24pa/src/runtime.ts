@@ -83,7 +83,7 @@ import { enqueueOutbox } from './repo/outbox.js';
 import { createRepos, type Repos, type WorkItemRow, type CalendarEventRow, type NewOutbox, type TriggerEventRow } from './repo.js';
 import { recoverWeixinReply } from './weixin-recovery.js';
 import { RoutingEntry, leadRequestId } from './routing-entry.js';
-import { RoutingTools, roleGrant, type DelegationArgs, type RouteDecisionInput, type RouteItemInput, type RouteRevokeInput } from './routing-tools.js';
+import { RoutingTools, type DelegationArgs, type RouteDecisionInput, type RouteItemInput, type RouteRevokeInput } from './routing-tools.js';
 import { RunAdmission, type LaunchIntent, type LaunchOutcome, type LaunchRead, LAUNCH_GAPS, DEFAULT_START_AGAIN_DELAY_MS, isCurrentLaunch, isWaitingForLaunch } from './run-admission.js';
 import { launchWaitingWords } from './repo/work-item-state.js';
 import type { Pa24Events } from './host-events.js';
@@ -153,10 +153,10 @@ import { FeishuChannels } from './feishu-channels.js';
 import { text, nowIso, isoDate, eventFingerprint, hash, platformMessageKey } from './util.js';
 import { localDay } from './calendar-time.js';
 
-import { RoleRegistry, bindBuiltinAction, type BuiltinAction, type WorkerRoleDefinition,
+import { RoleRegistry, bindBuiltinAction, roleGrant, workerRoleTools, WORKER_CONTRACTS, type BuiltinAction, type BuiltinWorkerId, type WorkerRoleDefinition,
   type WorkerActionHandler, type WorkerActionGuard, type RuntimeRole } from './roles.js';
 import {
-  WORKER_PROMPTS, type BuiltinWorkerId,
+  WORKER_PROMPTS,
   workerPersonaFor,
   workerStartPrompt,
   workspaceRulesSection,
@@ -1065,7 +1065,7 @@ export class PaRuntime {
         return [key, handler];
       }));
       this.roles.register({ id, name, persona: SKILL_SOURCED_PERSONA_PLACEHOLDER,
-        brief: WORKER_PROMPTS[id].brief, available: true, actions: bound });
+        brief: WORKER_CONTRACTS[id].brief, available: true, actions: bound });
     };
     register('tasks', '待办管理', {
       task_create: async (args, item, guard) => this.taskLifecycle.create(item, args, guard),
@@ -2133,7 +2133,7 @@ export class PaRuntime {
 
   /** Freeze the same tool set that the host can show the Worker. A missing mandate must never expose memory. */
   private async workerTools(item: WorkItemRow) {
-    const current = [...ROLE_TOOLS.worker!, ...(this.roles.get(item.role)?.tools ?? [])];
+    const current = workerRoleTools(this.roles.get(item.role));
     if (!item.decision_id) return current;
     const execution = (await this.repos?.workMandates.forWork(item.id))?.snapshot.execution;
     const pinned = execution?.kind === 'role' ? execution.tools : evidenceTools;
@@ -2146,10 +2146,12 @@ export class PaRuntime {
     if (!agent) return null;
     if (this.weixin.remote(agent.id)) return { allow: [...ROLE_TOOLS['weixin-access']!, ...this.routerEntryTools('weixin-access', agent)], active: this.roleFor(agent) === 'weixin-access' };
     const item = this.workItemByChild.get(agent.id);
-    if (item && item.execution_mode !== 'skill') return {
-      allow: [...ROLE_TOOLS.worker!, ...(this.roles.get(item.role)?.tools ?? [])], active: this.roleFor(agent) === 'worker',
-      ...(item.decision_id ? { pinnedTools: () => this.workerTools(item) } : {}),
-    };
+    if (item && item.execution_mode !== 'skill') {
+      const role = this.roles.get(item.role);
+      return { allow: workerRoleTools(role),
+        active: this.roleFor(agent) === 'worker' && role?.available === true && this.config?.enabledWorkers.includes(role.id) === true,
+        ...(item.decision_id ? { pinnedTools: () => this.workerTools(item) } : {}) };
+    }
     const parent = agent.session.header.parentSession;
     const parentId = typeof parent === 'string' ? parent : parent?.id;
     // An unregistered child has no business authority, even if a Host plugin
@@ -2212,6 +2214,18 @@ export class PaRuntime {
     lease: work => this.executions.run(work),
     context: () => this.repos && this.workspace && this.workspaceBinding ? { repos: this.repos, path: this.workspace.statePath, binding: this.workspaceBinding } : null,
     allowed: role => this.config?.enabledWorkers.includes(role) === true && !this.closed && !this.workspaceChanging,
+    authorizeTool: async (item, name) => {
+      // pa24_work already records its action-level grant/refusal. A worker
+      // may still report or hand back a supplement after business revocation.
+      if (this.dbRef.kind !== 'sqlite' || name === 'pa24_work' || name === 'pa24_run') return;
+      const current = this.roles.get(item.role);
+      if (!current?.available || !workerRoleTools(current).includes(name)) throw new Error('工具权限已变化。');
+      const workspaceId = (await this.ontologyWorkspace()).workspaceId;
+      const mandate = await this.checkWorkOrigin(item, workspaceId);
+      if (mandate && (item.mandate_state !== 'active' || mandate.execution.kind !== 'role' || !mandate.execution.tools.includes(name))) {
+        throw new Error('交办授权已撤回或不包含该工具。');
+      }
+    },
     expire: async id => { await this.workLifecycle.stop(id, 'timed_out'); },
     cancel: async id => { await this.workLifecycle.stop(id); },
   });
@@ -3863,7 +3877,7 @@ export class PaRuntime {
           // Raw delegation text only; context is composed when the child starts.
           instruction,
           owner_input: ownerInput,
-          completion_criteria: args.completionCriteria ? text(args.completionCriteria, 4000) : WORKER_PROMPTS[args.worker as keyof typeof WORKER_PROMPTS]?.doneCriteria ?? roleDef.brief,
+          completion_criteria: args.completionCriteria ? text(args.completionCriteria, 4000) : WORKER_CONTRACTS[args.worker]?.doneCriteria ?? roleDef.brief,
           acceptance_required: args.acceptanceRequired === true, parent_work_item_id: args.parentWorkId ?? null,
           skill: args.worker === 'skill' ? args.skill! : null,
           skill_definition: skillDefinition,
@@ -3948,7 +3962,8 @@ export class PaRuntime {
     // carry the old composite instruction with its own time/brief lines;
     // they render one redundant pair of those lines until drained.
     const instruction = selected ? `${item.instruction}\n\n任务 skill ${selected.name}：\n${selected.content}` : item.instruction;
-    const doneCriteria = item.completion_criteria ?? WORKER_PROMPTS[item.role]?.doneCriteria;
+    const displayBrief = WORKER_PROMPTS[item.role]?.brief ?? roleDef.brief;
+    const doneCriteria = item.completion_criteria ?? WORKER_CONTRACTS[item.role]?.doneCriteria;
     // Work the isolated entry accepted starts from the owner's own words (#350); the direct path starts from
     // the delegation text.
     const basis = item.decision_id && !runPrompt ? await dispatchBasis(this.repos!, item) : null;
@@ -3956,8 +3971,8 @@ export class PaRuntime {
       type: 'text',
       text: basis
         ? dispatchedWorkerStartPrompt({ title: item.title, ownerMessages: basis.ownerMessages, quote: basis.quote, instruction, nowIso: nowIso(),
-          timeZone: this.config.timeZone, brief: roleDef.brief, doneCriteria, routeNote: basis.routeNote })
-        : workerStartPrompt({ title: item.title, instruction, nowIso: nowIso(), timeZone: this.config.timeZone, brief: roleDef.brief, doneCriteria }),
+          timeZone: this.config.timeZone, brief: displayBrief, doneCriteria, routeNote: basis.routeNote })
+        : workerStartPrompt({ title: item.title, instruction, nowIso: nowIso(), timeZone: this.config.timeZone, brief: displayBrief, doneCriteria }),
     }];
     const note = await this.repos.notes.noteByWorkItem(item.id);
     if (item.role === 'handwriting' && note) {

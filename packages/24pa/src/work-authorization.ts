@@ -2,8 +2,55 @@ import { selectSource, sourceScopeFingerprint, type SourceConfiguration, type So
 import type { CapabilityGrant, WorkMandate } from './repo/work-mandate.js';
 import type { SourceRegistrationRow } from './repo/source.js';
 import type { OwnerIntentRef } from './repo/routing-eval.js';
+import { roleGrant, type WorkerRoleDefinition } from './roles.js';
+import type { SourceCapability } from './source-registry.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
 import { itemReadAllowed, workActionTarget } from './task-plan-access.js';
+
+/** What one routed item may touch, as its decision says (#350): the platform writes the owner's words asked
+ * for, each on the words themselves; the registered source per domain that the item concerns. */
+export interface ItemAccess {
+  readOnly?: SourceDomain;
+  writes: Array<{ domain: SourceDomain; basis: OwnerIntentRef; action?: string } & Pick<CapabilityGrant, 'instruction' | 'reference' | 'todoInstruction' | 'todoReference'>>;
+  targets: Partial<Record<SourceDomain, string>>;
+}
+
+/** What an executor declares, narrowed to one item routed by `pa24_route` (#350): a professional role's actions,
+ * or a managed business Skill's. A platform write is granted only where the owner's own words asked for it, and
+ * on one target fixed here — the source they named, else the workspace's default as it stands; a read of that
+ * domain is narrowed to the source they named. Unclassified actions and writes without a fixed target stay out. */
+export function itemCapabilities(declared: CapabilityGrant[], access: ItemAccess, sources: SourceConfiguration, registrations: SourceRegistrationRow[]): CapabilityGrant[] {
+  const target = (domain: SourceDomain, capability: SourceCapability) => {
+    const sourceId = access.targets[domain];
+    const { source } = selectSource(sources, domain, sourceId ? { sourceId } : {}, capability !== 'read');
+    const row = registrations.find(entry => entry.id === source.id);
+    if (!row || row.removed || row.scope_hash !== sourceScopeFingerprint(source)) throw new Error('来源登记已变更，请重新核对本项的目标。');
+    if (!source.ownerId.trim() && !row.identity_key) throw new Error(`来源「${source.name}」缺少登记身份，请先补齐并核验。`);
+    return { domain, capability, sourceId: source.id, scopeHash: row.scope_hash, registrationRevision: row.revision,
+      ...(row.identity_key ? { identityKey: row.identity_key } : {}) };
+  };
+  const limited = !!(access.targets.calendar || access.targets.todo);
+  const capabilities = declared.flatMap((capability): CapabilityGrant[] => {
+    if (capability.kind !== 'pa24') return [];
+    const scope = workActionTarget(capability.name);
+    if (access.readOnly && (scope?.domain !== access.readOnly || scope.effect !== 'read' || capability.effect !== 'read')) return [];
+    if (!scope) return itemReadAllowed(capability.name, limited) ? [{ ...capability, effect: 'read' }] : [];
+    if (scope.effect === 'read') return access.targets[scope.domain] ? [{ ...capability, targets: [target(scope.domain, 'read')] }] : [capability];
+    const write = access.writes.find(entry => entry.domain === scope.domain && (entry.action === undefined || entry.action === capability.name));
+    if (!write || capability.effect !== 'write') return [];
+    return [{ ...capability, targets: [target(scope.domain, scope.capability)], basis: write.basis, ...(write.action ? { exactAction: true } : {}),
+      ...(write.todoInstruction && { todoInstruction: write.todoInstruction }), ...(write.todoReference && { todoReference: write.todoReference }),
+      ...(write.instruction && { instruction: write.instruction }), ...(write.reference && { reference: write.reference }) }];
+  });
+  if (access.readOnly === 'todo' && !capabilities.length) throw new Error('当前没有待办查询权限。');
+  if (access.readOnly === 'calendar' && !capabilities.some(c => c.name === 'calendar_query')) throw new Error('当前没有日历查询权限。');
+  return capabilities;
+}
+
+export function narrowItemGrant(role: WorkerRoleDefinition, access: ItemAccess, sources: SourceConfiguration, registrations: SourceRegistrationRow[]) {
+  const grant = roleGrant(role);
+  return { ...grant, capabilities: itemCapabilities(grant.capabilities, access, sources, registrations) };
+}
 
 /** Why the business action of a work item was refused. */
 export type RefusalCode = 'not_granted' | 'target_outside' | 'target_unknown' | 'third_party' | 'revoked' | 'no_mandate';
