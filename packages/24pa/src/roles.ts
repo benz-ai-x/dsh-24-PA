@@ -60,9 +60,12 @@ export class RoleRegistry {
     this.roles.set(definition.id, definition);
   }
 
+  constructor(definitions: readonly WorkerRoleDefinition[] = []) {
+    for (const definition of definitions) this.register(definition);
+  }
+
   replace(definitions: readonly WorkerRoleDefinition[]): void {
-    const checked = new RoleRegistry();
-    for (const definition of definitions) checked.register(definition);
+    const checked = new RoleRegistry(definitions);
     this.roles.clear();
     for (const definition of checked.list()) this.roles.set(definition.id, definition);
   }
@@ -82,6 +85,54 @@ export class RoleRegistry {
   /** Registered and currently implementable roles for delegation. */
   available(): WorkerRoleDefinition[] {
     return this.list().filter(r => r.available);
+  }
+}
+
+/** Workspace declarations resolve actions against the same registered implementations. */
+export class WorkspaceRoles extends RoleRegistry {
+  private builtIns: WorkerRoleDefinition[] = [];
+
+  constructor(private readonly action: (name: string) => WorkerActionHandler | undefined) { super(); }
+
+  captureBuiltIns(): void { this.builtIns = this.list(); }
+
+  private actions(names: readonly string[]): Record<string, WorkerActionHandler> {
+    return Object.fromEntries(names.map(name => {
+      const action = this.action(name);
+      if (!action) throw new Error(`未提供该动作实现：${name}。`);
+      return [name, action];
+    }));
+  }
+
+  prepare(declarations: unknown): WorkerRoleDefinition[] {
+    if (!Array.isArray(declarations)) throw new Error('工作区角色目录必须为数组。');
+    const candidate = new RoleRegistry(this.builtIns);
+    for (const role of declarations) {
+      if (candidate.hasRegistered(role.id)) throw new Error(`工作区角色重复或覆盖内置角色：${role.id}。`);
+      candidate.register({ ...role, actions: this.actions(Array.isArray(role.actionNames) ? role.actionNames : []) });
+    }
+    return candidate.list();
+  }
+
+  async registerDeclared(definition: WorkerRoleDefinition, names: readonly string[],
+    save: (declarations: Array<Omit<WorkerRoleDefinition, 'actions' | 'tools'> & { actionNames: string[] }>) => Promise<void>): Promise<void> {
+    if (this.hasRegistered(definition.id)) throw new Error(`角色已注册：${definition.id}。`);
+    const candidate = new RoleRegistry(this.list());
+    candidate.register({ ...definition, actions: { ...definition.actions, ...this.actions(names) } });
+    const declarations = candidate.list().filter(role => !this.builtIns.some(builtin => builtin.id === role.id))
+      .map(({ id, name, persona, brief, available, actions }) => {
+        const actionNames = Object.keys(actions);
+        this.actions(actionNames);
+        return { id, name, persona, brief, available, actionNames };
+      });
+    await save(declarations);
+    this.replace(candidate.list());
+  }
+
+  registerActions(roleId: string, names: readonly string[]): void {
+    const role = this.get(roleId);
+    if (!role) throw new Error(`角色未注册：${roleId}。`);
+    this.register({ ...role, actions: { ...role.actions, ...this.actions(names) } });
   }
 }
 

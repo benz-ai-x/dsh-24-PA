@@ -40,6 +40,18 @@ export class WorkspaceStorage {
 
   remember(path: string) { return replaceRuntimeJson(this.record, { path }); }
 
+  async readRoles(path: string): Promise<unknown> {
+    const contents = await readFile(join(path, '.24pa', 'roles.json'), 'utf8').catch(error => {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    });
+    return contents === null ? [] : JSON.parse(contents);
+  }
+
+  saveRoles(path: string, roles: readonly unknown[]): Promise<void> {
+    return replaceRuntimeJson(join(path, '.24pa', 'roles.json'), roles);
+  }
+
   async migrate(db: PaDb, path: string, owner: string) { await db.migrate(await workspaceLedgerIdentity(path, owner)); }
 
   async readRecord(): Promise<{ path: string; preparing?: string } | null> {

@@ -54,9 +54,8 @@ const feishuSwitchedOn = (config: PaConfig | null | undefined): boolean => confi
 
 /** F42：角色注册占位（≥10 字过校验）；真实 persona 在 Worker 启动时自 skill 目录装载。 */
 const SKILL_SOURCED_PERSONA_PLACEHOLDER = '职责、完成标准与边界经任务 skill（worker-persona-*）在会话启动时装载；此处仅注册占位。';
-import { replaceRuntimeJson } from './runtime-json.js';
 import { resolveVersions } from './readiness.js';
-import { mkdir, realpath, readFile } from 'node:fs/promises';
+import { mkdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DshContext, DshAgent, DshSession, ContentBlock, WorkspaceInfo, ProfileContextService, UserQuestions } from './host.js';
 import { quietUntil } from './preferences.js';
@@ -131,7 +130,7 @@ import { skillHash } from './skill-package.js';
 import { FeishuChannels } from './feishu-channels.js';
 import { text, nowIso, isoDate, eventFingerprint, hash, platformMessageKey } from './util.js';
 
-import { RoleRegistry, bindBuiltinAction, roleGrant, workerRoleTools, WORKER_CONTRACTS, type BuiltinAction, type BuiltinWorkerId, type WorkerRoleDefinition,
+import { WorkspaceRoles, bindBuiltinAction, roleGrant, workerRoleTools, WORKER_CONTRACTS, type BuiltinAction, type BuiltinWorkerId, type WorkerRoleDefinition,
   type WorkerActionHandler, type WorkerActionGuard, type RuntimeRole } from './roles.js';
 import { MemoryStore, type MemoryChange } from './memory.js';
 import { ReminderLedger } from './reminders.js';
@@ -206,7 +205,6 @@ export class PaRuntime {
   private readonly officialConnectors: boolean;
   private readonly changes = new KeyedQueue();
   private readonly executions = new WorkspaceExecution();
-  private builtInRoles: WorkerRoleDefinition[] = [];
   /** The Worker runs this process already asked the host to go on with after a restart: asked once, whatever
    *  brings the lifecycle to look at the run again. */
   private readonly gate = new KeyedQueue().run;
@@ -265,7 +263,7 @@ export class PaRuntime {
   private loadedAt: string | null = null;
   private configError: string | null = null;
 
-  readonly roles = new RoleRegistry();
+  readonly roles = new WorkspaceRoles(name => this.builtInActions[name]);
   readonly toolAuthority = new ToolAuthority({
     host: () => this.ctx, roles: this.roles, remote: () => this.weixin, item: id => this.workItemByChild.get(id),
     mandates: () => this.repos?.workMandates, skills: () => this.workspaceSkills.dispatchable,
@@ -876,7 +874,7 @@ export class PaRuntime {
     this.env = options.env ?? process.env;
     this.workspaceStorage = new WorkspaceStorage(options.stateDirectory, () => this.ctx.fs, this.env);
     this.registerBuiltInRoles();
-    this.builtInRoles = this.roles.list();
+    this.roles.captureBuiltIns();
   }
 
   private skillPermissionHash(authorization?: TaskPlanAuthorization): string {
@@ -1068,50 +1066,15 @@ export class PaRuntime {
 
   /** Validate and persist the complete catalogue before making it effective. */
   async registerRole(definition: WorkerRoleDefinition, actionNames: readonly string[] = []): Promise<void> {
-    return this.executions.run(async () => {
-      return this.gate('roles', async () => {
-        if (!this.workspace) throw new Error('请先绑定工作区，再注册角色。');
-        if (this.roles.hasRegistered(definition.id)) throw new Error(`角色已注册：${definition.id}。`);
-        const candidate = new RoleRegistry();
-        for (const role of this.roles.list()) candidate.register(role);
-        candidate.register({ ...definition, actions: { ...definition.actions, ...this.roleActions(actionNames) } });
-        const declared = candidate.list().filter(role => !this.builtInRoles.some(builtin => builtin.id === role.id));
-        for (const role of declared) this.roleActions(Object.keys(role.actions));
-        await replaceRuntimeJson(join(this.workspace.statePath, '.24pa', 'roles.json'), declared.map(role => ({
-          id: role.id, name: role.name, persona: role.persona, brief: role.brief, available: role.available, actionNames: Object.keys(role.actions),
-        })));
-        this.roles.replace(candidate.list());
-      });
-    });
-  }
-
-  private roleActions(names: readonly string[]): Record<string, WorkerActionHandler> {
-    return Object.fromEntries(names.map(name => {
-      const handler = this.builtInActions[name];
-      if (!handler) throw new Error(`未提供该动作实现：${name}。`);
-      return [name, handler];
+    return this.executions.run(() => this.gate('roles', async () => {
+      const workspace = this.workspace;
+      if (!workspace) throw new Error('请先绑定工作区，再注册角色。');
+      await this.roles.registerDeclared(definition, actionNames, rows => this.workspaceStorage.saveRoles(workspace.statePath, rows));
     }));
   }
 
-  private async prepareRoles(path: string): Promise<WorkerRoleDefinition[]> {
-    const candidate = new RoleRegistry();
-    for (const role of this.builtInRoles) candidate.register(role);
-    let source: string;
-    try { source = await readFile(join(path, '.24pa', 'roles.json'), 'utf8'); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return candidate.list(); throw error; }
-    const declared = JSON.parse(source);
-    if (!Array.isArray(declared)) throw new Error('工作区角色目录必须为数组。');
-    for (const role of declared) {
-      if (candidate.hasRegistered(role.id)) throw new Error(`工作区角色重复或覆盖内置角色：${role.id}。`);
-      candidate.register({ ...role, actions: this.roleActions(Array.isArray(role.actionNames) ? role.actionNames : []) });
-    }
-    return candidate.list();
-  }
-
   registerRoleActions(roleId: string, actionNames: readonly string[]): void {
-    const role = this.roles.get(roleId);
-    if (!role) throw new Error(`角色未注册：${roleId}。`);
-    this.roles.register({ ...role, actions: { ...role.actions, ...this.roleActions(actionNames) } });
+    this.roles.registerActions(roleId, actionNames);
   }
 
   /** Panel queries hold the same workspace as asynchronous business entries. */
@@ -1363,7 +1326,7 @@ export class PaRuntime {
     // Prepare with target-owned configuration and credentials. Nothing active
     // is stopped or replaced until all fallible preparation has succeeded.
     const candidate = await readWorkspaceConfiguration(real);
-    const candidateRoles = await this.prepareRoles(real);
+    const candidateRoles = this.roles.prepare(await this.workspaceStorage.readRoles(real));
     const { db, postgresDsn } = await this.workspaceStorage.open(real, candidate);
     const repos = createRepos(db, this.workspaceSources.registry);
     // Keep notices and interrupted inputs on the target ledger, even before the target is active.
