@@ -162,6 +162,38 @@ describe('Skill 管理面板的用户操作', () => {
     expect(container.textContent).toContain('新版本');
   });
 
+  it('在原工作区读取失败保留目录，跳过错配响应和切换后的旧目录', async () => {
+    const original = manager.list.bind(manager);
+    const initial = await original('a');
+    const catalog = vi.spyOn(manager, 'list').mockRejectedValueOnce(new Error('目录离线'));
+    await click(button('刷新目录'));
+    expect(skillRow('内置原件')).toBeTruthy();
+    expect(container.querySelector('[role=alert]').textContent).toContain('目录离线');
+
+    let complete;
+    catalog.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+    await click(button('刷新目录'));
+    const other = { ...initial, workspaceBinding: 'other', entries: [{ ...initial.entries[0], name: '不相符的目录' }] };
+    await act(async () => complete(other));
+    expect(container.textContent).not.toContain('不相符的目录');
+    expect(skillRow('内置原件')).toBeTruthy();
+
+    await click(button('返回卡片'));
+    catalog.mockImplementation(expected => expected === 'a'
+      ? new Promise(resolve => { complete = resolve; })
+      : original(expected).then(data => ({ ...data, entries: [{ ...data.entries[0], name: '新工作区目录' }] })));
+    await click([...container.querySelectorAll('button')].find(node => node.getAttribute('aria-label')?.endsWith('：Skill 管理')));
+    binding = 'b';
+    await act(async () => poll());
+    await act(async () => complete({ ...initial, entries: [{ ...initial.entries[0], name: '迟到的旧目录' }] }));
+    if (!container.textContent.includes('新工作区目录')) {
+      await act(async () => container.querySelector('#pa24-tab-work').click());
+      await click([...container.querySelectorAll('button')].find(node => node.getAttribute('aria-label')?.endsWith('：Skill 管理')));
+    }
+    expect(container.textContent).toContain('新工作区目录');
+    expect(container.textContent).not.toContain('迟到的旧目录');
+  });
+
   it('工作区改变后忽略旧详情响应，当前工作区重新读取', async () => {
     let resolve;
     const old = await manager.inspect('builtin:my-skill', binding);

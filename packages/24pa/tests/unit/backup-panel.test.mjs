@@ -2,7 +2,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { readFile } from 'node:fs/promises';
 import { Window } from 'happy-dom';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
-let React, act, createRoot, win, root, container, requests, binding, failed, pending, poll;
+let React, act, createRoot, win, root, container, requests, binding, failed, pending, poll, pollBackups;
 beforeAll(async () => {
   win = new Window({ url: 'http://localhost/' });
   for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLSelectElement', 'Event', 'MouseEvent', 'KeyboardEvent', 'localStorage']) vi.stubGlobal(key, key === 'window' ? win : win[key]);
@@ -15,7 +15,7 @@ beforeEach(async () => {
   requests = []; binding = 'binding-a'; failed = false; pending = null; selectedSession = null; win.localStorage.clear();
   rows = Array.from({ length: 23 }, (_, index) => record('r' + index, ['create', 'verify', 'restore_check'][index % 3]));
   const interval = globalThis.setInterval;
-  vi.spyOn(globalThis, 'setInterval').mockImplementation((fn, delay, ...args) => { if (delay === 2500) poll = fn; return interval(fn, delay, ...args); });
+  vi.spyOn(globalThis, 'setInterval').mockImplementation((fn, delay, ...args) => { if (delay === 2500) poll = fn; if (delay === 5000) pollBackups = fn; return interval(fn, delay, ...args); });
   vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
     const req = JSON.parse(init.body); requests.push(req);
     if (req.endpoint === 'backups') {
@@ -104,4 +104,16 @@ it('列表完成事实变化后自动刷新已打开详情，并支持手动重�
   rows = [{ ...rows[0], result: { message: '人工刷新核对结果' } }];
   await act(async () => button('刷新详情').click());
   expect(container.textContent).toContain('人工刷新核对结果');
+});
+
+
+it('备份五秒轮询保留筛选和分页，并且不启动备份', async () => {
+  await act(async () => button('下一页').click());
+  const count = requests.filter(req => req.endpoint === 'backups').length;
+  await act(async () => pollBackups());
+  const lists = requests.filter(req => req.endpoint === 'backups');
+  expect(lists).toHaveLength(count + 1);
+  expect(lists.at(-1).payload).toMatchObject({ operation: 'all', offset: 20, workspaceBinding: 'binding-a' });
+  expect(container.textContent).toContain('/r22');
+  expect(requests.some(req => req.endpoint === 'action')).toBe(false);
 });
