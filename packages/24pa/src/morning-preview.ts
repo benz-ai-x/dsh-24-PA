@@ -19,8 +19,7 @@ import { MORNING_APPLICATION, applicationSchedule, firstSend, type AppSchedule }
 import { jsonFingerprint } from './util.js';
 import type { TaskPlanAccess } from './task-plan-access.js';
 import { sameBusinessSource } from './business-read-scope.js';
-import { planTriggerId } from './repo/plan-trigger.js';
-import { planEvidence } from './plan-occurrence-evidence.js';
+import { manualPlanOccurrence, planEvidence } from './plan-occurrence-evidence.js';
 import { previewPlanTimes } from './plan-time.js';
 import { listMorningPlans } from './task-plan.js';
 import { taskPlanForm } from './task-plan-service.js';
@@ -120,7 +119,7 @@ export function trialStatus(rows: OutboxRow[], reviewed?: ReadonlySet<OutboxRow[
 
 async function receipt(services: MorningServices, plan: TaskPlanRow) {
   const repos = services.repos, key = firstSend(plan.id);
-  const original = await repos.planTriggers.get(planTriggerId(plan.id, 'manual:' + key, key));
+  const original = await manualPlanOccurrence(repos, plan.id, key);
   if (!original) return null;
   const proof = await planEvidence(repos, original);
   const notices = proof.runId ? await repos.planResults.inspect(proof.runId) : [];

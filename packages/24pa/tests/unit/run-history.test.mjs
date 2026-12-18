@@ -11,7 +11,7 @@ import { createRepos } from '../../lib/repo.js';
 import { TASK_ENDPOINTS, taskReadHandlers } from '../../lib/task-center.js';
 import { RunHistory, historyFilter } from '../../lib/run-history.js';
 import { STAND_IN_ROWS_SQL } from '../../lib/repo/run-history.js';
-import { planTriggerId } from '../../lib/repo/plan-trigger.js';
+import { planTriggerId } from '../../lib/task-plan-access.js';
 import { firstSend, MORNING_APPLICATION } from '../../lib/skill-app-draft.js';
 import { initializeRunControl } from '../../lib/repo/run-control.js';
 import { beginRunAttempt, failRunAttempt } from '../../lib/run-control.js';

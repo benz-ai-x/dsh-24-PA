@@ -2,30 +2,15 @@ import type { PaDb, PaQueryer } from '../db.js';
 import { SkillRunRepo, type SkillRunAdmission, type SkillRunRow } from './skill-run.js';
 import { TaskPlanRepo, type TaskPlanRow } from './task-plan.js';
 import { lockPlanSkill } from './skill.js';
-import { planAuthorizationFingerprint, taskPlanFingerprint } from '../task-plan-access.js';
-import type { TaskPlanAuthorization, TaskPlanConfiguration } from '../task-plan.js';
+import { planAuthorizationFingerprint, planDecisionId, planTriggerId, taskPlanFingerprint } from '../task-plan-access.js';
+import type { PlanAuthorizationRef, PlanDecision, PlanDecisionReason, PlanOccurrenceSnapshot } from '../task-plan.js';
 import { readLedgerOwner } from './ledger.js';
 import { PlanResultRepo } from './plan-result.js';
 
-type Reason = 'preauthorized' | 'plan_changed' | 'inactive' | 'legacy_window' | 'expired' | 'superseded' | 'overlap' | 'cancelled' | 'future' | 'blocked';
-interface AuthorizationRef {
-  hash: string; checkedAt: string; changeId: string | null; revision: number | null;
-}
-export interface PlanDecision {
-  id: string; policyVersion: 1; workspaceId: string | null; origin: 'schedule.occurred' | 'manual.requested';
-  decidedAt: string; kind: 'accepted' | 'rejected' | 'skipped' | 'expired'; reasonCode: Reason;
-  planRevision: number; configurationHash: string; authorization: AuthorizationRef | null;
-  verifiedAt: string | null; workItemId: string | null; runId: string | null; fromRunId: string | null;
-}
-interface PlanSnapshot {
-  configuration?: TaskPlanConfiguration; authorization?: TaskPlanAuthorization | null;
-  nativeInput?: { encoding: string; jsonBase64: string }; sessionId?: string; scheduleId?: string;
-  messageId?: string; triggeredAt?: string; requestHash?: string; decision?: PlanDecision;
-}
 export interface PlanTriggerRow {
   id: string; plan_id: string; generation: string; occurrence: string; source: 'schedule' | 'manual';
   status: 'queued' | 'started' | 'skipped' | 'rejected' | 'expired'; reason: string | null; run_id: string | null;
-  snapshot: PlanSnapshot; created_at: Date; updated_at: Date;
+  snapshot: PlanOccurrenceSnapshot; created_at: Date; updated_at: Date;
 }
 export interface PlanTriggerInput {
   plan: TaskPlanRow; source: 'schedule' | 'manual'; generation: string; occurrence: string; triggeredAt: Date;
@@ -33,13 +18,6 @@ export interface PlanTriggerInput {
   rejectionCode?: 'cancelled' | 'future'; skipReason?: string; nativeMessage?: unknown; requestHash?: string;
   admission?: SkillRunAdmission;
 }
-export const planTriggerId = (planId: string, generation: string, occurrence: string) => `trigger-${taskPlanFingerprint([planId, generation, occurrence])}`;
-
-// The mutable state (started, cancelled before launch, etc.) is deliberately
-// outside this identity. The original input, choice and destination stay bound.
-export const planDecisionId = (id: string, snapshot: PlanSnapshot, decision: Omit<PlanDecision, 'id'>) =>
-  `plan-decision-${taskPlanFingerprint([id, { ...snapshot, decision: undefined }, { ...decision, id: undefined }])}`;
-
 /** An occurrence and its Run are admitted in the same business transaction.
  * Skips and rejected/expired triggers remain events, never fictional Runs. */
 export class PlanTriggerRepo {
@@ -61,7 +39,7 @@ export class PlanTriggerRepo {
   async workspaceId(tx: PaQueryer = this.db) {
     return (await readLedgerOwner(tx))?.workspace_id ?? null;
   }
-  private async grant(tx: PaQueryer, plan: TaskPlanRow): Promise<AuthorizationRef | null> {
+  private async grant(tx: PaQueryer, plan: TaskPlanRow): Promise<PlanAuthorizationRef | null> {
     const grant = plan.task_authorization;
     if (!grant) return null;
     // Further settings and pause receipts can carry the same grant. Pin
@@ -73,7 +51,7 @@ export class PlanTriggerRepo {
     const witness = rows.find(({ result }) => result.task_authorization && planAuthorizationFingerprint(result.task_authorization) === hash);
     return { hash, checkedAt: grant.checkedAt, changeId: witness?.request_id ?? null, revision: witness?.result.revision ?? null };
   }
-  async authorized(planId: string, revision: number, ref: AuthorizationRef): Promise<boolean> {
+  async authorized(planId: string, revision: number, ref: PlanAuthorizationRef): Promise<boolean> {
     if (!ref.changeId || !ref.revision || ref.revision > revision) return false;
     const saved = (await this.db.query<{ result: TaskPlanRow | null }>(
       'select result from pa24.task_plan_change where request_id = $1', [ref.changeId])).rows[0]?.result;
@@ -84,10 +62,10 @@ export class PlanTriggerRepo {
     return (await this.db.query<{ plan_id: string; status: string; result_hash: string | null }>(
       'select plan_id, status, result_hash from pa24.task_plan_run_outcome where run_id = $1', [runId])).rows[0];
   }
-  private async decision(tx: PaQueryer, input: PlanTriggerInput, id: string, snapshot: PlanSnapshot,
-    status: Exclude<PlanTriggerRow['status'], 'started'>, reasonCode: Reason, run: SkillRunRow | null): Promise<PlanDecision> {
+  private async decision(tx: PaQueryer, input: PlanTriggerInput, id: string, snapshot: PlanOccurrenceSnapshot,
+    status: Exclude<PlanTriggerRow['status'], 'started'>, reasonCode: PlanDecisionReason, run: SkillRunRow | null): Promise<PlanDecision> {
     const workspaceId = await this.workspaceId(tx), fromRunId = input.admission?.snapshot.continuation?.fromRunId ?? null;
-    let authorization: AuthorizationRef | null;
+    let authorization: PlanAuthorizationRef | null;
     // Original-snapshot reruns keep the original confirmation. A later
     // reconfiguration of this plan cannot be used to fill a historical gap.
     if (fromRunId && input.admission?.originalRerun) {
@@ -122,7 +100,7 @@ export class PlanTriggerRepo {
       if (this.db.kind === 'sqlite' && input.source === 'manual' && (await tx.query(
         "select id from pa24.plan_trigger where source = 'manual' and occurrence = $1 limit 1", [input.occurrence])).rowCount)
         throw new Error('触发操作标识已用于其他内容。');
-      let status: PlanTriggerRow['status'] = 'queued', reason: string | null = null, code: Reason = 'preauthorized';
+      let status: PlanTriggerRow['status'] = 'queued', reason: string | null = null, code: PlanDecisionReason = 'preauthorized';
       if (plan.revision !== input.plan.revision || plan.session_id !== input.sessionId || plan.recycled_at || plan.delete_when_idle
         || !plan.task_authorization || (await plans.blocks(plan.id, tx)).length) { status = 'rejected'; code = 'plan_changed'; reason = '计划配置、授权或阻断已改变。'; }
       else if (input.source === 'schedule' && (!plan.owner_enabled || plan.status !== 'active' || plan.schedule_id !== input.scheduleId || plan.schedule_generation !== input.generation)) { status = 'rejected'; code = 'inactive'; reason = '计划已暂停或原生触发属于旧代次。'; }
@@ -141,7 +119,7 @@ export class PlanTriggerRepo {
         run = await runs.admitOn({ ...admission, request_id: id, request_hash: taskPlanFingerprint([id, saved]),
           plan_id: plan.id, trigger_kind: input.source, triggered_at: input.triggeredAt }, tx);
       }
-      const snapshot: PlanSnapshot = {
+      const snapshot: PlanOccurrenceSnapshot = {
         configuration: input.admission?.snapshot.plan?.configuration ?? input.plan.task_config!,
         authorization: input.admission?.snapshot.plan?.authorization ?? input.plan.task_authorization,
         requestHash: input.requestHash,

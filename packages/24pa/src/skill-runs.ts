@@ -7,7 +7,6 @@ import type { Repos, SkillRunRow, SkillRunSnapshot, SkillRunReview, SkillEntryRo
 import type { SkillPackages } from './skill-packages.js';
 import type { SkillManagement } from './skill-management.js';
 import type { SkillDefinitionLike } from './skills.js';
-import { jsonFingerprint } from './util.js';
 import { skillContract, skillHash, skillParameters } from './skill-package.js';
 import { captureRunSkill, templateRunParameters } from './skill-selection.js';
 import type { TaskPlanConfiguration, TaskPlanAuthorization } from './task-plan.js';
@@ -20,7 +19,7 @@ import { SkillRunClock } from './skill-run-clock.js';
 import { SkillRunTemplates } from './skill-run-template.js';
 import { toolStateForResume, initialRunControl, beginRunAttempt, blockRun, clearRunBlock, runControlSummary, type RunBlockKind } from './run-control.js';
 import { isDeepStrictEqual } from 'node:util';
-import { planTriggerId } from './repo/plan-trigger.js';
+import { manualPlanTriggerId, taskPlanFingerprint } from './task-plan-access.js';
 import { actionGrants } from './roles.js';
 import type { SkillDispatch } from './work-router.js';
 import type { LaunchOutcome } from './run-admission.js';
@@ -289,10 +288,10 @@ export class SkillRuns {
     const context = this.context(input.workspaceBinding), id = requestId(input.requestId), legacyHash = skillHash(JSON.stringify(input));
     const priorRun = input.rerunId ? await context.repos.skillRuns.get(String(input.rerunId)) : null;
     const sqlitePlan = priorRun?.snapshot.plan && context.repos.workPlanning.storage === 'sqlite';
-    const hash = sqlitePlan ? jsonFingerprint({ ...input, workspaceBinding: undefined }) : legacyHash;
+    const hash = sqlitePlan ? taskPlanFingerprint({ ...input, workspaceBinding: undefined }) : legacyHash;
     const priorRequest = async () => {
       if (!priorRun?.snapshot.plan) return null;
-      const trigger = await context.repos.planTriggers.get(planTriggerId(priorRun.snapshot.plan.id, `manual:${id}`, id));
+      const trigger = await context.repos.planTriggers.get(manualPlanTriggerId(priorRun.snapshot.plan.id, id));
       if (!trigger) return null;
       if (trigger.snapshot.requestHash !== hash && trigger.snapshot.requestHash !== legacyHash) throw new Error('运行操作标识已用于不同输入。');
       if (!trigger.run_id) throw new Error(trigger.reason ?? '本次计划接续未获准。');

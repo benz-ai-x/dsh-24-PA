@@ -3,7 +3,7 @@ import type { CalendarReference } from './calendar-reference.js';
 import { todoInstruction as todoChangeInstruction, todoSource, type TodoChangeEvidence, type TodoInstruction } from './todo-instruction.js';
 import type { TodoReference } from './todo-reference.js';
 import { literalTask, resolvePersonalTodo, type PersonalTask } from './todo-intent.js';
-import type { OwnerIntentRef } from './repo/routing-eval.js';
+import type { OwnerIntentRef } from './work-authorization.js';
 import { selectSource, type SourceConfiguration, type SourceDomain } from './source-config.js';
 
 import type { TriggerEventRow } from './repo/trigger-event.js';

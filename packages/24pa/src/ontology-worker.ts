@@ -6,14 +6,13 @@ import { WORKER_BASE_TOOLS } from './roles.js';
 import { workActions } from './ontology-business.js';
 import type { ObjectRef, ObjectView } from './ontology-types.js';
 import type { Repos } from './repo/index.js';
-import { decisionItemId } from './repo/routing-eval.js';
 import { triggerEventId, triggerIdentity, triggerRouteKey, type TriggerEventRow } from './repo/trigger-event.js';
 import type { WorkItemRow } from './repo/work.js';
 import { matchesWeixinInput, weixinIdentity } from './repo/weixin.js';
 import type { CapabilityGrant, WorkMandate } from './repo/work-mandate.js';
 import { readOnlyWorkActions } from './task-plan-access.js';
 import type { WeixinIdentity } from './weixin-protocol.js';
-import { matchesOwnerEvidence } from './work-authorization.js';
+import { decisionItemId, matchesOwnerEvidence } from './work-authorization.js';
 
 const pilotPrefix = 'workspace-v1:';
 export const pilotPolicy = (version: string) => pilotPrefix + version;

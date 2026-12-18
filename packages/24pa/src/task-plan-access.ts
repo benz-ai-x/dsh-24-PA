@@ -1,6 +1,6 @@
 import type { SourceRegistry, SourceCapability, SourceTarget } from './source-registry.js';
 import type { SourceDomain, SourceRegistration } from './source-config.js';
-import type { TaskPlanAuthorization, TaskPlanConfiguration } from './task-plan.js';
+import type { PlanDecision, PlanOccurrenceSnapshot, TaskPlanAuthorization, TaskPlanConfiguration } from './task-plan.js';
 import { jsonFingerprint } from './util.js';
 import { IncompleteReadScope, sameBusinessSource, type BusinessReadScope } from './business-read-scope.js';
 
@@ -41,6 +41,17 @@ export function workActionTarget(action: string): { domain: SourceDomain; effect
 // proposal, confirm goals, write memory, or modify an external object.
 const planningDrafts = new Set(['planning_context', 'daily_plan_save', 'daily_review_save']);
 export { jsonFingerprint as taskPlanFingerprint };
+
+export const planTriggerId = (planId: string, generation: string, occurrence: string) =>
+  `trigger-${jsonFingerprint([planId, generation, occurrence])}`;
+
+export const manualPlanTriggerId = (planId: string, requestId: string) =>
+  planTriggerId(planId, `manual:${requestId}`, requestId);
+
+// The mutable state (started, cancelled before launch, etc.) is deliberately
+// outside this identity. The original input, choice and destination stay bound.
+export const planDecisionId = (id: string, snapshot: PlanOccurrenceSnapshot, decision: Omit<PlanDecision, 'id'>) =>
+  `plan-decision-${jsonFingerprint([id, { ...snapshot, decision: undefined }, { ...decision, id: undefined }])}`;
 export function planAuthorizationScope(authorization: TaskPlanAuthorization) {
   return { ...authorization, checkedAt: undefined,
     readTargets: authorization.readTargets?.map(target => ({ ...target, checkedAt: undefined })),

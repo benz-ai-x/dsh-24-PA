@@ -1,11 +1,11 @@
 import type { DshSession } from './host.js';
 import type { Repos } from './repo.js';
 import type { TaskPlanRow } from './repo/task-plan.js';
-import { planTriggerId, type PlanTriggerInput } from './repo/plan-trigger.js';
+import type { PlanTriggerInput } from './repo/plan-trigger.js';
 import type { SkillRuns } from './skill-runs.js';
 import type { RunInput } from './skill-run-host.js';
 import type { TaskPlanAuthorization } from './task-plan.js';
-import { TaskPlanAccess, taskPlanFingerprint, planAuthorizationScope } from './task-plan-access.js';
+import { manualPlanTriggerId, planAuthorizationScope, planTriggerId, TaskPlanAccess, taskPlanFingerprint } from './task-plan-access.js';
 import { scheduleGeneration } from './digest-trigger.js';
 import { scheduleReminders, remainingScheduleMessage, type NativeReminder } from './schedule-message.js';
 import { canceledInputIds } from './host-turn.js';
@@ -83,7 +83,7 @@ export class TaskPlanEngine {
     if (!/^[a-zA-Z0-9-]{16,100}$/.test(requestId)) throw new Error('缺少有效的运行操作标识。');
     const plan = await context.repos.taskPlans.get(String(input.id));
     if (!plan?.task_config) throw new Error('定时任务不存在或尚未完成迁移。');
-    const generation = `manual:${requestId}`, id = planTriggerId(plan.id, generation, requestId);
+    const generation = `manual:${requestId}`, id = manualPlanTriggerId(plan.id, requestId);
     // A new activation issues a different binding. The same authenticated
     // request in this ledger still refers to the original manual operation.
     const legacyHash = taskPlanFingerprint(input);

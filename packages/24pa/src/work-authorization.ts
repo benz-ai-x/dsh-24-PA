@@ -1,13 +1,19 @@
 import { selectSource, sourceScopeFingerprint, type SourceConfiguration, type SourceDomain } from './source-config.js';
 import type { CapabilityGrant, WorkMandate } from './repo/work-mandate.js';
 import type { SourceRegistrationRow } from './repo/source.js';
-import type { OwnerIntentRef } from './repo/routing-eval.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';
 import { roleGrant, type WorkerRoleDefinition } from './roles.js';
 import type { SourceCapability } from './source-registry.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
 import { itemReadAllowed, workActionTarget } from './task-plan-access.js';
-import { hash } from './util.js';
+import { hash, jsonFingerprint } from './util.js';
+
+/** The owner's words one item rests on: an exact span of the trigger text. */
+export interface OwnerIntentRef { quote: string; start: number; end: number }
+
+/** Replay identifies the same item by its trigger and exact original words. */
+export const decisionItemId = (triggerId: string, ref: OwnerIntentRef): string =>
+  `item-${jsonFingerprint([triggerId, ref]).slice(0, 24)}`;
 
 /** What one routed item may touch, as its decision says (#350): the platform writes the owner's words asked
  * for, each on the words themselves; the registered source per domain that the item concerns. */
