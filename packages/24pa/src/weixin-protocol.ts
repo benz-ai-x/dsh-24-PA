@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { WeixinIdentity } from './weixin-binding.js';
+import { weixinNativeId, type WeixinIdentity } from './weixin-binding.js';
 
 /** iLink contract pinned to Tencent/openclaw-weixin 874637a (2.4.10).
  * Wire values never escape this module into logs or business persistence. */
@@ -25,7 +25,6 @@ export function weixinApiBase(value = WEIXIN_API_BASE): string {
   return url.origin;
 }
 const object = (value: unknown): value is WireObject => !!value && typeof value === 'object' && !Array.isArray(value);
-export const weixinNativeId = (value: unknown): string | null => typeof value === 'string' && /^[1-9]\d*$/.test(value) ? value : null;
 
 export function parseWeixinWire(text: string): WireObject {
   const data: unknown = JSON.parse(text, (key: string, value: unknown, context?: { source: string }) => {
@@ -151,4 +150,4 @@ export function weixinEnvelope(value: unknown, identity: WeixinIdentity): { enve
   return { envelope, ...(typeof raw.context_token === 'string' && raw.context_token ? { context: raw.context_token } : {}) };
 }
 
-export { splitWeixinText } from './weixin-binding.js';
+export { splitWeixinText, weixinNativeId } from './weixin-binding.js';

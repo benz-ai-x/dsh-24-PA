@@ -105,7 +105,7 @@ function publicationKeys(input: PublicationRequest) {
 }
 
 /** Preserve the PostgreSQL lookup order and operation identities. */
-export function matchPostgresPublication(input: PublicationRequest, attempts: ActionOperationRow[]) {
+function matchPostgresPublication(input: PublicationRequest, attempts: ActionOperationRow[]) {
   const { base, legacyKey } = publicationKeys(input);
   const revision = input.materialRevision;
   const matched = attempts.find(row => row.id === base) ?? (revision ? attempts.find(row =>
@@ -116,7 +116,7 @@ export function matchPostgresPublication(input: PublicationRequest, attempts: Ac
 /** Older operations encoded the raw recognition and candidate number in the
  * key. The intermediate format knew the content but had no draft revision.
  * Resolve both under the same lock as reservation of a new candidate. */
-export async function matchSqlitePublication(input: PublicationRequest, attempts: ActionOperationRow[], ledger: {
+async function matchSqlitePublication(input: PublicationRequest, attempts: ActionOperationRow[], ledger: {
   versions: { version: number; revision?: number }[];
   creations: { version: number }[];
   readVersion: (version: number) => Promise<NoteVersionRow | null>;
@@ -181,6 +181,11 @@ export async function matchSqlitePublication(input: PublicationRequest, attempts
     throw new Error('该修订已有冻结版本，请先核对原发布及文档回执。');
   return { id, matched };
 }
+
+/** Decide the existing receipt and identity under the repository's lock.
+ * This policy reads only from the publication ledger supplied by the transaction. */
+export const publicationMatcher = { postgres: matchPostgresPublication, sqlite: matchSqlitePublication };
+export type PublicationMatcher = typeof publicationMatcher;
 
 /** Called after current-version and remote checks. On SQLite token issuance
  * and the outbox row share a short transaction, with no network I/O. */

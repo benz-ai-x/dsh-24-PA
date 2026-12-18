@@ -3,9 +3,10 @@
 import { updateAssignments } from './update-assignments.js';
 import type { PaDb, PaQueryer } from '../db.js';
 import type { ActionOperationRow } from './work.js';
-import { matchPostgresPublication, matchSqlitePublication, type PublicationRequest } from '../note-publication.js';
+import type { PublicationMatcher, PublicationRequest } from '../note-publication.js';
 import { hash } from '../util.js';
-import { qwenEditsFor, qwenMaterialType, type MaterialDraft, type MaterialSource, type QwenAccess, type QwenReadObservation } from '../material-draft.js';
+import type { MaterialDraft, MaterialSource } from '../material-draft.js';
+import { qwenEditsFor, qwenMaterialType, type QwenAccess, type QwenReadObservation } from '../qwen-read-evidence.js';
 
 export interface NoteMaterialRow {
   note_id: string; revision: number; draft: MaterialDraft; recognition: MaterialDraft | null;
@@ -429,7 +430,7 @@ export class NoteRepo {
 
   /** Reserve the candidate number once, before any document write. The input
    * identity survives version insertion and a restarted publication attempt. */
-  async beginPublication(input: PublicationRequest): Promise<ActionOperationRow> {
+  async beginPublication(input: PublicationRequest, matcher: PublicationMatcher): Promise<ActionOperationRow> {
     return this.db.withTransaction(async client => {
       await client.query('select id from pa24.note where id = $1 for update', [input.noteId]);
       const attempts = (await client.query<ActionOperationRow>(
@@ -440,8 +441,8 @@ export class NoteRepo {
         : "select version, content->>'materialRevision' as revision from pa24.note_version where note_id = $1 order by version desc",
       [input.noteId])).rows;
       const { id, matched } = this.db.kind === 'postgres'
-        ? matchPostgresPublication(input, attempts)
-        : await matchSqlitePublication(input, attempts, {
+        ? matcher.postgres(input, attempts)
+        : await matcher.sqlite(input, attempts, {
           versions,
           creations: (await client.query<{ version: number }>(
             "select params->>'version' as version from pa24.action_operation where action = 'note.document.create' and params->>'noteId' = $1",

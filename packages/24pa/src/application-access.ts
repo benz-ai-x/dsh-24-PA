@@ -16,7 +16,7 @@ import type { DshAgent, DshContext } from './host.js';
 import type { InstallationStatus } from './installation.js';
 import type { KeyedQueue } from './keyed-queue.js';
 import type { MaintenanceHealth } from './maintenance-health.js';
-import type { QwenAccess } from './material-draft.js';
+import type { QwenAccess } from './qwen-read-evidence.js';
 import type { Repos } from './repo.js';
 import type { TaskPlanRow } from './repo/task-plan.js';
 import type { SecretKey } from './secrets.js';

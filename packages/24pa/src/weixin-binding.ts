@@ -1,4 +1,5 @@
 import type { DeliveryAssociation, NewOutbox } from './repo/outbox.js';
+import { hash } from './util.js';
 
 /** The fixed identity of a WeChat binding, including its generation and original native session. */
 export interface WeixinIdentity { accountId: string; ownerId: string; generation: string; sessionId: string }
@@ -9,6 +10,12 @@ export function weixinIdentity(row: { generation: string; account_id: string; ow
 
 export const sameWeixinIdentity = (a: WeixinIdentity, b: WeixinIdentity): boolean =>
   a.accountId === b.accountId && a.ownerId === b.ownerId && a.generation === b.generation && a.sessionId === b.sessionId;
+
+export const weixinNativeId = (value: unknown): string | null => typeof value === 'string' && /^[1-9]\d*$/.test(value) ? value : null;
+
+/** Durable lookup of one native message inside its original binding. */
+export const weixinEventId = (identity: WeixinIdentity, nativeId: string) =>
+  `weixin-${hash(JSON.stringify([identity.accountId, identity.generation, 'message', nativeId, null]))}`;
 
 export function matchesWeixinDelivery(row: { channel: string; target: string; binding_generation?: string | null; delivery_target?: WeixinIdentity | null },
   identity: WeixinIdentity): boolean {

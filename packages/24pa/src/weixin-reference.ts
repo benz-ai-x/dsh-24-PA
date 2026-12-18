@@ -3,10 +3,9 @@ import { checkWeixinEntry } from './ontology-worker.js';
 import type { Repos } from './repo/index.js';
 import type { OutboxRow } from './repo/outbox.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';
-import { weixinEventId } from './repo/weixin.js';
 import type { WorkItemRow } from './repo/work.js';
 import type { WorkMandate } from './repo/work-mandate.js';
-import { splitWeixinText, weixinNativeId, type WeixinIdentity } from './weixin-protocol.js';
+import { splitWeixinText, weixinEventId, weixinNativeId, type WeixinIdentity } from './weixin-binding.js';
 
 /** Only explicit work numbers in the owner's current text. An item number
  * in a task list or a platform message number is not a work number. */

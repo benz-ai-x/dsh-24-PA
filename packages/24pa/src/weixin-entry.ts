@@ -4,7 +4,6 @@ import { matchesWeixinInput } from './repo/weixin.js';
 import { sameWeixinIdentity, weixinIdentity, type WeixinIdentity } from './weixin-binding.js';
 import { isWeixinStopCommand, numberedReplyIntent, weixinRevocationTarget, weixinWorkIds } from './weixin-reference.js';
 import type { WeixinEnvelope } from './weixin-protocol.js';
-import { recoverWeixinReply } from './weixin-recovery.js';
 import { inspectWeixinInput, readWeixinSession } from './weixin-session.js';
 import { requiresOriginalSession } from './work-visibility.js';
 import type { PaConfig } from './config.js';
@@ -14,7 +13,7 @@ import type { InboxLifecycle } from './inbox-lifecycle.js';
 import type { KeyedQueue } from './keyed-queue.js';
 import type { Repos, TriggerEventRow, WorkItemRow } from './repo.js';
 import type { InboxRow, WeixinNumberedIntent } from './repo/inbox.js';
-import type { RoutingEntry } from './routing-entry.js';
+import { weixinRequest, type RoutingEntry } from './routing-entry.js';
 import type { WeixinAccess } from './weixin-access.js';
 import type { Located } from './work-attach.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
@@ -317,8 +316,7 @@ export class WeixinEntry {
         }
         if (trigger) {
           try {
-            await recoverWeixinReply({ repos, host: this.deps.host(), routing: this.deps.routing(), workspaceId,
-              cwd: workspace.statePath, inbox: this.deps.inbox, weixin: this.deps.access() }, row, trigger);
+            await this.recoverRoutedReply(row, trigger);
           } catch {
             await repos.inbox.mark(row.event_id, { status: 'admitted', error: '原微信输入或回执待核对；未重新提交。' },
               { sessionId: row.target_session, requestId: row.request_id }).catch(() => {});
@@ -355,6 +353,56 @@ export class WeixinEntry {
         }
       });
     }
+  }
+
+  /** Reconcile the original admitted Lead input under the session gate. An open receipt may
+   * still be gaining members, but a finished turn can release the next input without a reply. */
+  async recoverRoutedReply(row: InboxRow, trigger: TriggerEventRow): Promise<boolean> {
+    const { repos, workspaceId, workspace } = this.deps.context();
+    if (!repos || !workspace) return false;
+    const requestId = row.request_id, sessionId = row.target_session;
+    if (row.status !== 'admitted' || !sessionId || !requestId || !row.binding_generation) return false;
+    const binding = await repos.weixin.get(row.binding_generation), identity = weixinIdentity(binding);
+    if (binding.workspace_id !== workspaceId || identity.sessionId !== sessionId ||
+        !matchesWeixinInput(workspaceId, identity, trigger, row) || await repos.weixin.inputClosed(row.event_id)) return false;
+    const request = await weixinRequest(repos, row, trigger);
+    if (!request) return false;
+    const { receipt, last } = request;
+    const advance = async () => {
+      await this.deps.routing()?.arrangeNext([trigger.route_key]);
+      return true;
+    };
+    let reply = receipt?.text ? { key: receipt.outbox_key, text: receipt.text } : null;
+    let failure: string | undefined;
+    // A closed acceptance is durable even if the session is gone. If
+    // history exists, always compare the consumed turn, including after expiry.
+    const history = await readWeixinSession(this.deps.host(), sessionId).catch(error => {
+      if (reply && last.status === 'closed' && error?.name === 'SessionPersistenceNotFoundError') return null;
+      throw error;
+    });
+    if (history) {
+      if (history.id !== sessionId || history.header.cwd !== workspace.statePath || history.header.parentSession) return false;
+      if (await request.holdIfTurnConflicts(history)) return advance();
+      const evidence = inspectWeixinInput(history, requestId);
+      if (evidence.state === 'canceled') {
+        if (!reply) failure = evidence.text;
+      } else if (evidence.state === 'complete') {
+        reply ??= { key: `reply:${row.event_id}:${evidence.turn}`, text: evidence.text };
+      } else if (!reply || last.status === 'active' && evidence.turn === undefined) {
+        const finished = evidence.turn !== undefined;
+        if (finished && last.status === 'active') await repos.routingEvals.close(last.id, 'interrupted');
+        if ((finished || last.status === 'closed') && row.error !== evidence.reason) {
+          await repos.inbox.mark(row.event_id, { status: 'admitted', error: evidence.reason }, { sessionId, requestId });
+        }
+        return finished ? advance() : false;
+      }
+      if (last.status === 'active') await repos.routingEvals.close(last.id, failure ? 'interrupted' : 'answered');
+    }
+    this.deps.inbox.restore(row);
+    await this.deps.inbox.complete(sessionId, new Set([requestId]), async inboxEventId => {
+      if (reply) await this.deps.access().enqueue(reply.key, identity, { inboxEventId }, reply.text);
+    }, failure);
+    return (await repos.inbox.get(row.event_id))?.status !== 'admitted' ? advance() : false;
   }
 
   async allowsWork(item: WorkItemRow, sessionId: string): Promise<boolean> {

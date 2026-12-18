@@ -3,8 +3,8 @@ import type { PaDb, PaQueryer } from '../db.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { InboxRow } from './inbox.js';
 import { triggerEventId, triggerIdentity, triggerRouteKey, type TriggerEventRow } from './trigger-event.js';
-import { INVALID_WEIXIN_QUOTE, weixinNativeId, type WeixinEnvelope } from '../weixin-protocol.js';
-import { sameWeixinIdentity, weixinIdentity, type WeixinIdentity } from '../weixin-binding.js';
+import { INVALID_WEIXIN_QUOTE, type WeixinEnvelope } from '../weixin-protocol.js';
+import { sameWeixinIdentity, weixinEventId, weixinIdentity, weixinNativeId, type WeixinIdentity } from '../weixin-binding.js';
 import { UNSETTLED_WORK_STATUSES } from './work.js';
 import { enqueueOutbox } from './outbox.js';
 
@@ -20,8 +20,6 @@ export interface WeixinImpact {
 export { weixinIdentity } from '../weixin-binding.js';
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-export const weixinEventId = (identity: WeixinIdentity, nativeId: string) =>
-  `weixin-${digest([identity.accountId, identity.generation, 'message', nativeId, null])}`;
 
 /** A disabled binding can still own a receipt. Admission separately checks that
  * the binding is current, enabled and has not been closed by the owner. */

@@ -8,7 +8,7 @@ import { weixinIdentity } from '../../lib/repo/weixin.js';
 import { WorkRouter } from '../../lib/work-router.js';
 import { RoutingEntry } from '../../lib/routing-entry.js';
 import { WeixinAccess } from '../../lib/weixin-access.js';
-import { recoverWeixinReply } from '../../lib/weixin-recovery.js';
+import { WeixinEntry } from '../../lib/weixin-entry.js';
 import { InboxLifecycle } from '../../lib/inbox-lifecycle.js';
 import { RoutingTools } from '../../lib/routing-tools.js';
 import { assertRoutedEntry, checkEntry, pilotPolicy } from '../../lib/ontology-worker.js';
@@ -310,8 +310,9 @@ function replyFixture(trigger, input, scenario) {
     : { sessions: { get: () => session, flush: async () => flushed } };
   const weixin = new WeixinAccess({ host, context: () => ({ repo: repos.weixin, outbox: repos.outbox, workspaceId }) });
   const inbox = new InboxLifecycle({ repo: () => repos.inbox });
-  const recover = async () => recoverWeixinReply({ repos, host, workspaceId, cwd: root, inbox, weixin,
-    routing: scenario.includes('停用试点') ? null : entry }, await repos.inbox.get(eventId), trigger);
+  const remote = new WeixinEntry({ context: () => ({ repos, workspaceId, workspace: { statePath: root } }),
+    host: () => host, access: () => weixin, inbox, routing: () => scenario.includes('停用试点') ? null : entry });
+  const recover = async () => remote.recoverRoutedReply(await repos.inbox.get(eventId), trigger);
   return { recover, confirmFlush: () => { flushed = true; }, ended: history.some(event => event.type === 'turn/end'), session };
 }
 

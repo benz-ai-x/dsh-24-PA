@@ -6,7 +6,7 @@ import { KeyedQueue } from './keyed-queue.js';
 // domain concept (原稿/待审版本/人工审核凭证) lives here. See GLOSSARY.
 
 import { randomUUID } from 'node:crypto';
-import { queueReviewCard, verifiedPublication, verifyCreatedDocument } from './note-publication.js';
+import { publicationMatcher, queueReviewCard, verifiedPublication, verifyCreatedDocument } from './note-publication.js';
 import { freezeNoteDerivation, noteDerivedContent, reviewScope, versionReview } from './note-derivation.js';
 import { parseNoteDocument, registeredStatus, documentText, frozenBody } from './note-document.js';
 import { mkdir, writeFile, readFile, rm } from 'node:fs/promises';
@@ -29,7 +29,8 @@ import type { NewOutbox, NoteRow, NotePageRow, NoteVersionRow, WorkItemRow, Acti
 import { text, isoDate, hash } from './util.js';
 import type { RuntimeRole } from './roles.js';
 import { LarkNoteDocumentReader, TrustedNotes, matchesMaterialRevision, type NoteDocumentReader, type NoteTrustResult, type NoteDocumentSnapshot } from './note-trust.js';
-import { parseMaterialDraft, materialDiff, materialFingerprint, materialSourceReference, qwenReadEvidence, type QwenAccess, type MaterialDraft, type MaterialSource } from './material-draft.js';
+import { parseMaterialDraft, materialDiff, materialFingerprint, materialSourceReference, type MaterialDraft, type MaterialSource } from './material-draft.js';
+import type { QwenAccess, qwenReadEvidence } from './qwen-read-evidence.js';
 import type { NoteMaterialRow } from './repo/notes.js';
 import { checkMeetingCandidates, collectMeetingMinutes, meetingNoteId, selectMeeting, verifyMinutesDocument, type MeetingContext } from './meeting-material.js';
 
@@ -102,6 +103,7 @@ interface MinutesImportInteraction {
   run<T>(work: () => Promise<T>): Promise<T>;
   current(agent: DshAgent): Promise<MinutesImportContext>;
   interpret(system: string, input: string, signal: AbortSignal): Promise<string>;
+  read: typeof qwenReadEvidence;
   questions(): UserQuestions | undefined;
   signal: AbortSignal;
 }
@@ -280,7 +282,7 @@ export class HandwritingPipeline {
       if (this.deps.roleFor(agent) !== 'local-robot') throw new Error('听记资料只能由本地24私助会话按需保存。');
       if (this.deps.dbRef().kind === 'postgres') return { legacy: await this.importLegacyMinutes(args, agent) };
       const { binding, access } = await interaction.current(agent);
-      const draft = this.prepareMinutes(args, agent, access), { source, message } = draft;
+      const draft = this.prepareMinutes(args, agent, access, interaction.read), { source, message } = draft;
       const notes = this.deps.repos().notes;
       if (!await notes.qwenSourceAllowed(source, access)) throw new Error('听记来源或正文读取证据已变化，请重新核对。');
       // The binding token changes on restart. Source configuration includes the durable workspace and owner identity.
@@ -332,7 +334,7 @@ export class HandwritingPipeline {
         signal.throwIfAborted();
         const current = await interaction.current(agent);
         if (current.binding !== binding) throw new Error('工作区已变化，请重新读取听记。');
-        const checked = this.prepareMinutes(args, agent, current.access);
+        const checked = this.prepareMinutes(args, agent, current.access, interaction.read);
         if (materialFingerprint(checked) !== materialFingerprint(draft)) throw new Error('原话或听记正文已变化，请重新读取听记。');
         signal.throwIfAborted();
         const { title, originalText } = checked.source;
@@ -352,8 +354,8 @@ export class HandwritingPipeline {
     }
   }
 
-  private prepareMinutes(args: Record<string, unknown>, agent: DshAgent, access: QwenAccess) {
-    const evidence = qwenReadEvidence(agent.session, args.callId, access);
+  private prepareMinutes(args: Record<string, unknown>, agent: DshAgent, access: QwenAccess, read: MinutesImportInteraction['read']) {
+    const evidence = read(agent.session, args.callId, access);
     const owner = captureWorkOwnerInput(agent.session);
     const title = text(args.title, 300);
     const message = owner?.messages.at(-1);
@@ -827,7 +829,7 @@ export class HandwritingPipeline {
       republish: !!republishFromDoc,
       // A panel retry has a different work ID from the recognizing Worker.
       materialRevision: recognized && this.deps.dbRef().kind === 'sqlite' ? material?.revision : materialRevision,
-    });
+    }, publicationMatcher);
     const version = Number(operation.params.version);
     const versionId = `${note.id}:v${version}`;
     const existing = await notes.getVersion(versionId);

@@ -92,7 +92,8 @@ import { readWorkspaceConfiguration, WorkspacePreferences, type WorkspaceConfigu
 import { SdkFeishuTransport, FakeFeishuTransport, cliOptions, type FeishuTransport, type InboundEvent } from './feishu.js';
 import { HandwritingPipeline } from './handwriting-pipeline.js';
 import { matchesMaterialRevision } from './note-trust.js';
-import { materialFingerprint, qwenAccess, qwenReadObservation, type MaterialSource } from './material-draft.js';
+import type { MaterialSource } from './material-draft.js';
+import { qwenAccess, qwenReadEvidence, qwenReadObservation } from './qwen-read-evidence.js';
 import { WecomChannels, wecomRepeatRule } from './wecom-channels.js';
 import { DigestService } from './digest-service.js';
 import { WorkPlanning } from './work-planning.js';
@@ -3731,7 +3732,7 @@ export class PaRuntime {
     if (action === 'import_minutes') {
       if (!this.config?.extraLocalTools.some(name => name.startsWith('mcp__qwennote__'))) throw new Error('当前工作区没有放行听记工具，请先在本地配置并实际读取资料。');
       return this.handwriting.importMinutes(args, agent, {
-        run: work => this.executions.run(work), interpret: this.interpretRequirement,
+        run: work => this.executions.run(work), interpret: this.interpretRequirement, read: qwenReadEvidence,
         questions: () => this.ctx.get('userQuestions') as UserQuestions | undefined,
         signal: AbortSignal.any([signal, this.lifetime.signal]),
         current: async caller => {
@@ -3780,7 +3781,7 @@ export class PaRuntime {
       return { tools: tools.map(name => ({ name, parameters: {} })),
         configuration: hash(JSON.stringify([this.workspace?.id, this.config?.ownerOpenId, allowed, active])) };
     }
-    const configuration = materialFingerprint([this.workspace?.id, this.backupWorkspaceId,
+    const configuration = jsonFingerprint([this.workspace?.id, this.backupWorkspaceId,
       this.config?.ownerOpenId, profile?.name, profile?.dir, allowed, active]);
     let tools: import('./host.js').ToolDefinition[];
     try { tools = ((this.ctx.get('tools') as DshContext['tools'] | null) ?? this.ctx.tools).getAll?.() ?? []; } catch { tools = []; }

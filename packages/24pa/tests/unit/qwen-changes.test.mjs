@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { createRepos } from '../../lib/repo.js';
-import { qwenAccess, qwenReadEvidence, qwenReadObservation } from '../../lib/material-draft.js';
+import { qwenAccess, qwenReadEvidence, qwenReadObservation } from '../../lib/qwen-read-evidence.js';
 
 const transcript = 'mcp__qwennote__get_minutes_transcription', summary = 'mcp__qwennote__get_minutes_ai_summary';
 const replace = 'mcp__qwennote__replace_minutes_text', speaker = 'mcp__qwennote__replace_speaker';
