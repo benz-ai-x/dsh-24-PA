@@ -207,6 +207,16 @@ export function mappedSourceId(config: SourceConfiguration, kind: SourceDomain, 
 }
 
 /** Routing returns one registration; it neither grants access nor falls back after a failure. */
+export function explicitReadSource(config: SourceConfiguration, domain: SourceDomain, args: Record<string, unknown>) {
+  const { sourceId, company, project } = args;
+  if (sourceId === undefined && company === undefined && project === undefined) return undefined;
+  return selectSource(config, domain, {
+    sourceId: sourceId === undefined ? undefined : String(sourceId),
+    company: company === undefined ? undefined : String(company),
+    project: project === undefined ? undefined : String(project),
+  }, false).source;
+}
+
 export function selectSource(config: SourceConfiguration, kind: SourceDomain, selector: SourceSelector = {}, writable = true): SourceSelection {
   let id: string | null = null, reason: SourceSelection['reason'] = 'default';
   if (selector.sourceId !== undefined) {

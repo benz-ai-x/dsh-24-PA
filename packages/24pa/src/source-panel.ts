@@ -12,7 +12,7 @@ type Calendar = ReturnType<SourceCalendar['query']>;
 type Todos = ReturnType<SourceTodo['query']>;
 type SourceList = ReturnType<SourceRegistry['list']>;
 type Scope = { workspaceBinding: string | null; config: PaConfig; sqlite: boolean };
-type SourceAction = 'calendar_history' | 'todo_history' | 'calendar_verify' | 'todo_verify';
+type SourceAction = `${'calendar' | 'todo'}_${'history' | 'verify'}`;
 
 interface WorkspaceAccess {
   context(): Scope | null;
@@ -26,10 +26,13 @@ function context(deps: WorkspaceAccess): Scope {
   return scope;
 }
 
-function held(deps: WorkspaceAccess, scope: Scope, action: SourceAction, input: Input, query: () => Promise<unknown>, request?: Request) {
-  if (!scope.sqlite) return query();
+function readSource<T extends object>(deps: WorkspaceAccess, scope: Scope, action: SourceAction, input: Input,
+  query: (args: Input) => Promise<T>, request?: Request) {
+  const run = async () => ({ ...await query(action.startsWith('calendar_') ? calendarRange(input, scope.config.timeZone) : input),
+    workspaceBinding: scope.workspaceBinding });
+  if (!scope.sqlite) return run();
   return deps.workspaceId().then(workspaceId => actOnObject({
-    workspaceId, role: 'local-panel', check: async () => deps.assertBinding(scope.workspaceBinding), run: query,
+    workspaceId, role: 'local-panel', check: async () => deps.assertBinding(scope.workspaceBinding), run,
   }, action, request ? request.ref : { workspaceId, kind: 'workspace', id: workspaceId }, input));
 }
 
@@ -66,13 +69,11 @@ export class SourcePanelReads {
   }
 
   calendar(input: Input = {}, request?: Request) {
-    return this.read(input, scope => held(this.deps, scope, 'calendar_history', input,
-      async () => ({ ...await this.deps.storedCalendar(calendarRange(input, scope.config.timeZone)), workspaceBinding: scope.workspaceBinding }), request));
+    return this.read(input, scope => readSource(this.deps, scope, 'calendar_history', input, args => this.deps.storedCalendar(args), request));
   }
 
   todos(input: Input = {}, request?: Request) {
-    return this.read(input, scope => held(this.deps, scope, 'todo_history', input,
-      async () => ({ ...await this.deps.storedTodos(input), workspaceBinding: scope.workspaceBinding }), request));
+    return this.read(input, scope => readSource(this.deps, scope, 'todo_history', input, args => this.deps.storedTodos(args), request));
   }
 
   sources(input: Input = {}) {
@@ -112,13 +113,11 @@ export class SourcePanelVerification {
   }
 
   calendar(input: Input, request?: Request) {
-    return this.verify(input, scope => held(this.deps, scope, 'calendar_verify', input,
-      async () => ({ ...await this.deps.observeCalendar(calendarRange(input, scope.config.timeZone)), workspaceBinding: scope.workspaceBinding }), request));
+    return this.verify(input, scope => readSource(this.deps, scope, 'calendar_verify', input, args => this.deps.observeCalendar(args), request));
   }
 
   todos(input: Input, request?: Request) {
-    return this.verify(input, scope => held(this.deps, scope, 'todo_verify', input,
-      async () => ({ ...await this.deps.observeTodos(input), workspaceBinding: scope.workspaceBinding }), request));
+    return this.verify(input, scope => readSource(this.deps, scope, 'todo_verify', input, args => this.deps.observeTodos(args), request));
   }
 
   source(input: Input) {

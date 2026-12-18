@@ -4,7 +4,8 @@ import { LarkCliError } from './lark.js';
 import { createHash } from 'node:crypto';
 import { effectiveSources, mappedSourceId, selectSource, sourceScopeFingerprint, SourceError, type LegacySourceConfiguration, type SourceDomain, type SourcePlatform, type SourceRegistration, type SourceSelector } from './source-config.js';
 import type { SourceRepo, SourceEvidenceRow, SourceRegistrationRow } from './repo/source.js';
-import { assertBusinessSource, recordBusinessSource } from './business-read-scope.js';
+import { assertBusinessSource, businessObservation, capturingBusinessReads, currentBusinessRows, recordBusinessSource, unverifiedBusinessRead } from './business-read-scope.js';
+import type { SourceObservation, SourceObservationQuery, SourceProjectionRepo } from './repo/source-projection.js';
 
 // Persist only local diagnostics. Platform strings may contain OAuth URLs or
 // private command output and this evidence is also visible to the assistant.
@@ -207,4 +208,52 @@ export class SourceRegistry {
     const permitted = proof.capabilities[capability] === 'allowed' || (capability === 'create' && proof.capabilities.create === 'attemptable');
     if (proof.state !== 'verified' || !proof.identity || !proof.resource || !permitted) throw new SourceError(`来源「${name}」的 ${capability} 能力未核验通过：${proof.message}`);
   }
+}
+
+type ListedSource = Awaited<ReturnType<SourceRegistry['list']>>['entries'][number];
+export type SourceReadDeps = Pick<SourceRegistryDeps, 'config' | 'gate'> & {
+  registry: SourceRegistry;
+  projection(): SourceProjectionRepo;
+  read(target: SourceTarget, query: SourceObservationQuery): Promise<SourceObservation>;
+};
+
+/** Bind the saved registration before reading it and keep the cache scoped
+ * to that registration. Interactive replies may require this call's own rows. */
+export async function readSourceObservation(deps: SourceReadDeps, source: SourceRegistration, stored: ListedSource | undefined,
+  query: SourceObservationQuery, { refresh, capture = capturingBusinessReads(), currentOnly = capture, check }: {
+    refresh: boolean; capture?: boolean; currentOnly?: boolean; check?(): void;
+  }) {
+  check?.();
+  const scope = { sourceId: source.id, registrationRevision: stored?.revision ?? 0, scopeHash: sourceScopeFingerprint(source) };
+  let live: ReturnType<typeof businessObservation>, failure: string | null = null, refreshed = false;
+  if (refresh && source.enabled) {
+    try {
+      await deps.gate(`source-${source.domain}:${source.id}`, async () => {
+        const target = await deps.registry.bind(source.domain, { sourceId: source.id }, 'read', false, 'observation');
+        check?.();
+        if (target.registrationRevision !== scope.registrationRevision || target.scopeHash !== scope.scopeHash) {
+          throw new Error(source.domain === 'calendar' ? '查询期间来源已改变，请重新查询。' : '查询期间来源已改变，请重试。');
+        }
+        const read = await deps.read(target, query);
+        await deps.projection().observe(target, read);
+        if (capture) {
+          live = businessObservation(target, read);
+          if (!live) failure = read.reason ?? (source.domain === 'calendar' ? '日程读取失败，未采用旧缓存。' : '待办读取失败，未采用旧缓存。');
+        }
+      });
+      refreshed = true;
+    } catch (error) { failure = (error as Error).message; }
+  }
+  if (source.enabled && (!refreshed || failure)) unverifiedBusinessRead();
+  const { observation, items } = await deps.projection().cached(scope, query);
+  check?.();
+  const current = effectiveSources(deps.config()).entries.find(row => row.id === source.id);
+  if (!current || sourceScopeFingerprint(current) !== scope.scopeHash) throw new Error('查询期间来源配置已改变，请重新查询。');
+  const rows = currentOnly ? currentBusinessRows(items, live) : undefined;
+  let state = !source.enabled ? 'disabled' : failure ? 'failed' : !refreshed && stored?.evidence?.state === 'failed' ? 'failed'
+    : !refreshed && stored?.evidence?.state !== 'verified' ? 'unverified' : observation?.state ?? 'unverified';
+  if (state === 'complete' && rows?.complete === false) state = 'partial';
+  const details = { sourceId:source.id, name:source.name, platform:source.platform,
+    checkedAt:observation?.observed_at.toISOString() ?? null, lastCompleteAt:observation?.last_complete_at?.toISOString() ?? null };
+  return { state, refreshed, failure, live, observation, visible:rows?.visible ?? items, details };
 }
