@@ -276,6 +276,11 @@ describeStorage(`M05 资料草稿、来源、审核及行动 (%s)`, backend => {
     expect(imported).toMatchObject({ published: false, source: { kind: 'qwennote', type: 'transcript',
       recordingId: input.reference, readAt: new Date(observedAt).toISOString() } });
     expect(await f.rt.notesTool(input, local)).toMatchObject({ reused: true, noteId: imported.noteId });
+    await observe({ callId: 'same-body-reread', time: observedAt + 1 });
+    expect(await f.rt.notesTool({ ...input, callId: 'same-body-reread' }, local)).toMatchObject({ reused: true, noteId: imported.noteId });
+    await expect(f.rt.notesTool({ ...input, title: '不同预览标题' }, local)).rejects.toThrow('不同的听记预览');
+    expect(ask).toHaveBeenCalledOnce();
+    expect(f.rt.interpretRequirement).toHaveBeenCalledOnce();
     const remote = f.agents.get(f.rt.snapshot().workspace.accessSessionId);
     await expect(f.rt.notesTool(input, remote)).rejects.toThrow('只能由本地');
     if (backend === 'sqlite') {
@@ -364,9 +369,15 @@ describeStorage(`M05 资料草稿、来源、审核及行动 (%s)`, backend => {
   });
 
   it.runIf(sqlite)('听记按官方本人选项核对，拒绝、取消、修改权限均不保存', async () => {
-    events.push({ type: 'turn/start', data: { turn: 3 } },
-      { type: 'user/message', data: { id: 'owner-input', source: { kind: 'user' }, content: [{ type: 'text', text: instruction }] } });
-    await observe();
+    const request = async (number) => {
+      events.length = 0;
+      events.push({ type: 'turn/start', data: { turn: 3 } },
+        { type: 'user/message', data: { id: `owner-input-${number}`, source: { kind: 'user' }, content: [{ type: 'text', text: instruction }] } });
+      const callId = `qwen-read-${number}`;
+      await observe({ callId, time: observedAt + number });
+      return { ...input, callId };
+    };
+    const refused = await request(1);
     ask.mockImplementationOnce(async ({ agent, questions: [question] }) => {
       expect(agent).toBe(local);
       expect(question).toMatchObject({ intent: { kind: 'approval', reject: '取消' } });
@@ -374,20 +385,48 @@ describeStorage(`M05 资料草稿、来源、审核及行动 (%s)`, backend => {
       expect((await f.rt.materialSnapshot({ workspaceBinding: binding, query: input.title })).matched).toBe(0);
       return { answers: [{ id: question.id, selected: [question.intent.reject] }] };
     });
-    await expect(f.rt.notesTool(input, local)).rejects.toThrow('未确认');
+    await expect(f.rt.notesTool(refused, local)).rejects.toThrow('未确认');
+    await expect(f.rt.notesTool(refused, local)).rejects.toThrow('未再次发起确认');
+    expect(ask).toHaveBeenCalledOnce();
+    const abandoned = await request(2);
     const stop = new AbortController();
     ask.mockImplementationOnce(async ({ questions: [question] }) => {
       stop.abort();
       return { answers: [{ id: question.id, selected: [question.intent.approve] }] };
     });
-    await expect(f.rt.notesTool(input, local, stop.signal)).rejects.toThrow();
+    await expect(f.rt.notesTool(abandoned, local, stop.signal)).rejects.toThrow();
+    await expect(f.rt.notesTool(abandoned, local)).rejects.toThrow('未再次发起确认');
+    expect(ask).toHaveBeenCalledTimes(2);
+    const revoked = await request(3);
     ask.mockImplementationOnce(async ({ questions: [question] }) => {
       await f.rt.workspacePreferences.update({ extraLocalTools: [] }, binding);
       return { answers: [{ id: question.id, selected: [question.intent.approve] }] };
     });
-    await expect(f.rt.notesTool(input, local)).rejects.toThrow(/读取|听记/);
+    await expect(f.rt.notesTool(revoked, local)).rejects.toThrow(/读取|听记/);
+    expect(ask).toHaveBeenCalledTimes(3);
     expect((await f.rt.materialSnapshot({ workspaceBinding: binding, query: input.title })).matched).toBe(0);
     expect(f.rt.interpretRequirement.mock.calls.every(([, args]) => !args.includes(sourceText))).toBe(true);
+  });
+
+  it.runIf(sqlite)('同一宿主消息等待本人选择期间重复调用，只认领一次，批准后读取同一个草稿', async () => {
+    events.push({ type: 'turn/start', data: { turn: 3 } },
+      { type: 'user/message', data: { id: 'owner-concurrent', source: { kind: 'user' }, content: [{ type: 'text', text: instruction }] } });
+    await observe();
+    let confirm;
+    ask.mockImplementationOnce(async ({ questions: [question] }) => new Promise(resolve => {
+      confirm = () => resolve({ answers: [{ id: question.id, selected: [question.intent.approve] }] });
+    }));
+    const first = f.rt.notesTool(input, local);
+    try {
+      await vi.waitFor(() => expect(confirm).toBeTypeOf('function'));
+      await expect(f.rt.notesTool(input, local)).rejects.toThrow('未再次发起确认');
+    } finally {
+      confirm?.();
+    }
+    const saved = await first;
+    expect(await f.rt.notesTool(input, local)).toMatchObject({ noteId: saved.noteId, reused: true });
+    expect(ask).toHaveBeenCalledOnce();
+    expect(f.rt.interpretRequirement).toHaveBeenCalledOnce();
   });
 
   it.runIf(backend === 'sqlite')('后续读取逐份核验，撤权、换号、正文变化或失败不得复用旧证据', async () => {

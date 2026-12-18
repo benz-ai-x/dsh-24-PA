@@ -31,6 +31,7 @@ async function minutesFixture(questionProvider = false) {
   const steps = [
     { tool: { name: tool, input: { minutes_id: recordingId } } },
     { tool: { name: 'pa24_notes', input: args } },
+    ...(questionProvider ? [{ tool: { name: 'pa24_notes', input: args } }] : []),
     { text: turnFinished },
   ];
   const script = { steps, minutesSave: [{ includes: instruction, save: true }] };
@@ -62,6 +63,11 @@ async function minutesFixture(questionProvider = false) {
   const checkDecision = async (decision, events) => {
     await host.waitUntil(() => events().some(row => row.step?.text === turnFinished), { timeoutMs: 30000, label: decision });
     expect(materialCount()).toBe(decision === 'approve' ? 1 : 0);
+    if (questionProvider) {
+      expect(events().filter(row => row.step?.tool?.name === 'pa24_notes')).toHaveLength(2);
+      expect(events().flatMap(row => row.toolResults ?? []).join('\n')).toContain(
+        decision === 'approve' ? '未重复导入' : '未再次发起确认');
+    }
   };
   const checkSaved = async attempts => {
     const [material] = rows('select draft, source from pa24_note_material');
@@ -70,6 +76,10 @@ async function minutesFixture(questionProvider = false) {
     const requests = llm.requests.filter(row => row.minutesSave);
     expect(requests).toHaveLength(attempts);
     expect(requests.every(row => !row.tools.length && !row.lastUserText.includes(content))).toBe(true);
+    const claims = rows('select id, preview_hash, state, note_id from pa24_qwen_import_request order by rowid');
+    expect(claims.map(row => row.state)).toEqual([...Array(attempts - 1).fill('closed'), 'saved']);
+    expect(JSON.stringify(claims)).not.toContain(instruction);
+    expect(JSON.stringify(claims)).not.toContain(content);
     expect((await host.api('materials', { workspaceBinding: binding, query: title })).matched).toBe(1);
     expect(count('note_version')).toBe(0);
   };
@@ -94,6 +104,7 @@ it('真实 DSH 将听记交给官方提问，无应答端和拒绝均不保存�
     expect(materialCount()).toBe(0);
     if (decision !== 'unavailable') await writeFile(control, decision);
     await checkDecision(decision, events);
+    expect(await observed()).toHaveLength(index + 1);
   }
   await checkSaved(decisions.length);
 }, 300000);

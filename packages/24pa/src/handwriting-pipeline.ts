@@ -280,47 +280,76 @@ export class HandwritingPipeline {
       if (this.deps.roleFor(agent) !== 'local-robot') throw new Error('听记资料只能由本地24私助会话按需保存。');
       if (this.deps.dbRef().kind === 'postgres') return { legacy: await this.importLegacyMinutes(args, agent) };
       const { binding, access } = await interaction.current(agent);
-      const draft = this.prepareMinutes(args, agent, access);
-      if (!await this.deps.repos().notes.qwenSourceAllowed(draft.source, access)) throw new Error('听记来源或正文读取证据已变化，请重新核对。');
-      return { draft, binding };
+      const draft = this.prepareMinutes(args, agent, access), { source, message } = draft;
+      const notes = this.deps.repos().notes;
+      if (!await notes.qwenSourceAllowed(source, access)) throw new Error('听记来源或正文读取证据已变化，请重新核对。');
+      // The binding token changes on restart. Source configuration includes the durable workspace and owner identity.
+      const claim = { id: materialFingerprint([source.sessionId, message.id, source.sourceFingerprint,
+        source.accountFingerprint, source.recordingId, source.type, source.bodyDigest]),
+        previewHash: materialFingerprint([source.digest, source.title, message.text]) };
+      const prior = await notes.claimQwenImport(claim);
+      if (prior) {
+        if (prior.preview_hash !== claim.previewHash) throw new Error('本次提交已有不同的听记预览，请本人另行提出。');
+        if (prior.state !== 'saved' || prior.note_id !== draft.id) throw new Error('本次提交已核对过听记保存，未再次发起确认。');
+        const saved = await notes.material(draft.id);
+        if (!saved || !await notes.qwenSourceAllowed(saved.source, access)) throw new Error('原草稿或听记凭证已无法核对。');
+        return { replay: { noteId: draft.id, reused: true, message: '这份已选听记已有草稿，未重复导入。' } };
+      }
+      return { draft, binding, claim, notes };
     });
     if ('legacy' in prepared) return prepared.legacy;
-    const { draft, binding } = prepared;
+    if ('replay' in prepared) return prepared.replay;
+    const { draft, binding, claim, notes } = prepared;
     const { source } = draft;
-    let verdict;
     try {
-      verdict = await interaction.run(async () => {
+      let verdict;
+      try {
+        verdict = await interaction.run(async () => {
+          const current = await interaction.current(agent);
+          if (current.binding !== binding || !await notes.qwenSourceAllowed(source, current.access))
+            throw new Error('听记来源或正文读取证据已变化，请重新核对。');
+          return JSON.parse(await interaction.interpret(MINUTES_SAVE_INTENT,
+            JSON.stringify({ message: draft.message.text, recordingId: source.recordingId, materialType: source.type }), interaction.signal));
+        });
+      } catch {
+        throw new Error('未能核对保存意向，请本人重新提出。');
+      }
+      if (verdict?.save !== true || verdict.quote !== draft.message.text) throw new Error('请本人明确要求保存刚读取的听记。');
+      const questions = interaction.questions();
+      if (!questions) throw new Error('当前没有可接收本人选择的宿主提问服务。');
+      interaction.signal.throwIfAborted();
+      const id = randomUUID(), approve = '保存本地草稿', reject = '取消';
+      const signal = AbortSignal.any([interaction.signal, AbortSignal.timeout(120_000)]);
+      const answer = await questions.ask({ agent, signal, questions: [{ id, question: '保存以下听记为本地草稿？',
+        detail: recordingPreview([source.title, source.reference, source.type === 'minutes' ? 'AI 纪要' : '转写正文', '', source.originalText].join('\n')),
+        options: [{ label: approve }, { label: reject }], intent: { kind: 'approval', approve, reject } }] });
+      const choice = answer?.answers?.[0];
+      if (answer?.answers?.length !== 1 || choice?.id !== id || choice.custom !== undefined
+        || choice.selected?.length !== 1 || choice.selected[0] !== approve) {
+        throw new Error('主人未确认保存，未生成草稿。');
+      }
+      return await interaction.run(() => this.serial(`note:${draft.id}`, async () => {
+        signal.throwIfAborted();
         const current = await interaction.current(agent);
-        if (current.binding !== binding || !await this.deps.repos().notes.qwenSourceAllowed(source, current.access))
-          throw new Error('听记来源或正文读取证据已变化，请重新核对。');
-        return JSON.parse(await interaction.interpret(MINUTES_SAVE_INTENT,
-          JSON.stringify({ message: draft.message.text, recordingId: source.recordingId, materialType: source.type }), interaction.signal));
-      });
-    } catch {
-      throw new Error('未能核对保存意向，请本人重新提出。');
+        if (current.binding !== binding) throw new Error('工作区已变化，请重新读取听记。');
+        const checked = this.prepareMinutes(args, agent, current.access);
+        if (materialFingerprint(checked) !== materialFingerprint(draft)) throw new Error('原话或听记正文已变化，请重新读取听记。');
+        signal.throwIfAborted();
+        const { title, originalText } = checked.source;
+        const content = parseMaterialDraft({ title, transcript: originalText, candidates: [] }, null, [], title);
+        const { material, reused } = await notes.saveQwenImport(claim, checked.id, content, checked.source, current.access);
+        if (reused) return { noteId: checked.id, reused: true, message: '这份已选听记已有草稿，未重复导入。' };
+        return { noteId: checked.id, revision: material.revision, source: { kind: source.kind, type: source.type, title, reference: source.reference,
+          recordingId: source.recordingId, toolName: source.toolName, readAt: source.readAt, digest: source.digest },
+          published: false, message: '所选听记已保存为本地草稿，尚未发布审核或执行行动，没有同步资料库或写入记忆。' };
+      }));
+    } catch (error) {
+      // An interrupted process may leave the claim open. It still cannot ask again on this input.
+      await interaction.run(async () => {
+        if ((await interaction.current(agent)).binding === binding) await notes.closeQwenImport(claim);
+      }).catch(() => {});
+      throw error;
     }
-    if (verdict?.save !== true || verdict.quote !== draft.message.text) throw new Error('请本人明确要求保存刚读取的听记。');
-    const questions = interaction.questions();
-    if (!questions) throw new Error('当前没有可接收本人选择的宿主提问服务。');
-    interaction.signal.throwIfAborted();
-    const id = randomUUID(), approve = '保存本地草稿', reject = '取消';
-    const signal = AbortSignal.any([interaction.signal, AbortSignal.timeout(120_000)]);
-    const answer = await questions.ask({ agent, signal, questions: [{ id, question: '保存以下听记为本地草稿？',
-      detail: recordingPreview([source.title, source.reference, source.type === 'minutes' ? 'AI 纪要' : '转写正文', '', source.originalText].join('\n')),
-      options: [{ label: approve }, { label: reject }], intent: { kind: 'approval', approve, reject } }] });
-    const choice = answer?.answers?.[0];
-    if (answer?.answers?.length !== 1 || choice?.id !== id || choice.custom !== undefined
-      || choice.selected?.length !== 1 || choice.selected[0] !== approve) {
-      throw new Error('主人未确认保存，未生成草稿。');
-    }
-    return interaction.run(async () => {
-      signal.throwIfAborted();
-      const current = await interaction.current(agent);
-      if (current.binding !== binding) throw new Error('工作区已变化，请重新读取听记。');
-      const checked = this.prepareMinutes(args, agent, current.access);
-      if (materialFingerprint(checked) !== materialFingerprint(draft)) throw new Error('原话或听记正文已变化，请重新读取听记。');
-      return this.storeRecording(checked.id, checked.source, current.access);
-    });
   }
 
   private prepareMinutes(args: Record<string, unknown>, agent: DshAgent, access: QwenAccess) {
@@ -350,23 +379,19 @@ export class HandwritingPipeline {
     return { id, source, message, turn: owner.turn };
   }
 
-  private storeRecording(id: string, source: Extract<MaterialSource, { kind: 'qwennote' }>, access?: QwenAccess) {
+  private storeRecording(id: string, source: Extract<MaterialSource, { kind: 'qwennote' }>) {
     const { title, originalText } = source;
     return this.serial(`note:${id}`, async () => {
       const notes = this.deps.repos().notes;
-      if (this.deps.dbRef().kind === 'sqlite' && !access) throw new Error('缺少听记来源凭证。');
-      if (access && !await notes.qwenSourceAllowed(source, access)) throw new Error('听记来源或正文读取证据已变化，请重新核对。');
       const saved = await notes.material(id);
       if (saved) {
-        if (access && !await notes.qwenSourceAllowed(saved.source, access)) throw new Error('旧草稿的听记凭证已失效，请先核对原资料。');
         return { noteId: id, reused: true, message: '这份已选听记已有草稿，未重复导入。' };
       }
       if (!await notes.getNote(id)) await notes.insertNote({ id, title, origin: 'qwennote' });
       const draft = parseMaterialDraft({ title, transcript: originalText, candidates: [] }, null, [], title);
       const material = await notes.initializeMaterial(id, draft, source);
       await notes.updateNote(id, { status: 'collected' });
-      return { noteId: id, revision: material.revision, source: !access ? materialSourceReference(source) : { kind: source.kind, type: source.type, title, reference: source.reference,
-        recordingId: source.recordingId, toolName: source.toolName, readAt: source.readAt, digest: source.digest },
+      return { noteId: id, revision: material.revision, source: materialSourceReference(source),
         published: false, message: '所选听记已保存为本地草稿，尚未发布审核或执行行动，没有同步资料库或写入记忆。' };
     });
   }
