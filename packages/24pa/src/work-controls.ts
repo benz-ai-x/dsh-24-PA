@@ -7,7 +7,7 @@ import type { RuntimeRole } from './roles.js';
 import type { DelegationArgs } from './routing-tools.js';
 import { projectControlResult, type WorkProtection } from './work-visibility.js';
 import { hash, text } from './util.js';
-import { weixinWorkIds } from './weixin-reference.js';
+import { isWeixinStopCommand, weixinWorkIds } from './weixin-reference.js';
 import type { WorkItemLifecycle } from './work-item-lifecycle.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
 
@@ -208,7 +208,7 @@ export class WorkControls {
         const owner = await this.deps.capture(agent);
         const ids = owner?.messages.length === 1 ? weixinWorkIds(owner.messages[0]!.text) : [];
         if (ids.length !== 1 || ids[0] !== id) throw new Error('请在本次微信消息里明确写出一个交办编号。');
-        if (args.action === 'stop' && !/^(?:请)?(?:停止|停下|终止)(?:交办|事项)?\s*[:：]?\s*pa24-work-[a-zA-Z0-9_-]+[。!！]?$/u.test(owner!.messages[0]!.text.trim())) {
+        if (args.action === 'stop' && !isWeixinStopCommand(owner!.messages[0]!.text)) {
           throw new Error('如需停止，请明确说“停止 交办编号”。');
         }
         if (context.routerPilot && item.decision_id && !['inspect', 'stop'].includes(args.action)) throw new Error('请引用原交办的微信结果，按本次原话继续办理。');

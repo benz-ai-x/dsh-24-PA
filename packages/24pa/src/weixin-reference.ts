@@ -12,6 +12,8 @@ import { splitWeixinText, weixinNativeId, type WeixinIdentity } from './weixin-p
  * in a task list or a platform message number is not a work number. */
 export const weixinWorkIds = (text: string) => [...new Set(text.match(/(?<![A-Za-z0-9_-])pa24-work-[A-Za-z0-9_-]+/gu))];
 
+export const isWeixinStopCommand = (text: string) => /^(?:请)?(?:停止|停下|终止)(?:交办|事项)?\s*[:：]?\s*pa24-work-[a-zA-Z0-9_-]+[。!！]?$/u.test(text.trim());
+
 export function weixinRevocationTarget(text: string): string | undefined {
   const [id, ...others] = weixinWorkIds(text);
   if (!id || others.length) return;

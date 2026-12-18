@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { isWeixinConnectionQuestion, messageProof, weixinConnectionAnswer } from './message-proof.js';
 import { matchesWeixinInput } from './repo/weixin.js';
 import { sameWeixinIdentity, weixinIdentity, type WeixinIdentity } from './weixin-binding.js';
-import { numberedReplyIntent, weixinRevocationTarget, weixinWorkIds } from './weixin-reference.js';
+import { isWeixinStopCommand, numberedReplyIntent, weixinRevocationTarget, weixinWorkIds } from './weixin-reference.js';
 import type { WeixinEnvelope } from './weixin-protocol.js';
 import { recoverWeixinReply } from './weixin-recovery.js';
 import { inspectWeixinInput, readWeixinSession } from './weixin-session.js';
@@ -163,13 +163,15 @@ export class WeixinEntry {
           if (ids.length === 1 && !weixinRevocationTarget(message.text)) {
             const workId = ids[0]!;
             const item = await repos.workItems.get(workId);
-            if (!item || item.origin !== 'weixin' || item.delivery !== 'weixin' || item.status === 'stopped'
-              || (item.mandate_id && item.mandate_state !== 'active') ||
-              !await this.allowsWork(item, identity.sessionId)) return this.rejectReference(row, identity);
-            const revision = item.revision ?? 0;
-            const located = await routing.attach.locateWeixin(null, message.text, identity);
+            if (!item || item.origin !== 'weixin' || item.delivery !== 'weixin'
+              || !await this.allowsWork(item, identity.sessionId)) return this.rejectReference(row, identity);
+            const maySupplement = item.status !== 'stopped' && (!item.mandate_id || item.mandate_state === 'active');
+            const revision = item.revision ?? 0, prior = row.payload.numberedIntent as WeixinNumberedIntent | undefined;
+            // An inactive item can still be inspected or stopped by the same owner, without lending its old mandate.
+            if (!maySupplement && prior && prior.state !== 'ordinary') return this.rejectReference(row, identity);
+            const located = maySupplement && !isWeixinStopCommand(message.text)
+              ? await routing.attach.locateWeixin(null, message.text, identity) : { kind: 'none' as const };
             if (located.kind === 'invalid') return this.rejectReference(row, identity);
-            const prior = row.payload.numberedIntent as WeixinNumberedIntent | undefined;
             let state = prior?.workId === workId && prior.revision === revision ? prior.state : 'unconfirmed';
             if (!prior && await repos.inbox.startNumberedIntent(row.event_id, identity.generation, workId, revision)) {
               const verdict = located.kind === 'work' ? await numberedReplyIntent(this.deps.interpret, message.text, item) : 'ordinary';

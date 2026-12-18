@@ -461,10 +461,22 @@ it('微信已接纳列表但未返回原生号时，按本人明确写出的交�
   }));
   await received(wx.input(withdraw));
   await wait(() => rows("select id from pa24_work_item where id=? and mandate_state='revoked'", query.work.id)[0], '原查询授权撤回');
+  const inspect = `查看 ${query.work.id} 的进度`;
+  await writeFile(opened.scriptPath, JSON.stringify({ ...script,
+    leadTools: [
+      { includes: instruction, tool: route(instruction, 'task_update') },
+      { includes: inspect, tool: { name: 'pa24_jobs', input: { action: 'inspect', workId: query.work.id } } },
+      { includes: withdraw, tool: { name: 'pa24_route', input: { revokes: [{ quote: withdraw, workId: query.work.id }] } } },
+    ],
+  }));
   const revokedReply = await received(wx.input(instruction));
-  expect(revokedReply.status).toBe('rejected');
-  expect(JSON.parse(revokedReply.payload).numberedIntent).toBeUndefined();
+  expect(JSON.parse(revokedReply.payload).numberedIntent).toMatchObject({ workId: query.work.id, state: 'ordinary' });
+  const checked = await received(wx.input(inspect));
+  expect(JSON.parse(checked.payload).numberedIntent).toMatchObject({ workId: query.work.id, state: 'ordinary' });
+  await received(wx.input(withdraw));
+  await wait(() => opened.llm.log.find(row => row.toolResults.some(result => result.includes('repeated'))), '读取原撤回回执');
   expect(opened.llm.log.filter(row => row.numberedReply)).toHaveLength(3);
+  expect(count('routing_decision', "where kind='revoke'")).toBe(1);
   expect((await writes()).map(call => call.args[2])).toEqual(['patch']);
 });
 
