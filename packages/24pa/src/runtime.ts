@@ -13,18 +13,13 @@ import { OwnerWorkspace } from './owner-workspace.js';
 import { meetingDetail, assertMeetingSource } from './meeting-material.js';
 import { executeCandidate, materialCandidates, readNoteObject } from './ontology-notes.js';
 import { noteRequest, registerNoteAction, candidateRegistration, candidateCreation, isCandidateOperation, candidateDestination, type CandidateSources } from './candidate-target.js';
-import { assertPlanningAccess, readPlanningObject } from './ontology-planning.js';
 import { hiddenPlanningItems, visibleMorningProgress, visiblePlanning } from './planning-projection.js';
-import { readLedgerObject } from './ontology-records.js';
-import { readMemoryObject } from './ontology-memory.js';
-import type { ObjectRef, ObjectView } from './ontology-types.js';
-import { actOnObject, checkLedger, fields, ontologyCatalog, readObject } from './ontology.js';
+import { actOnObject, checkLedger, fields, ontologyCatalog, readWorkspaceObject } from './ontology.js';
 import { canFinishDispatchedStep } from './run-control.js';
 import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 import { WorkspaceExecution } from './workspace-execution.js';
 import { consumedTurn, leadRequests, readHostSession, turnAnswers } from './host-turn.js';
 import { calendarProof, calendarReadCompletion, mayDeliverCalendar, reconcileCalendarReceipts } from './calendar-read-result.js';
-import { agentToolNames } from './local-tool-access.js';
 import { directChild } from './subagent-access.js';
 import { WorkerActions, weixinPlanWorkId } from './worker-actions.js';
 import { ToolAuthority, type ExtraTools } from './tool-authority.js';
@@ -746,12 +741,6 @@ export class PaRuntime {
         ? { cwd: this.workspace.statePath, binding: this.workspaceBinding, repos: this.repos, registry: this.workspaceSources.registry } : null,
       closing: () => this.closed,
       sourceSession: () => this.openLocalSession(),
-      tools: async mode => {
-        if (mode === 'business') return ['pa24_work', 'pa24_memory', 'pa24_run'];
-        const resolved = await ctx.sessionController.resolveAgent(await this.openLocalSession());
-        if ('error' in resolved) throw resolved.error;
-        return agentToolNames(resolved.agent);
-      },
       permissionHash: authorization => this.skillPermissionHash(authorization),
       authorizePlan: (configuration, skill, previous) => this.taskPlanAccess.authorize(configuration, skill, previous),
       verifyPlan: run => verifyPlanExecution(this.repos!, this.taskPlanAccess, run, this.dbRef.kind === 'sqlite'
@@ -3914,22 +3903,11 @@ export class PaRuntime {
       bind: parameters => parameters.start ? this.workspaceSources.calendarWrites.target(parameters) : this.workspaceSources.todoWrites.target(parameters) };
   }
 
-  private async ontologyRead(input: unknown): Promise<ObjectView> {
-    const { workspaceId, owner, repos } = await this.ontologyWorkspace();
-    return readObject(workspaceId, input, async (ref: ObjectRef) => {
-      if (['focus', 'plan', 'acceptedPlan', 'planItem', 'review'].includes(ref.kind)) {
-        const view = await readPlanningObject(repos, ref);
-        await assertPlanningAccess(repos, view, this.workspaceSources.registry);
-        return view;
-      }
-      if (['noteVersion', 'reviewDecision', 'candidateAction', 'actionAuthorization'].includes(ref.kind)) {
-        const version = await repos.notes.getVersion(ref.kind === 'noteVersion' ? ref.id : String(ref.versionId ?? ''));
-        if (version) await this.checkMaterialAccess(version.note_id);
-        return readNoteObject(repos, owner, ref, this.candidateSources());
-      }
-      if (ref.kind === 'memory') return readMemoryObject(this.memory!, ref);
-      return readLedgerObject({ repos, db: this.dbRef, owner, registry: this.workspaceSources.registry, legacy: item => this.legacyEvidence(item) }, ref);
-    });
+  private async ontologyRead(input: unknown) {
+    const scope = await this.ontologyWorkspace();
+    return readWorkspaceObject({ ...scope, db: this.dbRef, registry: this.workspaceSources.registry,
+      legacy: item => this.legacyEvidence(item), memory: () => this.memory!,
+      checkMaterial: noteId => this.checkMaterialAccess(noteId), candidates: () => this.candidateSources() }, input);
   }
 
   async ontologyDesktop(input: Record<string, unknown>) {

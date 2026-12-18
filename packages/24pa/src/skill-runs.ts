@@ -13,7 +13,7 @@ import type { TaskPlanConfiguration, TaskPlanAuthorization } from './task-plan.j
 import { SkillRunHost, type RunInput, type RunToolCall, type RunToolResult } from './skill-run-host.js';
 import { ResumePromptRejected, agentRelayBody, consumedTurn } from './host-turn.js';
 import { SkillRunNative, uncertainTool } from './skill-run-native.js';
-import { skillDelegationTools } from './local-tool-access.js';
+import { agentToolNames, skillDelegationTools } from './local-tool-access.js';
 import { skillRequirements } from './skill-requirements.js';
 import { SkillRunClock } from './skill-run-clock.js';
 import { SkillRunTemplates } from './skill-run-template.js';
@@ -36,7 +36,7 @@ interface SkillRunsDeps {
   packages: SkillPackages;
   management?: SkillManagement;
   sourceSession(): Promise<string>;
-  tools(mode: 'local' | 'business'): Promise<string[]>;
+  tools?(mode: 'local' | 'business'): Promise<string[]>;
   permissionHash(authorization?: TaskPlanAuthorization): string;
   verifyPlan?(run: SkillRunRow): Promise<void>;
   authorizePlan?(configuration: TaskPlanConfiguration, skill: TaskPlanAuthorization['skill'], previous: TaskPlanAuthorization): Promise<TaskPlanAuthorization>;
@@ -219,7 +219,7 @@ export class SkillRuns {
     const parameters = original ? previous!.snapshot.parameters : contract ? skillParameters(contract, rawParameters) : templateRunParameters(rawParameters);
     const tools = mode === 'template' ? [] : definition.metadata?.tools;
     if (!Array.isArray(tools) || tools.some(t => typeof t !== 'string')) throw new Error('请明确声明 metadata.tools；空数组表示不使用工具。');
-    const available = mode === 'template' ? [] : await this.deps.tools(mode);
+    const available = mode === 'template' ? [] : await this.availableTools(mode);
     const missing = tools.filter(tool => !available.includes(tool));
     if (missing.length) throw new Error(`当前身份不具备工具：${missing.join('、')}。`);
     if (mode === 'business') this.deps.checkBusiness(selection.name, contract?.actions ?? []);
@@ -750,12 +750,20 @@ export class SkillRuns {
     if (run.mode === 'business') try { this.deps.checkBusiness(run.snapshot.definition.name, run.snapshot.contract?.actions ?? []); }
     catch (error) { await this.waitForBlock(run, 'current-business', 'authorization', errorText(error)); throw error; }
   }
+  private async availableTools(mode: 'local' | 'business'): Promise<string[]> {
+    if (this.deps.tools) return this.deps.tools(mode);
+    if (mode === 'business') return ['pa24_work', 'pa24_memory', 'pa24_run'];
+    const resolved = await this.deps.host.sessionController.resolveAgent(await this.deps.sourceSession());
+    if ('error' in resolved) throw resolved.error;
+    return agentToolNames(resolved.agent);
+  }
+
   private async verifyPlan(run: SkillRunRow): Promise<void> {
     if (!run.snapshot.plan) return;
     if (!this.deps.verifyPlan) throw new Error('当前运行环境缺少计划授权核验。');
     if (this.context().repos.workPlanning.storage !== 'sqlite') return this.deps.verifyPlan(run);
     if (run.mode === 'business') {
-      const available = await this.deps.tools('business');
+      const available = await this.availableTools('business');
       if (run.snapshot.tools.some(name => !available.includes(name))) throw new Error('原计划声明的业务工具已不可用，请重新核验。');
     } else if (run.mode === 'template') this.deps.checkTemplate(run.snapshot.definition);
     else throw new Error('计划不可启动本地编程任务。');

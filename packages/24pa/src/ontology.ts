@@ -2,6 +2,13 @@ import { panelSourceActions, workActions } from './ontology-business.js';
 import type { PaDb } from './db.js';
 import { readLedgerOwner } from './repo/ledger.js';
 import { objectKinds, type ObjectKind, type ObjectRef, type ObjectView } from './ontology-types.js';
+import { readMemoryObject } from './ontology-memory.js';
+import { readNoteObject } from './ontology-notes.js';
+import { assertPlanningAccess, readPlanningObject } from './ontology-planning.js';
+import { readLedgerObject } from './ontology-records.js';
+import type { CandidateSources } from './candidate-target.js';
+import type { MemoryStore } from './memory.js';
+import type { LedgerContext } from './ontology-projection.js';
 
 interface Contract { id: string; authority: string; version?: string; keys?: readonly string[] }
 const planning = 'work_planning_revision';
@@ -108,4 +115,30 @@ export async function actOnObject(scope: ActionScope, action: unknown, input: un
   if (action === 'executeCandidate' && (!ref.noteId || !ref.versionId || Object.keys(params).some(k => !['requestId', 'authorization'].includes(k))))
     throw new Error('缺少有效的行动授权。请核对笔记、版本、所选候选和最终参数。');
   return scope.run(ref, params);
+}
+
+
+interface WorkspaceObjectContext extends LedgerContext {
+  workspaceId: string;
+  memory(): MemoryStore;
+  checkMaterial(noteId: string): Promise<unknown>;
+  candidates(): CandidateSources;
+}
+
+/** One read path for desktop objects and evidence from a verified workspace. */
+export function readWorkspaceObject(context: WorkspaceObjectContext, input: unknown): Promise<ObjectView> {
+  const { repos, registry, owner, workspaceId } = context;
+  return readObject(workspaceId, input, async ref => {
+    if (['focus', 'plan', 'acceptedPlan', 'planItem', 'review'].includes(ref.kind)) {
+      const view = await readPlanningObject(repos, ref);
+      await assertPlanningAccess(repos, view, registry);
+      return view;
+    }
+    if (['noteVersion', 'reviewDecision', 'candidateAction', 'actionAuthorization'].includes(ref.kind)) {
+      const version = await repos.notes.getVersion(ref.kind === 'noteVersion' ? ref.id : String(ref.versionId ?? ''));
+      if (version) await context.checkMaterial(version.note_id);
+      return readNoteObject(repos, owner, ref, context.candidates());
+    }
+    return ref.kind === 'memory' ? readMemoryObject(context.memory(), ref) : readLedgerObject(context, ref);
+  });
 }
