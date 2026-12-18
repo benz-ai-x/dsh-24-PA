@@ -5716,8 +5716,8 @@ window.__ModuleLoader__.load({
               : check === false ? L('暂时无法核对，请重试。', 'Cannot check now. Please retry.') : L('正在核对当前实例…', 'Checking this instance…'))));
         }
 
-        function useApplicationLinks({ workspaceBinding, configVersion, offline, observedAt }, keepWhileLoading = false) {
-          const [view, reload] = useRpc('applications', { workspaceBinding }, [workspaceBinding, configVersion, offline, observedAt],keepWhileLoading);
+        function useApplicationLinks({ workspaceBinding, configVersion, weixinGeneration, offline, observedAt }, keepWhileLoading = false) {
+          const [view, reload] = useRpc('applications', { workspaceBinding }, [workspaceBinding, configVersion, weixinGeneration, offline, observedAt],keepWhileLoading);
           const [busy, setBusy] = React.useState(''), [receipt, setReceipt] = React.useState(null);
           const current = view.data?.workspaceBinding === workspaceBinding && view.data?.configVersion === configVersion;
           const pending = React.useRef(null);
@@ -5737,7 +5737,8 @@ window.__ModuleLoader__.load({
               clearTimeout(timeout); pending.current = null; setBusy(''); reload();
             }
           };
-          const data = current ? view.data : null;
+          const data = !current ? null : weixinGeneration && view.data.messages?.weixin?.bindingGeneration === weixinGeneration
+            ? view.data : { ...view.data, messages: { ...view.data.messages, weixin: undefined } };
           return { data, busy, check, reload, refreshing:view.status === 'loading', receipt: receipt?.workspaceBinding === workspaceBinding && receipt.configVersion === configVersion ? receipt : null,
             wait: view.status === 'loading' ? h('p', { role: 'status' }, L('正在读取连接记录…', 'Reading connection records…'))
               : !current ? h('div', { role: 'alert' }, L('暂时无法读取当前工作区的记录。', 'Could not read the current workspace.'), view.error && h('p', null, view.error),
@@ -8674,7 +8675,8 @@ window.__ModuleLoader__.load({
           const { desktop, sending, observe, change, adjust } = desk;
           const disabled = offline || sending, configVersion = workspace?.configVersion;
           const openAgenda = () => openManual('agenda', null, 'agenda');
-          const linksScope = { workspaceBinding:state.workspaceBinding, configVersion, offline, observedAt:extra.homeObservedAt };
+          const linksScope = { workspaceBinding:state.workspaceBinding, configVersion, weixinGeneration:state.weixin?.binding?.generation,
+            offline, observedAt:extra.homeObservedAt };
           const grant = { binding:state.workspaceBinding, config, configHash:workspace?.sourceHash, refresh, offline };
           const sample = { observe, refresh, openCard, offline, tz };
           const checkVoice = () => openPreferences('voice');
@@ -8694,7 +8696,12 @@ window.__ModuleLoader__.load({
             openCalendar, openTodos, openCard, offline, tz, rememberSelection,
             real:config?.mode === 'feishu', wiki:!!config?.wikiNodeToken, sessionReady:!!workspace?.localSessionId };
           Object.assign(helpers, { home, drafts, scenarios, linksScope, grant, sample, morning });
-          const evidence = { desktop, state:{ transport:state.transport, weixin:state.weixin }, config:{ mode:config?.mode } };
+          const mode = { mode:config?.mode };
+          const transport = { connected:state.transport?.connected, name:state.transport?.name };
+          const wx = state.weixin;
+          const weixin = wx && { phase:wx.phase, binding:wx.binding && { enabled:wx.binding.enabled, session_ready:wx.binding.session_ready } };
+          const evidence = { desktop:desktop && { items:desktop.items, wecomRead:desktop.wecomRead, goalProofs:desktop.goalProofs },
+            state:{ transport, weixin }, config:mode };
           const deskWorkspace = { binding, linksScope, text:desk.text, input:desk.input, setText:desk.setText, session, offline,
             items:desktop?.items, preview:desktop?.goalPreview, choice:desktop?.choice, drafts, agenda:home.agenda,
             agendaErrors:{ calendar:extra._errors?.calendar, todos:extra._errors?.todos }, attention:home.attention, name:config?.preferences?.name, planStates:planStates.current,
@@ -8704,7 +8711,8 @@ window.__ModuleLoader__.load({
             canChat:!offline && !busy, openPlan, openCalendar, openTodos, openCard, openRuns,
             evidence,
             connection:{ morning, wecom, sample, openApps, checkVoice, observe, disabled },
-            progress:{ ...evidence, openApps, tz, adjust, sending, busy, offline },
+            progress:{ desktop:desktop && { items:desktop.items, destinations:desktop.destinations },
+              state:{ transport }, config:mode, openApps, tz, adjust, sending, busy, offline },
             status:{ path:workspace?.path, demo:config?.mode === 'demo', tz, openPreferences, showManual, review:session.review, openSession:session.openSession },
             starter:{ schedules:overview?.counts, switchPage } };
           const openSetting = id => {

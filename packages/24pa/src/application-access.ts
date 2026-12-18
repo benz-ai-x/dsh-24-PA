@@ -168,7 +168,8 @@ export class ApplicationAccess {
     return {
       feishu: { credentials, simulated: fakeTransport,
         reply: messageProof(original, original ? await repos.outbox.messageReplies(original.event_id) : [], config.ownerOpenId) },
-      weixin: { reply: active ? messageProof(wx, wx ? await repos.outbox.messageReplies(wx.event_id) : [], weixinIdentity(active)) : { state: 'no_activity' } },
+      weixin: { bindingGeneration: active ? active.generation : null,
+        reply: active ? messageProof(wx, wx ? await repos.outbox.messageReplies(wx.event_id) : [], weixinIdentity(active)) : { state: 'no_activity' } },
     };
   }
 

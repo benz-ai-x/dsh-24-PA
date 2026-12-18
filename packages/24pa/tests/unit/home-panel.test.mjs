@@ -843,9 +843,9 @@ it('个人应用试运行结果与范围切换英文，微信投递缺授权打�
 it.each([['no_activity',false],['pending',false],['unknown',false],['stale',false],['accepted',true],['owner',true],['accepted',false,true]])(
   '微信轮询就绪，本人私聊有可核验收发回执才标记完成 %s %s', async (state,done,paused=false) => {
     const desktop = { ...valueFor('desktop'), items:[{ id:'wechat',kind:'goal',sourceId:'g',title:'weixin',quote:'看看个人微信',paused }] };
-    const messages = {weixin:{reply:{state,receivedAt:new Date().toISOString()}}};
+    const messages = {weixin:{bindingGeneration:'generation-a',reply:{state,receivedAt:new Date().toISOString()}}};
     await showDesktop(desktop,vi.fn(),{...emptyResponse('applications'),messages},
-      {phase:'polling',binding:{enabled:true,session_ready:true},verified:true});
+      {phase:'polling',binding:{generation:'generation-a',enabled:true,session_ready:true},verified:true});
     expect(metric('goal-progress').textContent).toContain(done ? '1 / 1' : '0 / 1');
     const prompt = metric('goal-current').textContent;
     expect(prompt).toContain(done ? '本次要求都已核对' : paused ? '还有暂缓项' :

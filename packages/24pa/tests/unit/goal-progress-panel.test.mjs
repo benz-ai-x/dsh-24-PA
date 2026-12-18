@@ -365,8 +365,8 @@ function verifiedChannels() {
   snapshot.workspace.config = { ...snapshot.workspace.config, mode: 'feishu' };
   snapshot.transport = { connected: true, name: 'feishu' };
   links.messages.feishu = { credentials: true, simulated: false, reply: { state: 'accepted', receivedAt: checkedAt, checkedAt } };
-  snapshot.weixin = { phase: 'polling', binding: { enabled: true, session_ready: true } };
-  links.messages.weixin = { reply: { state: 'accepted', receivedAt: checkedAt, checkedAt } };
+  snapshot.weixin = { phase: 'polling', binding: { generation: 'generation-a', enabled: true, session_ready: true } };
+  links.messages.weixin = { bindingGeneration: 'generation-a', reply: { state: 'accepted', receivedAt: checkedAt, checkedAt } };
 }
 
 it('混合交办确认后聚焦新组，接入可按账号核对、暂缓和继续，普通草稿单独调整', async () => {
@@ -465,6 +465,12 @@ it('个人微信仅凭连接、无本人私聊、模拟回复或未知回执不�
   await refresh();
   count(2, 5);
   expect(current().textContent).toContain('无法确认本人已读');
+  snapshot.weixin.binding.generation = 'generation-b';
+  await refresh();
+  count(1, 5);
+  links.messages.weixin.bindingGeneration = 'generation-b';
+  await refresh();
+  count(2, 5);
   snapshot.weixin.binding.session_ready = false;
   await refresh();
   count(1, 5);
