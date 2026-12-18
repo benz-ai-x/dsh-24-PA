@@ -12,6 +12,13 @@ import { splitWeixinText, weixinNativeId, type WeixinIdentity } from './weixin-p
  * in a task list or a platform message number is not a work number. */
 export const weixinWorkIds = (text: string) => [...new Set(text.match(/(?<![A-Za-z0-9_-])pa24-work-[A-Za-z0-9_-]+/gu))];
 
+export function weixinRevocationTarget(text: string): string | undefined {
+  const [id, ...others] = weixinWorkIds(text);
+  if (!id || others.length) return;
+  const command = text.replace(id, '#').replace(/\s+/gu, '');
+  return /^(?:请)?撤回(?:授权#|#(?:的)?授权)[。！!]?$/u.test(command) ? id : undefined;
+}
+
 type InterpretNumberedReply = (system: string, input: string) => Promise<string>;
 
 const NUMBERED_REPLY_INTENT = 'PA24_WEIXIN_NUMBERED_REPLY_V1. Return JSON with kind (supplement or ordinary) and quote (the complete message). Choose supplement only when the owner adds to, corrects or explicitly continues the exact work item identified by workId. Choose ordinary for independent requests, progress or status questions, control requests, mentions, quoted speech or ambiguity. Do not invent a work ID or authorize any action.';

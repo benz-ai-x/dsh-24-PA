@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { isWeixinConnectionQuestion, messageProof, weixinConnectionAnswer } from './message-proof.js';
 import { matchesWeixinInput } from './repo/weixin.js';
 import { sameWeixinIdentity, weixinIdentity, type WeixinIdentity } from './weixin-binding.js';
-import { numberedReplyIntent, weixinWorkIds } from './weixin-reference.js';
+import { numberedReplyIntent, weixinRevocationTarget, weixinWorkIds } from './weixin-reference.js';
 import type { WeixinEnvelope } from './weixin-protocol.js';
 import { recoverWeixinReply } from './weixin-recovery.js';
 import { inspectWeixinInput, readWeixinSession } from './weixin-session.js';
@@ -160,7 +160,7 @@ export class WeixinEntry {
           if (await this.deps.attach(message, payload.replyTo, identity, located)) return;
         } else {
           if (ids.length > 1) return this.rejectReference(row, identity);
-          if (ids.length === 1) {
+          if (ids.length === 1 && !weixinRevocationTarget(message.text)) {
             const workId = ids[0]!;
             const item = await repos.workItems.get(workId);
             if (!item || item.origin !== 'weixin' || item.delivery !== 'weixin' || item.status === 'stopped'

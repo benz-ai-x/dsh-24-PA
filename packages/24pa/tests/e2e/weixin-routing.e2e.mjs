@@ -455,7 +455,7 @@ it('微信已接纳列表但未返回原生号时，按本人明确写出的交�
   expect((await writes()).map(call => call.args[2])).toEqual(['patch']);
   expect(opened.llm.log.filter(row => row.numberedReply).map(row => row.tools)).toEqual([[], [], []]);
 
-  const withdraw = '撤回上一项查询的交办授权';
+  const withdraw = `撤回 ${query.work.id} 的授权`;
   await writeFile(opened.scriptPath, JSON.stringify({ ...script,
     leadTools: [{ includes: withdraw, tool: { name: 'pa24_route', input: { revokes: [{ quote: withdraw, workId: query.work.id }] } } }],
   }));

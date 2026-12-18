@@ -12,7 +12,7 @@ import type { TriggerEventRow, TriggerRegistration } from './repo/trigger-event.
 import type { WorkItemRow } from './repo/work.js';
 import type { ResolvedTaskSkill } from './skills.js';
 import type { WeixinIdentity } from './weixin-protocol.js';
-import { weixinWorkIds } from './weixin-reference.js';
+import { weixinRevocationTarget } from './weixin-reference.js';
 import { taskPlanFingerprint } from './task-plan-access.js';
 import { skillHash } from './skill-package.js';
 
@@ -298,10 +298,7 @@ export class WorkRouter {
         throw new Error(`撤回授权须逐字引用主人这条消息里的原话：「${quote}」不在其中。`);
       }
       if (trigger.source === 'weixin') {
-        const ids = weixinWorkIds(trigger.text ?? '');
-        const command = quote.replace(input.workItemId, '#').replace(/\s+/gu, '');
-        if (ids.length !== 1 || ids[0] !== input.workItemId || quote !== trigger.text
-          || !/^(?:请)?撤回(?:授权#|#(?:的)?授权)[。！!]?$/u.test(command)
+        if (quote !== trigger.text || weixinRevocationTarget(quote) !== input.workItemId
           || !(await this.deps.verify(trigger)).admitted || (await this.deps.repos.inbox.get(trigger.origin_event_id))?.payload?.replyTo !== null)
           return { outcome: 'refused', reason: '请单独发送“撤回 交办编号 的授权”，写明本次绑定下的一个完整编号。' };
       }
