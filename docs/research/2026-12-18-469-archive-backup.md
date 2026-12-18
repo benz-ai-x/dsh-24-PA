@@ -26,9 +26,19 @@ DSH 的 [WorkspaceRegistry.archiveSession](https://github.com/deepseek-ai/deepse
 - [维护测试](../../packages/24pa/tests/unit/maintenance.test.mjs) 在 207 条投递的前 7 条混入不同状态，最近 200 条均为已发送，仍识别 3 条未决项。52 条审核提醒含 50 条待办、1 条暂停、1 条已发送。取消与默认选择都保留提醒，明确选择停止后只取消前 51 条。另核对 Worker 不得冒充本人、缺确认不创建演练记录、切换等待原回执、旧会话与旧面板令牌失效。
 - [跟进与历史规则](../../packages/24pa/tests/unit/followup-lifecycle.test.mjs)和[工作区归属](../../packages/24pa/tests/unit/runtime-ownership.test.mjs)直接走迁移后的维护工具，核对外部提醒部分失败、未知发送、停止与续办。既有 [F12](../../packages/24pa/tests/e2e/f12.e2e.mjs) 和 [Manticore 联合备份](../../packages/24pa/tests/e2e/manticore-backup.e2e.mjs) 覆盖真实 Loader 和 Session，其结果按 PR 最终提交单独记录。
 
-在 `packages/24pa` 运行以下定向检查。
+首次在隔离副本的 `packages/24pa` 运行以下定向检查。构建通过。SQLite 测试共 8 个文件，100 项通过，45 项跳过，无失败。
 
 ```sh
 npm run build -- --noUnusedLocals --noUnusedParameters
 npm run test:sqlite -- tests/unit/{backup,backup-recovery,backup-session-references,backup-panel,runtime-ownership,followup-lifecycle,maintenance-health,maintenance}.test.mjs
+```
+
+### 补验归档期间的发送回执
+
+在 `e3142d38` 上加并发用例，复现暂停计划期间已记为 `sent` 的一次性催办被归档改为 `canceled`。修复后，先停交办和计划，按本人选择处理外部规则，再列出活动催办。[审核催办仓储](../../packages/24pa/src/repo/notes.ts) 在同一条更新语句中按编号和 `pending`、`paused` 状态核对，仅返回实际取消的编号。逐项异常仍单列。
+
+在隔离 SQLite 中分别让一条催办在等待计划暂停时发送、另一条在读完活动清单后发送。两条都保留 `sent`、原发送时间和次数，剩余一条待办改为 `canceled`。归档回读无剩余催办，停止数为 1。重新严格构建通过，以下定向检查共 3 个文件，7 项通过，86 项跳过，无失败。
+
+```sh
+npm run test:sqlite -- tests/unit/{maintenance,runtime-ownership,followup-lifecycle}.test.mjs -t '归档|维护写入|备份保存'
 ```

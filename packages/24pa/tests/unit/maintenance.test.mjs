@@ -39,6 +39,35 @@ it('归档查完整账本，超出最近 200 条的未结发送照常阻止归�
   expect((await outbox.recent(rows.length)).map(row => row.status).reverse()).toEqual(states);
 });
 
+it('归档等待计划暂停或取消审核催办期间，已发送的回执不被覆盖，也不计入停止数', async () => {
+  const { digests, reviewReminders } = f.rt.repos;
+  await digests.insertPlan({ id: 'brief', kind: 'morning', title: '晨报', status: 'active', schedule_id: null,
+    session_id: local.id, schedule_spec: {}, last_window: null, voice: false, skill: 'digest-morning' });
+  for (const id of ['during-stop', 'after-list', 'pending']) {
+    await reviewReminders.insert({ id, noteId: id, versionId: id, kind: 'once', remindAt: new Date(Date.now() + 60_000) });
+  }
+  const receipt = { status: 'sent', sent_count: 1, last_sent_at: new Date() };
+  const stop = f.rt.digest.plans.stop.bind(f.rt.digest.plans), entered = deferred(), resume = deferred();
+  vi.spyOn(f.rt.digest.plans, 'stop').mockImplementationOnce(async (...args) => {
+    entered.resolve(); await resume.promise; return stop(...args);
+  });
+  const list = reviewReminders.activeAll.bind(reviewReminders);
+  vi.spyOn(reviewReminders, 'activeAll').mockImplementationOnce(async (...args) => {
+    const rows = await list(...args);
+    await reviewReminders.update('after-list', receipt);
+    return rows;
+  });
+  const preparing = f.rt.maintenance.tool({ action: 'archive_execute', confirmStop: true, stopRules: true }, local);
+  await entered.promise;
+  const listedBeforeStop = reviewReminders.activeAll.mock.calls.length;
+  try { await reviewReminders.update('during-stop', receipt); } finally { resume.resolve(); }
+  const result = await preparing;
+  expect(listedBeforeStop).toBe(0);
+  for (const id of ['during-stop', 'after-list']) expect(await reviewReminders.get(id)).toMatchObject(receipt);
+  expect(await reviewReminders.get('pending')).toMatchObject({ status: 'canceled' });
+  expect(result).toMatchObject({ failures: [], rulesStopped: 1, remaining: { reviewReminders: [] } });
+});
+
 it('维护写入核对当前本地身份，预览和缺少本人确认的恢复都不生成演练记录', async () => {
   const command = { action: 'backup_create', requestId: 'backup-current', targetDir: join(f.root, 'backups') };
   const worker = await f.rt.delegate({ worker: 'memo', title: '保存', instruction: '记下材料' }, local);

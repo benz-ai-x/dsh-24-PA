@@ -670,11 +670,12 @@ window.__ModuleLoader__.load({
             void read(abort.signal).then(data => {
               if (abort.signal.aborted) return;
               if (data.workspaceBinding === binding) setView({ binding, query, status: 'ready', data, error: '' });
-              else if (workspaceChanged) preserve('error', workspaceChanged);
+              else if (workspaceChanged) preserve('workspace-changed');
             }).catch(error => { if (!abort.signal.aborted) preserve('error', error.message); });
             return () => abort.abort();
           }, [binding, query, revision]);
-          return view.binding === binding && view.query === query ? view : { status: 'loading', data: null, error: '' };
+          if (view.binding !== binding || view.query !== query) return { status: 'loading', data: null, error: '' };
+          return view.status === 'workspace-changed' ? { ...view, status: 'error', error: L(...workspaceChanged) } : view;
         }
 
         function MemoryView({ workspace, binding, openRobot }) {
@@ -683,7 +684,7 @@ window.__ModuleLoader__.load({
           const [historyId, setHistoryId] = React.useState(null), [maintenance, setMaintenance] = React.useState(null), [instruction, setInstruction] = React.useState(''), [note, setNote] = React.useState('');
           const view = useWorkspaceList(binding, JSON.stringify([workspace.path, filters, offset]), tick,
             signal => rpc('memory', { ...filters, offset, workspaceBinding: binding }, signal),
-            L('工作区已变化，请刷新后重试。', 'Workspace changed; refresh and retry.'));
+            ['工作区已变化，请刷新后重试。', 'Workspace changed; refresh and retry.']);
           const retry = () => setTick(value => value + 1);
           const update = (name, value) => { setFilters(previous => ({ ...previous, [name]: value })); setOffset(0); };
           const search = () => { update('query', draft.trim()); retry(); };
@@ -1863,7 +1864,7 @@ window.__ModuleLoader__.load({
           const [task, setTask] = React.useState('backup_create'), [backupDir, setBackupDir] = React.useState(''), [targetDir, setTargetDir] = React.useState(''), [instruction, setInstruction] = React.useState(''), [note, setNote] = React.useState('');
           const current = useWorkspaceList(binding, JSON.stringify([operation, offset]), tick,
             signal => rpc('backups', { operation, offset, workspaceBinding: binding }, signal),
-            L('工作区已变化，请刷新。', 'Workspace changed; refresh.'));
+            ['工作区已变化，请刷新。', 'Workspace changed; refresh.']);
           React.useEffect(() => { const timer = setInterval(() => setTick(value => value + 1), 5000); return () => clearInterval(timer); }, []);
           React.useEffect(() => { setSelected(null); setInstruction(''); setNote(''); }, [binding, operation]);
           const data = current.data;

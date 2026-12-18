@@ -3,7 +3,6 @@
 // guard that only checked the table contains its own strings).
 import { describe, expect, it } from 'vitest';
 import { fixture } from '../helpers/runtime.mjs';
-import { DigestPlanCommands } from '../../lib/digest-plans.js';
 import { PANEL_RPC, action, registerPanel } from '../../lib/panel.js';
 
 const fakeRuntime = overrides => ({
@@ -41,13 +40,15 @@ describe('面板动作注册表（arch-2 seam 直测）', () => {
     await expect(action(fakeRuntime(), { type: PANEL_RPC.actions.roleRegister })).rejects.toThrow(/缺少角色定义/);
   });
 
-  it('旧简报动作校验绑定后将空 planId 如实传给执行服务', async () => {
-    const calls = [];
-    const digestCommands = new DigestPlanCommands({ digestRunNow: async planId => { calls.push(planId); return {}; } },
-      { lease: work => work(), assertBinding: value => expect(value).toBe('current') });
-    const rt = fakeRuntime({ digestCommands });
-    await action(rt, { type: PANEL_RPC.actions.digestRunNow, workspaceBinding: 'current' });
-    expect(calls).toEqual(['']);
+  it('旧简报立即运行缺少计划编号时不产生运行或投递记录', async () => {
+    const f = await fixture();
+    try {
+      await f.rt.bind(await f.workspace('digest-run', { storage: 'sqlite' }));
+      const workspaceBinding = f.rt.workspaceBinding;
+      await expect(action(f.rt, { type: PANEL_RPC.actions.digestRunNow, workspaceBinding })).rejects.toThrow(/计划.*不存在/);
+      expect(await f.rt.repos.digests.listPlans()).toEqual([]);
+      expect(await f.rt.repos.outbox.recent()).toEqual([]);
+    } finally { await f.cleanup(); }
   });
 
   it('旧计划读回与修改核对工作区，同名计划不能跨工作区操作', async () => {

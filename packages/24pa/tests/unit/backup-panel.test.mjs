@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { Window } from 'happy-dom';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
 let React, act, createRoot, win, root, container, requests, binding, failed, pending, poll, pollBackups;
+let language, notifyLocale;
 beforeAll(async () => {
   win = new Window({ url: 'http://localhost/' });
   for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLSelectElement', 'Event', 'MouseEvent', 'KeyboardEvent', 'localStorage']) vi.stubGlobal(key, key === 'window' ? win : win[key]);
@@ -12,6 +13,7 @@ beforeAll(async () => {
 let rows, selectedSession;
 const record = (id, operation = 'create') => ({ id, operation, status: operation === 'restore_check' ? 'partial' : 'succeeded', backup_dir: '/backups/very-long-directory/' + id, target_dir: null, started_at: '2026-10-23T00:00:00Z', finished_at: '2026-10-23T00:01:00Z', result: { complete: false, message: '实际范围已保存', steps: [{ id: 'ledger', status: 'passed', message: '账本 owner/schema 通过' }, { id: 'sessions', status: 'not_checked', message: '必要会话读取尚未检查' }, { id: 'remote-reconciliation', status: 'required', message: '旧待发先核对' }] } });
 beforeEach(async () => {
+  language = 'zh'; notifyLocale = () => {};
   requests = []; binding = 'binding-a'; failed = false; pending = null; selectedSession = null; win.localStorage.clear();
   rows = Array.from({ length: 23 }, (_, index) => record('r' + index, ['create', 'verify', 'restore_check'][index % 3]));
   const interval = globalThis.setInterval;
@@ -33,7 +35,7 @@ beforeEach(async () => {
   let module, Panel; win.__ModuleLoader__ = { load: value => { module = value; } };
   new Function('window', 'document', 'navigator', await readFile(new URL('../../client.js', import.meta.url), 'utf8'))(win, win.document, win.navigator);
   module.factory(name => { if (name !== 'react') throw Error(name); return React; }).apply({ effect: fn => fn(),
-    locale: { register: () => () => {}, bind: () => key => key, resolveText: ({ zh }) => zh, subscribe: () => () => {}, getSnapshot: () => 'zh' },
+    locale: { register: () => () => {}, bind: () => key => key, resolveText: translations => translations[language], subscribe: listener => { notifyLocale = listener; return () => {}; }, getSnapshot: () => language },
     slots: { inject: (_name, fn) => fn(), register: (spec, view) => { if (spec.name === 'main') Panel = view; } }, uiWorkspace: { openSession: id => { selectedSession = id; } } });
   container = win.document.createElement('div'); win.document.body.append(container); root = createRoot(container);
   await act(async () => root.render(React.createElement(Panel)));
@@ -116,4 +118,14 @@ it('备份五秒轮询保留筛选和分页，并且不启动备份', async () =
   expect(lists.at(-1).payload).toMatchObject({ operation: 'all', offset: 20, workspaceBinding: 'binding-a' });
   expect(container.textContent).toContain('/r22');
   expect(requests.some(req => req.endpoint === 'action')).toBe(false);
+});
+
+it('切换语言后旧工作区响应使用当前语言提示，仍保留原工作区的缓存', async () => {
+  let finish;
+  pending = new Promise(resolve => { finish = resolve; });
+  await act(async () => button('刷新记录').click());
+  await act(async () => { language = 'en'; notifyLocale(); });
+  await act(async () => finish({ ok: true, json: async () => ({ ok: true, value: { workspaceBinding: 'another-workspace', total: 0, rows: [] } }) }));
+  expect(container.querySelector('[role=alert]').textContent).toContain('Workspace changed; refresh.');
+  expect(container.textContent).toContain('/r0');
 });

@@ -32,9 +32,11 @@ interface MaintenanceDeps {
 
 // Admission and readback use the whole ledger, not a page of recent activity.
 // Only the Host can finally decide whether its Session is safe to archive.
+const runningWork = (repos: ArchiveStores) => repos.workItems.list(UNSETTLED_WORK_STATUSES, Number.MAX_SAFE_INTEGER);
+const activePlans = async (repos: ArchiveStores) => (await repos.digests.listPlans()).filter(p => p.status === 'active' || p.schedule_id || p.lifecycle);
+
 async function inventory(repos: ArchiveStores) {
-  const running = await repos.workItems.list(UNSETTLED_WORK_STATUSES, Number.MAX_SAFE_INTEGER);
-  const plans = (await repos.digests.listPlans()).filter(p => p.status === 'active' || p.schedule_id || p.lifecycle);
+  const running = await runningWork(repos), plans = await activePlans(repos);
   const rules = await repos.reminders.rulesForArchive();
   const reviews = await repos.reviewReminders.activeAll(Number.MAX_SAFE_INTEGER);
   const outboxPending = (await repos.health.impacts()).outbox!;
@@ -95,14 +97,14 @@ export class WorkspaceMaintenance {
 
   private async prepareArchive(repos: ArchiveStores, args: Record<string, unknown>) {
     if (args.confirmStop !== true) return { changed: false, message: '未执行任何变更。归档前的停止需要明确确认（confirmStop:true）。' };
-    const { running, plans, rules, reviews } = await inventory(repos);
+    const running = await runningWork(repos);
     const failures: string[] = [];
     let nativeDisposed = 0, rulesStopped = 0;
     await this.deps.work.stopMany(running.map(item => item.id));
     for (const item of running) {
       await this.deps.inbox.cancelTarget(item.child_session_id ?? item.id, '归档前按本人指令停止，补充输入不再续办。');
     }
-    for (const plan of plans) {
+    for (const plan of await activePlans(repos)) {
       try {
         const { warning } = await this.deps.plans.stop(plan.id, 'paused', plan.revision);
         if (warning) failures.push(`原生计划 ${plan.id} 清理未完成：${warning}`);
@@ -110,7 +112,7 @@ export class WorkspaceMaintenance {
       } catch (error) { failures.push(`原生计划 ${plan.id} 停止失败：${(error as Error).message}`); }
     }
     if (args.stopRules === true) {
-      for (const rule of rules) {
+      for (const rule of await repos.reminders.rulesForArchive()) {
         try {
           const owner = { id: rule.work_item_id ?? 'pa24-system-archive' } as WorkItemRow;
           const canceled = await this.deps.reminders.cancel(owner, rule.id, '本人选择归档时停止整条提醒规则') as { status?: string; message?: string };
@@ -118,11 +120,9 @@ export class WorkspaceMaintenance {
           rulesStopped++;
         } catch (error) { failures.push(`提醒 ${rule.id} 停止失败：${(error as Error).message}`); }
       }
-      for (const review of reviews) {
+      for (const review of await repos.reviewReminders.activeAll(Number.MAX_SAFE_INTEGER)) {
         try {
-          const updated = await repos.reviewReminders.update(review.id, { status: 'canceled' });
-          if (updated?.status !== 'canceled') throw new Error('停止状态尚待核验。');
-          rulesStopped++;
+          if (await repos.reviewReminders.cancelActive(review.id)) rulesStopped++;
         } catch (error) { failures.push(`审核催办 ${review.id} 停止失败：${(error as Error).message}`); }
       }
     }

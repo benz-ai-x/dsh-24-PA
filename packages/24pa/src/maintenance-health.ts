@@ -9,6 +9,7 @@ import { looksLikeVisionModel } from './handwriting.js';
 import { localDay } from './calendar-time.js';
 import type { SourceCalendar } from './source-calendar.js';
 import type { SourceRegistry } from './source-registry.js';
+import { usesWecomCli } from './source-config.js';
 import { appEvidence } from './application-links.js';
 import { readAccess } from './read-access.js';
 import { qwennoteChannelState } from './local-tool-access.js';
@@ -141,13 +142,13 @@ export class MaintenanceHealth {
       });
       // F16: wecom channel health mirrors the lark-cli pattern — verdict comes
       // from the last on-demand wecom_check; no platform calls happen here.
-      if (config && (config.calendarChannel === 'wecom' || config.todoChannel === 'wecom' || config.notifyChannel === 'wecom')) {
+      if (config && usesWecomCli(config)) {
         capabilities.push({
           id: 'wecom-cli',
           state: wecomDiagnostics ? (wecomDiagnostics.cli.state === 'ok' && wecomDiagnostics.identity.state === 'ok' ? 'ok' : 'warn') : 'info',
           message: wecomDiagnostics
             ? `最近检查：${wecomDiagnostics.cli.state === 'ok' ? 'CLI 可用' : wecomDiagnostics.cli.message}；${wecomDiagnostics.identity.message}`
-            : '企微渠道已启用但尚未执行接入检查（用 pa24_connection action=wecom_check 发起只读检查）',
+            : '企微来源或渠道已启用，但尚未执行接入检查（用 pa24_connection action=wecom_check 发起只读检查）',
         });
       }
       // F19: voice engine readiness mirrors the lark-cli pattern — verdict from

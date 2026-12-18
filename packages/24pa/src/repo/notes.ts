@@ -675,6 +675,13 @@ export class ReviewReminderRepo {
     return result.rows[0] ?? null;
   }
 
+  /** A send may commit after the archive list was read. Preserve its receipt. */
+  async cancelActive(id: string): Promise<boolean> {
+    const result = await this.db.query(`update pa24.review_reminder set status = 'canceled', updated_at = now()
+      where id = $1 and status in ('pending', 'paused') returning id`, [id]);
+    return result.rows.length === 1;
+  }
+
   /** Cancel every in-flight nag for a version (decision/supersede path). */
   cancelForVersionSql = `update pa24.review_reminder set status = 'canceled', updated_at = now() where version_id = $1 and status in ('pending', 'paused')`;
 

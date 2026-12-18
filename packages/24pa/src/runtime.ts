@@ -184,9 +184,6 @@ const SOURCE_LABELS: Record<'task' | 'calendar', string> = { task: '任务', cal
 /** The binding changes the desktop may preview and confirm (#314 added rebuild). */
 const WEIXIN_BINDING_OPS = ['activate', 'enable', 'disable', 'retire', 'rebuild'] as const;
 
-/** Bounded grace before an unattributable delivery pauses its digest plan (P24). */
-export { DIGEST_UNCONFIRMED_GRACE_MS } from './digest-service.js';
-
 export type { RuntimeRole } from './roles.js';
 
 export class HostStartupError extends Error {

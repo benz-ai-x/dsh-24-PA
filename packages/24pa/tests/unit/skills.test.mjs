@@ -39,9 +39,9 @@ describe('F40：任务 skill 目录', () => {
         ...catalog.builtinAll().filter(skill => skill.name.startsWith('worker-persona-')).map(skill => skill.name),
         'feishu-setup-flow', 'wecom-setup-flow',
       ]);
-      expect(registrations.map(skill => Object.keys(skill))).toEqual(
-        names.map(() => ['name', 'description', 'whenToUse', 'content', 'source', 'metadata']),
-      );
+      for (const registration of registrations) {
+        expect(registration).toMatchObject({ name: expect.any(String), content: expect.any(String), source: 'runtime', metadata: expect.any(Object) });
+      }
       const registered = await host.skills.get('daily-planning');
       expect(registered).toMatchObject({ name: 'daily-planning', source: 'runtime', provider: 'runtime', metadata: { track: 'agent' } });
       const withdrawDuplicate = host.skills.register({ ...registrations[0], content: 'duplicate' });

@@ -27,3 +27,20 @@ describeStorage('维护健康工具的公开回执 / %s', storage => {
     } finally { await f.cleanup(); await cluster?.stop(); }
   });
 });
+
+it('只启用独立企微来源也在维护报告显示企微检查入口，读取不会留下证据或投递', async () => {
+  const f = await fixture();
+  try {
+    const sources = { version: 1, meetingDurationMinutes: null, defaults: { todo: null, calendar: null }, mappings: [], entries: [{
+      id: 'wecom-calendar', domain: 'calendar', platform: 'wecom', name: '企微日程', resourceKind: 'authorized_scope',
+      resourceId: 'authorized', purpose: 'personal', ownerId: 'owner', filter: 'all', access: 'read', enabled: true,
+    }] };
+    await f.rt.bind(await f.workspace('independent-wecom', { storage: 'sqlite', sources }));
+    const local = f.agents.get(await f.rt.openLocalSession());
+    const before = await f.rt.repos.health.latest();
+    const result = await f.rt.maintenance.tool({ action: 'health' }, local);
+    expect(result.capabilities).toContainEqual(expect.objectContaining({ id: 'wecom-cli', state: 'info', message: expect.stringContaining('尚未执行接入检查') }));
+    expect(await f.rt.repos.health.latest()).toEqual(before);
+    expect(await f.rt.repos.outbox.recent()).toEqual([]);
+  } finally { await f.cleanup(); }
+});
