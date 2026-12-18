@@ -2,13 +2,12 @@ import { isDeepStrictEqual } from 'node:util';
 import type { PaConfig } from './config.js';
 import { feishuBindingConflict, knownTenant } from './feishu-setup.js';
 import { WORKER_BASE_TOOLS } from './roles.js';
-import { workActions } from './ontology-actions.js';
+import { sourceWorkAction, type SourceWorkActionName } from './source-actions.js';
 import type { Repos } from './repo/index.js';
 import { triggerEventId, triggerIdentity, triggerRouteKey, type TriggerEventRow } from './repo/trigger-event.js';
 import type { WorkItemRow } from './repo/work.js';
 import { matchesWeixinInput, weixinIdentity } from './repo/weixin.js';
 import type { CapabilityGrant, WorkMandate } from './repo/work-mandate.js';
-import { readOnlyWorkActions } from './task-plan-access.js';
 import type { WeixinIdentity } from './weixin-protocol.js';
 import { decisionItemId, matchesOwnerEvidence } from './work-authorization.js';
 
@@ -29,13 +28,22 @@ export interface RoutedEntryContext {
 }
 const entryChanged = () => new Error('这项交办的原话、来源、身份或授权已变化，无法核对原入口。');
 
+// The remote allowlist deliberately omits task cancellation. A source action
+// registered for another entry does not become available from WeChat.
+const weixinSourceActions: ReadonlySet<string> = new Set<SourceWorkActionName>([
+  'calendar_sources', 'calendar_query', 'calendar_busy', 'calendar_create', 'calendar_update',
+  'calendar_cancel', 'calendar_reminders', 'task_list', 'task_get', 'task_create', 'task_update',
+  'task_complete',
+]);
+
 /** A WeChat role only gets the existing calendar/todo actions or memo lookup. In particular,
  * being registered on a role does not make minutes, record summaries or a Skill available. */
 export function weixinCapability(role: string, grant: CapabilityGrant): boolean {
   if (grant.kind !== 'pa24') return false;
   if (role === 'memo') return grant.name === 'memo_find' && grant.effect === 'read';
-  if (!Object.hasOwn(workActions, grant.name) || workActions[grant.name as keyof typeof workActions].role !== role) return false;
-  return readOnlyWorkActions.has(grant.name) ? grant.effect === 'read' : grant.effect === 'write' && grant.exactAction === true;
+  const action = weixinSourceActions.has(grant.name) ? sourceWorkAction(grant.name) : undefined;
+  return !!action && action.role === role && grant.effect === action.effect
+    && (action.effect === 'read' || grant.exactAction === true);
 }
 
 /** Check the same upper bound both when the item is accepted and when its frozen grant is read. */

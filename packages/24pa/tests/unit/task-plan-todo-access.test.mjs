@@ -28,10 +28,11 @@ describeStorage(`计划待办真实来源契约 (%s)`, backend => {
     const access = new TaskPlanAccess({ sources: registry, owner: async () => { throw new Error('不应投递'); } });
     const evidence = await registry.check(id);
     expect(evidence).toMatchObject({ state: 'verified', capabilities: { read: 'allowed', update: 'unknown', cancel: 'unknown' } });
-    for (const action of ['task_update', 'task_complete', 'task_cancel']) {
+    for (const [action, capability] of [['task_update', 'update'], ['task_complete', 'update'], ['task_cancel', 'cancel']]) {
       const skill = { id: 'managed:test', tools: ['pa24_work'], resources: [], contract: { mode: 'business', actions: [action] } };
       const plan = { selectors: {}, delivery: { channel: 'none' } };
       const authorization = await access.authorize(plan, skill, null);
+      expect(authorization.targets.map(target => target.capability)).toEqual([capability]);
       expect(authorization.targets[0].target).toMatchObject({ sourceId: id, resource: { kind: resourceKind, id: source.resourceId }, permission: { capability: 'read', verdict: 'allowed' } });
       config.sources.defaults.todo = null;
       await access.verify(authorization);

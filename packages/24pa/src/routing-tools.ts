@@ -12,7 +12,7 @@ import type { RoutingItem, RoutingItemRow } from './repo/routing-eval.js';
 import type { AdmissionVerdict, SkillDispatch } from './work-router.js';
 import { decisionItemId, itemCapabilities, narrowItemGrant, writeBasisInItem, type ItemAccess, type OwnerIntentRef } from './work-authorization.js';
 import { effectiveSources, selectSource, type SourceConfiguration } from './source-config.js';
-import { workActionTarget } from './task-plan-access.js';
+import { workActionTarget } from './source-actions.js';
 import type { ReceiptTurn, RoutingEntry } from './routing-entry.js';
 import { captureWorkOwnerInput } from './work-owner-input.js';
 import { wordCount } from './word-count.js';

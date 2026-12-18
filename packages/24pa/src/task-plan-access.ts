@@ -1,42 +1,24 @@
 import type { SourceRegistry, SourceCapability, SourceTarget } from './source-registry.js';
 import type { SourceDomain, SourceRegistration } from './source-config.js';
 import type { PlanDecision, PlanOccurrenceSnapshot, TaskPlanAuthorization, TaskPlanConfiguration } from './task-plan.js';
+import { sourceWorkAction, type SourceWorkActionName } from './source-actions.js';
 import { jsonFingerprint } from './util.js';
 import { IncompleteReadScope, sameBusinessSource, type BusinessReadScope } from './business-read-scope.js';
 
-const writes: Record<string, { domain: SourceDomain; capability: SourceCapability }> = {
-  calendar_create: { domain: 'calendar', capability: 'create' }, calendar_update: { domain: 'calendar', capability: 'update' },
-  calendar_cancel: { domain: 'calendar', capability: 'cancel' }, calendar_reminders: { domain: 'calendar', capability: 'reminders' },
-  task_create: { domain: 'todo', capability: 'create' }, task_update: { domain: 'todo', capability: 'update' },
-  task_complete: { domain: 'todo', capability: 'update' }, task_cancel: { domain: 'todo', capability: 'cancel' },
-};
+// Supported source actions for an explicitly configured plan.
+const planSourceActions: ReadonlySet<string> = new Set<SourceWorkActionName>([
+  'calendar_sources', 'calendar_query', 'calendar_busy', 'calendar_create', 'calendar_update',
+  'calendar_cancel', 'calendar_reminders', 'task_list', 'task_get', 'task_create', 'task_update',
+  'task_complete', 'task_cancel',
+]);
+
+const planSourceAction = (action: string) => planSourceActions.has(action) ? sourceWorkAction(action) : undefined;
+
 // Todo containers prove the readable identity/scope, not permission to mutate
 // every contained object. The exact operation remains in the authorization;
 // SourceTodoWrites checks each original object and its requested effect.
 const scopeCapability = (domain: SourceDomain, capability: SourceCapability): SourceCapability =>
   domain === 'todo' && ['update', 'cancel'].includes(capability) ? 'read' : capability;
-const reads = new Set(['calendar_sources', 'calendar_query', 'calendar_busy', 'task_get', 'task_list', 'memo_find']);
-/** Role-wide declarations keep their original effects for pa24_delegate and existing snapshots. */
-export const readOnlyWorkActions: ReadonlySet<string> = new Set([...reads, 'accepted_item_evidence']);
-
-// A routed item can also read these records. A summary drawn from several sources cannot honour a
-// selection of just one. Neither list extends the actions a scheduled plan may execute.
-const recordReads = new Set(['waiting_list', 'reminder_status', 'notes_search']);
-const summaryReads = new Set(['project_progress', 'task_repeat_list', 'reminder_list', 'digest_list',
-  'planning_context', 'plan_today', 'plan_preview', 'overview_today']);
-export function itemReadAllowed(action: string, limited: boolean): boolean {
-  return reads.has(action) || recordReads.has(action) || (!limited && summaryReads.has(action));
-}
-/** The fixed business target a `pa24` action works on: a platform write by its domain and what it does there,
- * a read by its domain. A null target does not establish that an action is read-only. */
-export function workActionTarget(action: string): { domain: SourceDomain; effect: 'read' | 'write'; capability: SourceCapability } | null {
-  const write = Object.hasOwn(writes, action) ? writes[action] : undefined;
-  if (write) return { ...write, effect: 'write' };
-  // The registry's own listing reads no source.
-  if (action === 'calendar_sources' || !reads.has(action)) return null;
-  const domain: SourceDomain | null = action.startsWith('calendar_') ? 'calendar' : action.startsWith('task_') ? 'todo' : null;
-  return domain ? { domain, effect: 'read', capability: 'read' } : null;
-}
 // Planning drafts are workspace-local business records. They cannot adopt a
 // proposal, confirm goals, write memory, or modify an external object.
 const planningDrafts = new Set(['planning_context', 'daily_plan_save', 'daily_review_save']);
@@ -66,8 +48,8 @@ function readDomains(skill: TaskPlanAuthorization['skill']): Set<SourceDomain> {
   if (!skill.contract || actions.some(action => planningDrafts.has(action))) return new Set(['calendar', 'todo']);
   const domains = new Set<SourceDomain>();
   for (const action of actions) {
-    const target = workActionTarget(action);
-    if (target?.effect === 'read') domains.add(target.domain);
+    const source = planSourceAction(action);
+    if (source?.effect === 'read' && source.capability === 'read') domains.add(source.domain);
   }
   return domains;
 }
@@ -90,8 +72,8 @@ function bindPlanWrite(authorization: TaskPlanAuthorization, target: SourceTarge
  * or substitute the current default when the stored selectors disagree. */
 export function fixedPlanRequest(authorization: TaskPlanAuthorization, action: string, args: Record<string, unknown>,
   registry: SourceRegistry, sourceName: unknown): Record<string, unknown> | null {
-  const write = Object.hasOwn(writes, action) && writes[action];
-  if (!write || args.action !== action || !authorization.skill.contract?.actions?.includes(action)) return null;
+  const write = planSourceAction(action);
+  if (write?.effect !== 'write' || args.action !== action || !authorization.skill.contract?.actions?.includes(action)) return null;
   const binding = authorization.targets.find(row => row.target.domain === write.domain && row.capability === write.capability);
   if (!binding) return null;
   try { return bindPlanWrite(authorization, binding.target, args, registry, { sourceName }); }
@@ -123,7 +105,8 @@ export class TaskPlanAccess {
     }
     const targets: TaskPlanAuthorization['targets'] = [];
     for (const action of skill.contract?.actions ?? []) {
-      const write = writes[action]; if (!write || targets.some(row => row.target.domain === write.domain && row.capability === write.capability)) continue;
+      const write = planSourceAction(action);
+      if (write?.effect !== 'write' || targets.some(row => row.target.domain === write.domain && row.capability === write.capability)) continue;
       const target = await this.deps.sources.bind(write.domain, config.selectors[write.domain], scopeCapability(write.domain, write.capability), true);
       const sameDomain = targets.find(row => row.target.domain === write.domain)?.target;
       if (sameDomain && (sameDomain.identityKey !== target.identityKey || sameDomain.resource.id !== target.resource.id || sameDomain.registrationRevision !== target.registrationRevision)) throw new Error('目标核验过程中身份或资源改变，请重新预览。');
@@ -215,21 +198,19 @@ export class TaskPlanAccess {
   }
   async action(authorization: TaskPlanAuthorization, action: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
     this.checkReadDomains(authorization);
-    this.checkAction(action);
+    const source = this.checkAction(action);
     if (!authorization.skill.contract?.actions?.includes(action)) throw new Error('此操作不在本计划授权范围内。');
-    const write = writes[action];
-    if (!write) {
-      if (!reads.has(action) && !planningDrafts.has(action)) throw new Error('此后台动作尚未获准。');
-      return args;
-    }
-    const binding = authorization.targets.find(row => row.target.domain === write.domain && row.capability === write.capability);
+    if (source?.effect !== 'write') return args;
+    const binding = authorization.targets.find(row => row.target.domain === source.domain && row.capability === source.capability);
     if (!binding) throw new Error('本计划缺少已确认的业务目标。');
     this.checkConnection(binding.target);
     await this.deps.sources.verify(binding.target, scopeCapability(binding.target.domain, binding.capability), true);
     return bindPlanWrite(authorization, binding.target, args, this.deps.sources);
   }
-  private checkAction(action: string): void {
-    if (!Object.hasOwn(writes, action) && !reads.has(action) && !planningDrafts.has(action)) throw new Error(`后台动作 ${action} 尚无可核验的固定授权目标；请改为已支持的业务动作后启用。`);
+  private checkAction(action: string) {
+    const source = planSourceAction(action);
+    if (!source && action !== 'memo_find' && !planningDrafts.has(action)) throw new Error(`后台动作 ${action} 尚无可核验的固定授权目标；请改为已支持的业务动作后启用。`);
     this.deps.checkAction?.(action);
+    return source;
   }
 }

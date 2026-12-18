@@ -1,5 +1,5 @@
 import { hash } from './util.js';
-import { readOnlyWorkActions } from './task-plan-access.js';
+import { sourceWorkAction, type SourceWorkActionName, type SourceWorkActionsFor } from './source-actions.js';
 import { PLAN_CHECK_PREFIX, type CapabilityGrant } from './repo/work-mandate.js';
 import type { TodoPage } from './todo-page.js';
 import type { CalendarWriteGuard } from './source-calendar-writes.js';
@@ -26,6 +26,11 @@ export type WorkerActionHandler = (
 export type BuiltinAction = (
   args: Record<string, unknown>, item: WorkItemRow, guard?: WorkerActionGuard,
 ) => Promise<unknown>;
+
+/** Built-in registrations supply each source handler under its declared role. */
+export type BuiltinRoleActions<Role extends BuiltinWorkerId> = Record<string, BuiltinAction>
+  & Record<SourceWorkActionsFor<Role>, BuiltinAction>
+  & Partial<Record<Exclude<SourceWorkActionName, SourceWorkActionsFor<Role>>, never>>;
 
 /** Only extension callbacks receive the runtime. */
 export function bindBuiltinAction(run: BuiltinAction): WorkerActionHandler {
@@ -192,7 +197,11 @@ export const WORKER_CONTRACTS: Record<BuiltinWorkerId, WorkerContract> & { [role
 
 /** What a set of declared business actions grants: each action once, with its effect as the product knows it. */
 export function actionGrants(actions: readonly string[]): CapabilityGrant[] {
-  return [...new Set(actions)].sort().map(name => ({ kind: 'pa24', name, effect: readOnlyWorkActions.has(name) ? 'read' : 'write', recovery: 'ledger' }));
+  return [...new Set(actions)].sort().map(name => ({
+    kind: 'pa24', name,
+    effect: sourceWorkAction(name)?.effect ?? (name === 'memo_find' || name === 'accepted_item_evidence' ? 'read' : 'write'),
+    recovery: 'ledger',
+  }));
 }
 
 export const WORKER_BASE_TOOLS: readonly string[] = Object.freeze(['pa24_work', 'pa24_memory', 'pa24_run']);
