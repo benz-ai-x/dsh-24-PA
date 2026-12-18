@@ -9,7 +9,6 @@ import { createRepos } from '../../lib/repo.js';
 import { DigestService } from '../../lib/digest-service.js';
 import { SkillCatalog } from '../../lib/skills.js';
 import { createAtScheduleRecord, createDailyScheduleRecord, createWeeklyScheduleRecord, createEveryScheduleRecord, createCronScheduleRecord, ScheduleId } from '@deepseek-ai/dsh-schedule';
-import { hash } from '../../lib/util.js';
 import { startPgCluster } from '../helpers/pg.mjs';
 
 describeStorage(`周期计划配置恢复 (%s)`, backend => {
@@ -47,7 +46,15 @@ describeStorage(`周期计划配置恢复 (%s)`, backend => {
     deps = { repos: () => repos, nativeSchedule: () => native, accessSessionId: () => 'access', workspace: () => ({ statePath: '/test/workspace' }), config: () => ({ timeZone: 'Asia/Shanghai' }), skillCatalog: () => new SkillCatalog(null) };
     rebuild();
   });
-  const enable = () => service.digestEnable({ kind: 'morning', time: '08:00:00' });
+  const delivery = { channel: 'feishu', target: 'owner', configurationKey: 'same-owner' };
+  const legacyMorning = { id: 'dig-morning-d910f618', kind: 'morning', title: '晨报', skill: 'digest-morning',
+    session_id: 'access', last_window: null, voice: false,
+    schedule_spec: { daily: { time: '08:00:00', time_zone: 'Asia/Shanghai' }, title: '[24PA] 晨报', time_zone: 'Asia/Shanghai' } };
+  const enable = () => service.plans.enable(legacyMorning);
+  const mountCustomBrief = () => {
+    const definition = { name: 'standup-prep', description: '原自定义简报', content: '按主人要求准备简报', source: 'project-dsh', metadata: {} };
+    deps.skillCatalog = () => new SkillCatalog({ list: async () => [definition], get: async () => definition });
+  };
 
   it.each([{ every_seconds: 120 }, { cron: { expression: '0 9 31 * *', time_zone: 'Asia/Shanghai' } }])('通用规则 %j 回执丢失后恢复原原生身份', async spec => {
     const create = native.create;
@@ -83,10 +90,8 @@ describeStorage(`周期计划配置恢复 (%s)`, backend => {
     expect(plan.schedule_id).toBeNull(); expect(plan.lifecycle.error).toMatch(/多个|歧义/); expect(creates).toBe(1);
   });
   it.each(['recover', 'pause', 'stop'])('自定义计划创建回执丢失后 %s，旧确认重试只核对原计划且不覆盖后续选择', async op => {
-    const definition = { name: 'standup-prep', description: '原自定义简报', content: '按主人要求准备简报', source: 'project-dsh', metadata: {} };
-    deps.skillCatalog = () => new SkillCatalog({ list: async () => [definition], get: async () => definition });
+    mountCustomBrief();
     const input = { kind: 'morning', skill: 'standup-prep', time: '08:00:00', voice: true, intentKey: 'owner-preview-1' };
-    const delivery = { channel: 'feishu', target: 'owner', configurationKey: 'same-owner' };
     const preview = await service.customPlanPreview(input, delivery), create = native.create;
     expect(await repos.digests.listPlans()).toEqual([]);
     native.create = async (...args) => { await create(...args); throw new Error('reply lost'); };
@@ -102,28 +107,30 @@ describeStorage(`周期计划配置恢复 (%s)`, backend => {
   });
   it('暂停先阻止业务运行，删除失败保留ID；重建后继续清理 paused 计划', async () => {
     const result = await enable(); const del = native.delete;
-    native.delete = async () => { expect((await repos.digests.getPlan(result.planId)).status).toBe('paused'); throw new Error('delete offline'); };
-    const stopped = await service.digestControl({ planId: result.planId, op: 'pause' }); expect(stopped.nativeWarning).toContain('delete offline');
-    expect((await repos.digests.getPlan(result.planId)).schedule_id).toBe('schedule-1');
+    native.delete = async () => { expect((await repos.digests.getPlan(result.id)).status).toBe('paused'); throw new Error('delete offline'); };
+    const stopped = await service.digestControl({ planId: result.id, op: 'pause' }); expect(stopped.nativeWarning).toContain('delete offline');
+    expect((await repos.digests.getPlan(result.id)).schedule_id).toBe('schedule-1');
     rebuild(); native.delete = del; await service.recoverPlans();
-    expect((await repos.digests.getPlan(result.planId)).schedule_id).toBeNull(); expect(deletes).toEqual(['schedule-1']);
-    await service.digestControl({ planId: result.planId, op: 'resume' }); expect(creates).toBe(2);
+    expect((await repos.digests.getPlan(result.id)).schedule_id).toBeNull(); expect(deletes).toEqual(['schedule-1']);
+    await service.digestControl({ planId: result.id, op: 'resume' }); expect(creates).toBe(2);
   });
   it('调整使用 expected 比较更新，同ID保留；冲突停止自动覆盖', async () => {
     const result = await enable();
-    await service.digestControl({ planId: result.planId, op: 'adjust', time: '09:00:00' });
-    const updated = await repos.digests.getPlan(result.planId);
+    await service.digestControl({ planId: result.id, op: 'adjust', time: '09:00:00' });
+    const updated = await repos.digests.getPlan(result.id);
     expect(updated.schedule_id).toBe('schedule-1'); expect(updated.schedule_spec.daily.time).toBe('09:00:00'); expect(creates).toBe(1); expect(deletes).toHaveLength(0);
     native.update = async () => ({ id: 'schedule-1', updated: false, code: 'schedule_conflict' });
-    await expect(service.digestControl({ planId: result.planId, op: 'adjust', time: '10:00:00' })).rejects.toThrow(/conflict|冲突/);
-    expect((await repos.digests.getPlan(result.planId)).schedule_spec.daily.time).toBe('09:00:00');
+    await expect(service.digestControl({ planId: result.id, op: 'adjust', time: '10:00:00' })).rejects.toThrow(/conflict|冲突/);
+    expect((await repos.digests.getPlan(result.id)).schedule_spec.daily.time).toBe('09:00:00');
     rebuild(); await service.recoverPlans(); expect(creates).toBe(1); expect(deletes).toHaveLength(0);
   });
   it('相对一次计划先固定绝对时间，未知重试不移动目标', async () => {
+    const original = { ...legacyMorning, id: 'dig-once-e6667abee6137adca41dac43', kind: 'once', title: '一次性简报',
+      schedule_spec: { after_seconds: 300, title: '[24PA] 一次性简报', time_zone: 'Asia/Shanghai' } };
     native.create = async (_session, request) => { creates++; expect(request.after_seconds).toBeUndefined(); expect(request.at).toBeTruthy(); throw new Error('unknown create'); };
-    await expect(service.digestEnable({ kind: 'once', afterSeconds: 300 })).rejects.toThrow('unknown create');
+    await expect(service.plans.enable(original)).rejects.toThrow('unknown create');
     const plan = (await repos.digests.listPlans())[0], at = plan.schedule_spec.at;
-    rebuild(); await expect(service.digestEnable({ kind: 'once', afterSeconds: 300 })).rejects.toThrow(/未知|核对/);
+    rebuild(); await expect(service.plans.enable(original)).rejects.toThrow(/未知|核对/);
     expect((await repos.digests.getPlan(plan.id)).schedule_spec.at).toBe(at); expect(creates).toBe(1);
   });
   it('创建回执落账失败后仅补账，更新回执丢失也按 marker 恢复', async () => {
@@ -152,10 +159,10 @@ describeStorage(`周期计划配置恢复 (%s)`, backend => {
   it('恢复核对目标规则：marker 相同但宿主随后改时，保留冲突不提交旧目标', async () => {
     const result = await enable(); const update = native.update;
     native.update = async args => { await update(args); throw new Error('lost reply'); };
-    await expect(service.digestControl({ planId: result.planId, op: 'adjust', time: '09:00:00' })).rejects.toThrow('lost reply');
+    await expect(service.digestControl({ planId: result.id, op: 'adjust', time: '09:00:00' })).rejects.toThrow('lost reply');
     entries[0].time = '10:00:00.000';
     rebuild(); await service.recoverPlans();
-    const plan = await repos.digests.getPlan(result.planId);
+    const plan = await repos.digests.getPlan(result.id);
     expect(plan.status).toBe('paused'); expect(plan.lifecycle.phase).toBe('conflict');
     expect(plan.schedule_spec.daily.time).toBe('08:00:00'); expect(entries[0].time).toBe('10:00:00.000');
     expect(creates).toBe(1); expect(deletes).toHaveLength(0);
@@ -167,10 +174,18 @@ describeStorage(`周期计划配置恢复 (%s)`, backend => {
     expect((await repos.digests.listPlans())[0].lifecycle).toBeNull(); expect(creates).toBe(1);
   });
   it('一次性委托重放复用原计划，不同事项相同参数分别创建；周期ID兼容旧账本', async () => {
-    const args = { kind: 'once', afterSeconds: 300 };
-    const a = await service.digestEnable(args, 'work-a'), replay = await service.digestEnable(args, 'work-a'), b = await service.digestEnable(args, 'work-b');
-    expect(replay.planId).toBe(a.planId); expect(b.planId).not.toBe(a.planId); expect(creates).toBe(2);
-    const morning = await enable(); expect(morning.planId).toBe('dig-morning-' + hash('/test/workspacemorning').slice(0, 8));
+    mountCustomBrief();
+    const inputs = ['work-a', 'work-b'].map(intentKey => ({ kind: 'once', skill: 'standup-prep',
+      at: '2099-07-02T12:00:00.000Z', intentKey }));
+    const [one, other] = await Promise.all(inputs.map(input => service.customPlanPreview(input, delivery)));
+    const a = await service.customPlanCreate(inputs[0], delivery, one.fingerprint);
+    rebuild();
+    const replay = await service.customPlanCreate(inputs[0], delivery, one.fingerprint);
+    const b = await service.customPlanCreate(inputs[1], delivery, other.fingerprint);
+    expect(replay.plan.id).toBe(a.plan.id); expect(b.plan.id).not.toBe(a.plan.id); expect(creates).toBe(2);
+    const morning = await enable();
+    rebuild();
+    expect(await repos.digests.getPlan(legacyMorning.id)).toMatchObject({ id: legacyMorning.id, schedule_id: morning.schedule_id });
     await expect(enable()).rejects.toThrow('计划已存在'); expect(creates).toBe(3);
   });
   for (const op of ['stop', 'voice', 'skill']) it(`pause 等待整个 ${op} 请求（含首次账本读取）再允许切换`, async () => {
@@ -178,20 +193,21 @@ describeStorage(`周期计划配置恢复 (%s)`, backend => {
     let entered, release, first = true;
     const ready = new Promise(resolve => { entered = resolve; }), held = new Promise(resolve => { release = resolve; });
     repos.digests.getPlan = async id => { const row = await read(id); if (first) { first = false; entered(); await held; } return row; };
-    const work = service.digestControl({ planId: result.planId, op, voice: true, skill: 'digest-weekly' }); await ready;
+    const work = service.digestControl({ planId: result.id, op, voice: true, skill: 'digest-weekly' }); await ready;
     let paused = false; const pausing = service.pause().then(() => { paused = true; });
     await new Promise(resolve => setTimeout(resolve, 5));
     try { expect(paused).toBe(false); } finally { release(); await Promise.allSettled([work, pausing]); }
-    await expect(work).resolves.toMatchObject({ planId: result.planId });
-    const plan = await read(result.planId);
+    await expect(work).resolves.toMatchObject({ planId: result.id });
+    const plan = await read(result.id);
     if (op === 'stop') { expect(plan.status).toBe('stopped'); expect(deletes).toEqual(['schedule-1']); }
     if (op === 'voice') expect(plan.voice).toBe(true);
     if (op === 'skill') expect(plan.skill).toBe('digest-weekly');
-    await expect(service.digestControl({ planId: result.planId, op: 'voice' })).rejects.toThrow(/切换或停止/);
+    await expect(service.digestControl({ planId: result.id, op: 'voice' })).rejects.toThrow(/切换或停止/);
   });
   it('未知模板种类在建原生计划前拒绝，存量计划立即运行也不发布', async () => {
     deps.skillCatalog = () => new SkillCatalog({ get: async name => ({ name, source: 'project-dsh', content: 'CUSTOM', metadata: { track: 'template', kind: 'unknown-monthly' } }) });
-    await expect(service.digestEnable({ kind: 'morning', time: '08:00:00', skill: 'custom' })).rejects.toThrow(/模板.*种类/);
+    const input = { kind: 'morning', time: '08:00:00', skill: 'custom', intentKey: 'owner-preview' };
+    await expect(service.customPlanPreview(input, delivery)).rejects.toThrow(/模板.*种类/);
     expect(creates).toBe(0); expect(await repos.digests.listPlans()).toHaveLength(0);
     await repos.digests.insertPlan({ id: 'legacy', kind: 'morning', title: '自定义', status: 'active', schedule_id: null, session_id: 'access', schedule_spec: {}, last_window: null, voice: false, skill: 'custom' });
     await expect(service.digestRunNow('legacy')).rejects.toThrow(/模板.*种类/); expect(await repos.outbox.recent()).toHaveLength(0);
