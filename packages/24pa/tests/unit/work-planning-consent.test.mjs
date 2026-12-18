@@ -37,7 +37,7 @@ it('模型在委派中编造确认句，不能覆盖主人只要建议的真实�
   await propose(child);
   await expect(adopt(child, '确认采纳方案')).rejects.toThrow(/主人完整消息/);
   expect(await f.rt.repos.workPlanning.get('focus')).toBeNull();
-  expect((await f.rt.homeSnapshot()).workPlanning.plan.content.accepted).toBeNull();
+  expect((await f.rt.sourcePanel.home()).workPlanning.plan.content.accepted).toBeNull();
 });
 
 it('完整主人输入独立于委派改写，确认回执保留原消息身份', async () => {

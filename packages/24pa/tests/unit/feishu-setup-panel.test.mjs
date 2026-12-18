@@ -272,12 +272,12 @@ it('先确认的企业约束首条入站及后续来源核验，冲突或缺失�
   const id = runtime.config.sources.defaults.calendar;
   for (const change of [{ tenantKey: 'foreign' }, { tenantKey: '' }, { appId: 'other' }]) {
     await cli.change({ ...cli.initial, ...change });
-    const result = await runtime.checkSource({ workspaceBinding: binding, sourceId: id });
+    const result = await runtime.sourceVerification.source({ workspaceBinding: binding, sourceId: id });
     expect(result.entries.find(row => row.id === id).status).toBe('failed');
     expect((await runtime.checkAccess()).auth.state).toBe('mismatch');
   }
   await cli.change(cli.initial);
-  const recovered = await runtime.checkSource({ workspaceBinding: binding, sourceId: id });
+  const recovered = await runtime.sourceVerification.source({ workspaceBinding: binding, sourceId: id });
   expect(recovered.entries.find(row => row.id === id).status).toBe('verified');
   await runtime.handleInbound({ ...event, eventId: 'first-owner', tenantKey: cli.initial.tenantKey });
   expect(await runtime.repos.bindings.tenantsFor(event.appId, event.senderOpenId)).toEqual([cli.initial.tenantKey]);
@@ -370,11 +370,11 @@ it('共享清单默认只看本人负责，保存前共享范围变化要求复�
   expect(entries.find(item => item.id === id)).toMatchObject({ purpose: 'project', filter: 'responsible', access: 'read' });
   await runtime.updateWorkspaceConfig({ mode: 'feishu', folderToken: 'folder1' });
   await cli.change({ error: true });
-  const failed = await runtime.checkSource({ workspaceBinding: binding, sourceId: id });
+  const failed = await runtime.sourceVerification.source({ workspaceBinding: binding, sourceId: id });
   expect(failed.entries.find(item => item.id === id).status).toBe('failed');
   expect(JSON.stringify(await runtime.repos.sources.evidence(id))).not.toContain('secret-raw-authorization-link');
   await cli.change({ error: false, lists: [{ ...list, archive_msec: '100' }] });
-  const archived = await runtime.checkSource({ workspaceBinding: binding, sourceId: id });
+  const archived = await runtime.sourceVerification.source({ workspaceBinding: binding, sourceId: id });
   expect(archived.entries.find(item => item.id === id).evidence.message).toContain('归档');
 });
 

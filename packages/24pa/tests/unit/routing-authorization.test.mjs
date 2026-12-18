@@ -374,7 +374,7 @@ describe('写：只凭本项拿到的那份写授权（验收 4）', () => {
     const { f, worker, workId } = await writeItem({ writes: [{ domain: 'calendar', quote: WRITE }], targets: { calendar: 'cal-team' } });
     const { snapshot } = await f.rt.repos.workMandates.forWork(workId);
     await f.rt.updateWorkspaceConfig({ sources: { ...SOURCES, entries: [PERSONAL, { ...TEAM, resourceId: 'another' }, TODO] } },
-      f.rt.workspaceBinding, (await f.rt.sourcesSnapshot()).configHash);
+      f.rt.workspaceBinding, (await f.rt.sourcePanel.sources()).configHash);
     for (const args of [{ action: 'calendar_query', ...WINDOW }, { action: 'calendar_create', ...CREATE, sourceId: TEAM.id }]) {
       const result = await f.rt.work(args, worker);
       expect(result).toMatchObject({ status: 'rejected', businessExecuted: false });
@@ -389,7 +389,7 @@ describe('写：只凭本项拿到的那份写授权（验收 4）', () => {
   it('来源移除后以完全相同的登记重建，即使指纹相同也不再沿用上次的写授权', async () => {
     const { f, worker } = await writeItem({ writes: [{ domain: 'calendar', quote: WRITE }], targets: { calendar: TEAM.id } });
     for (const entries of [[PERSONAL, TODO], SOURCES.entries]) {
-      await f.rt.updateWorkspaceConfig({ sources: { ...SOURCES, entries } }, f.rt.workspaceBinding, (await f.rt.sourcesSnapshot()).configHash);
+      await f.rt.updateWorkspaceConfig({ sources: { ...SOURCES, entries } }, f.rt.workspaceBinding, (await f.rt.sourcePanel.sources()).configHash);
     }
     expect(await f.rt.work({ action: 'calendar_create', ...CREATE }, worker)).toMatchObject({ status: 'rejected', businessExecuted: false });
     expect(await writes(f)).toEqual([]);
@@ -400,7 +400,7 @@ describe('写：只凭本项拿到的那份写授权（验收 4）', () => {
     const { f, worker } = await writeItem({ writes: [{ domain: 'calendar', quote: WORDS }] }, WORDS);
     // As the panel saves it: against the sources the editor loaded.
     await f.rt.updateWorkspaceConfig({ sources: { ...SOURCES, defaults: { ...SOURCES.defaults, calendar: 'cal-team' } } },
-      f.rt.workspaceBinding, (await f.rt.sourcesSnapshot()).configHash);
+      f.rt.workspaceBinding, (await f.rt.sourcePanel.sources()).configHash);
     const done = await f.rt.work({ action: 'calendar_create', ...CREATE }, worker);
     expect(done.sourceId).toBe('cal-personal');
     expect(await createdOn(f)).toEqual(['cal_personal']);
@@ -573,7 +573,7 @@ describe('受管业务 Skill 的项：同样只凭本项拿到的那份授权', 
   it('只变更同一来源 ID 的登记身份也不能沿用受管业务 Skill 的读写授权', async () => {
     const { f, workId, runner } = await skillItem(ACTIONS, { writes: [{ domain: 'calendar', quote: WRITE }], targets: { calendar: TEAM.id } });
     await f.rt.updateWorkspaceConfig({ sources: { ...SOURCES, entries: [PERSONAL, { ...TEAM, ownerId: 'new-owner' }, TODO] } },
-      f.rt.workspaceBinding, (await f.rt.sourcesSnapshot()).configHash);
+      f.rt.workspaceBinding, (await f.rt.sourcePanel.sources()).configHash);
     for (const args of [{ action: 'calendar_query', ...WINDOW, sourceId: TEAM.id }, { action: 'calendar_create', ...CREATE }]) {
       expect(await f.rt.work(args, runner)).toMatchObject({ status: 'rejected', businessExecuted: false, allowedActions: [] });
     }

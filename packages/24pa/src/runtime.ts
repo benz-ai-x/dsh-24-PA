@@ -145,12 +145,13 @@ import { readDigestTasks, readProjectTasks } from './project-tasks.js';
 import { SourceCalendar } from './source-calendar.js';
 import { SourceCalendarWrites } from './source-calendar-writes.js';
 import { OperationReceipts } from './operation-receipts.js';
+import { SourcePanelReads, SourcePanelVerification } from './source-panel.js';
 import { effectiveSources, usesWecomCli, sourceConfigurationFingerprint, sourceScopeFingerprint, SourceError, SourcePreparationError } from './source-config.js';
 import { legacyContinuationEvidence, type LegacyEvidence } from './legacy-work-evidence.js';
 import { skillHash, readSkillFile } from './skill-package.js';
 import { FeishuChannels } from './feishu-channels.js';
 import { text, nowIso, isoDate, eventFingerprint, hash, platformMessageKey } from './util.js';
-import { localDay, localInstant } from './calendar-time.js';
+import { localDay } from './calendar-time.js';
 
 import { RoleRegistry, bindBuiltinAction, type BuiltinAction, type WorkerRoleDefinition,
   type WorkerActionHandler, type WorkerActionGuard, type RuntimeRole } from './roles.js';
@@ -680,86 +681,30 @@ export class PaRuntime {
     },
   });
 
-  async homeSnapshot(input: Record<string, unknown> = {}): Promise<unknown> {
-    if (!this.config || !this.repos) throw new Error('尚未绑定工作区。');
-    if (input.workspaceBinding !== undefined) this.assertWorkspaceBinding(String(input.workspaceBinding));
-    const workspaceBinding = this.workspaceBinding;
-    const [calendar, todos, review, plans, runs, workPlanning] = await Promise.all([
-      this.calendarSnapshot({ workspaceBinding, period: 'day', offset: 0, limit: 50 }),
-      this.todoSnapshot({ workspaceBinding, status: 'open', deadline: 'all', offset: 0, limit: 50 }),
-      this.reviewQueue(),
-      this.taskPlans.summary({ workspaceBinding }),
-      this.runHistory.summary({ workspaceBinding }),
-      this.planningResult(this.workPlanning.snapshot()),
-    ]);
-    return { calendar, todos, review, plans, runs, workPlanning, observedAt: new Date().toISOString(), workspaceBinding };
-  }
-
-  async todoSnapshot(input: Record<string, unknown> = {}): Promise<unknown> {
-    if (!this.config || !this.repos) throw new Error('尚未绑定工作区。');
-    if (input.workspaceBinding !== undefined) this.assertWorkspaceBinding(String(input.workspaceBinding));
-    return this.panelSource(input, 'todo_history');
-  }
-
-  async verifyTodos(input: Record<string, unknown>): Promise<unknown> {
-    return this.executions.run(async () => {
-      this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
-      if (!this.config || !this.repos) throw new Error('尚未绑定工作区。');
-      return this.panelSource(input, 'todo_verify');
-    });
-  }
-
-  async checkSource(input: Record<string, unknown>): Promise<unknown> {
-    return this.executions.run(async () => {
-      this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
-      if (!this.config || !this.repos) throw new Error('尚未绑定工作区。');
-      await this.sourceRegistry.check(String(input.sourceId ?? ''));
-      return this.sourceRegistry.list();
-    });
-  }
-
-  async sourcesSnapshot(input: Record<string, unknown> = {}): Promise<unknown> {
-    if (!this.config || !this.repos) throw new Error('尚未绑定工作区。');
-    if (input.workspaceBinding !== undefined) this.assertWorkspaceBinding(String(input.workspaceBinding));
-    return { ...await this.sourceRegistry.list(), configHash: sourceConfigurationFingerprint(effectiveSources(this.config)), workspaceBinding: this.workspaceBinding };
-  }
-
-  private calendarPanelRange(input: Record<string, unknown>): Record<string, unknown> {
-    if (input.from !== undefined || input.to !== undefined) return input;
-    const zone = this.config!.timeZone, day = localDay(input.date ? String(input.date) : new Date(), zone);
-    const period = String(input.period ?? 'day');
-    if (!['day', 'morning', 'afternoon', 'evening'].includes(period)) throw new Error('日程时段筛选无效。');
-    const noon = localInstant(day.date, '12:00:00', zone), evening = localInstant(day.date, '18:00:00', zone);
-    return { ...input, from: (period === 'afternoon' ? noon : period === 'evening' ? evening : day.from).toISOString(),
-      to: (period === 'morning' ? noon : period === 'afternoon' ? evening : day.to).toISOString() };
-  }
-
-  private async panelSource(input: Record<string, unknown>, action: keyof typeof panelSourceActions, request?: { ref: unknown }) {
-    const query = async () => {
-      const rows = action === 'todo_history' || action === 'todo_verify'
-        ? await this.sourceTodo.query(input, action === 'todo_verify')
-        : await this.sourceCalendar.query(this.calendarPanelRange(input), action === 'calendar_verify');
-      return { ...rows, workspaceBinding: this.workspaceBinding };
-    };
-    if (this.dbRef.kind !== 'sqlite') return query();
-    const binding = this.workspaceBinding, { workspaceId } = await this.ontologyWorkspace();
-    return actOnObject({ workspaceId, role: 'local-panel', check: async () => this.assertWorkspaceBinding(binding), run: query },
-      action, request ? request.ref : { workspaceId, kind: 'workspace', id: workspaceId }, input);
-  }
-
-  async calendarSnapshot(input: Record<string, unknown> = {}): Promise<unknown> {
-    if (!this.config || !this.repos) throw new Error('尚未绑定工作区。');
-    if (input.workspaceBinding !== undefined) this.assertWorkspaceBinding(String(input.workspaceBinding));
-    return this.panelSource(input, 'calendar_history');
-  }
-
-  async verifyCalendar(input: Record<string, unknown>): Promise<unknown> {
-    return this.executions.run(async () => {
-      this.assertWorkspaceBinding(typeof input.workspaceBinding === 'string' ? input.workspaceBinding : null);
-      if (!this.config || !this.repos) throw new Error('尚未绑定工作区。');
-      return this.panelSource(input, 'calendar_verify');
-    });
-  }
+  private readonly sourcePanelWorkspace = {
+    context: () => this.config && this.repos ? { workspaceBinding: this.workspaceBinding, config: this.config, sqlite: this.dbRef.kind === 'sqlite' } : null,
+    assertBinding: (binding: string | null) => this.assertWorkspaceBinding(binding),
+    workspaceId: async () => (await this.ontologyWorkspace()).workspaceId,
+  };
+  readonly sourcePanel = new SourcePanelReads({
+    ...this.sourcePanelWorkspace,
+    read: work => this.executions.read(work),
+    storedCalendar: input => this.sourceCalendar.query(input, false),
+    storedTodos: input => this.sourceTodo.query(input, false),
+    listSources: () => this.sourceRegistry.list(),
+    reviewQueue: () => this.reviewQueue(),
+    planSummary: workspaceBinding => this.taskPlans.summary({ workspaceBinding }),
+    runSummary: workspaceBinding => this.runHistory.summary({ workspaceBinding }),
+    workPlanning: () => this.planningResult(this.workPlanning.snapshot()),
+  });
+  readonly sourceVerification = new SourcePanelVerification({
+    ...this.sourcePanelWorkspace,
+    run: work => this.executions.run(work),
+    observeCalendar: input => this.sourceCalendar.query(input, true),
+    observeTodos: input => this.sourceTodo.query(input, true),
+    checkSource: id => this.sourceRegistry.check(id),
+    listSources: () => this.sourceRegistry.list(),
+  });
 
   private readonly reminderRouter = new ReminderRouter({
     config: () => this.config!,
@@ -5786,7 +5731,13 @@ export class PaRuntime {
       if (input.type === 'ontology.catalog') return ontologyCatalog(workspaceId);
       if (input.type === 'ontology.act' && typeof input.action === 'string' && Object.hasOwn(panelSourceActions, input.action)) {
         if (!fields(input.params)) throw new Error('请指定核对范围。');
-        return this.panelSource(input.params, input.action as keyof typeof panelSourceActions, { ref: input.ref });
+        const payload = { ...input.params, workspaceBinding: binding }, request = { ref: input.ref };
+        switch (input.action) {
+          case 'calendar_history': return this.sourcePanel.calendar(payload, request);
+          case 'todo_history': return this.sourcePanel.todos(payload, request);
+          case 'calendar_verify': return this.sourceVerification.calendar(payload, request);
+          case 'todo_verify': return this.sourceVerification.todos(payload, request);
+        }
       }
       if (input.type === 'ontology.act' && owner) {
         return actOnObject({ workspaceId, role: 'local-panel',

@@ -90,7 +90,7 @@ describe('采纳计划核对交办的历史可见范围', () => {
     await f.repos.workPlanning.save(planId, 1, { date, timeZone, accepted,
       items: [...accepted.items, { id: 'legacy', title: '缺少历史观测', references: [{ kind: 'todo', id: 'old' }] }],
       decisions: ['保密报价'] }, 'proposal', 'proposal');
-    const before = (await f.rt.homeSnapshot()).workPlanning;
+    const before = (await f.rt.sourcePanel.home()).workPlanning;
     expect(before.plan.content.accepted.items).toMatchObject(accepted.items);
     expect(before.plan.content.accepted.items[0]).not.toHaveProperty('legacyGaps');
     expect(before.plan.content.accepted.items[1].legacyGaps).toEqual(['原记录缺少来源或观测依据。']);
@@ -121,13 +121,13 @@ describe('采纳计划核对交办的历史可见范围', () => {
       { action: 'planning_context', date: localDay(date, timeZone, 1).date });
     expect(tomorrow.value.previousDay.reviewedPlan.content.accepted.items).toEqual([accepted.items[0]]);
     expect(tomorrow.value.previousReview.content.results).toHaveLength(1);
-    const home = (await f.rt.homeSnapshot()).workPlanning;
+    const home = (await f.rt.sourcePanel.home()).workPlanning;
     expect(home.plan.content.accepted.items).toEqual([accepted.items[0]]);
     expect(JSON.stringify([tomorrow.value, home])).not.toMatch(restricted);
     expect((await f.repos.workPlanning.revision(planId, 1)).content.accepted.items).toEqual(accepted.items);
     await f.repos.workPlanning.save('review:' + timeZone + ':' + date, 1, { date, timeZone, acceptedRevision: 99,
       results: [{ itemId: 'outline', status: 'unknown', detail: '底价核对' }], adjustments: ['保密报价'] }, 'review', 'missing-original');
-    const orphan = (await f.rt.homeSnapshot()).workPlanning.review.content;
+    const orphan = (await f.rt.sourcePanel.home()).workPlanning.review.content;
     expect(orphan.results).toEqual([]);
     expect(orphan.missing.join('')).toContain('缺少复盘对应的原采纳项');
     expect(JSON.stringify(orphan)).not.toMatch(restricted);
@@ -154,7 +154,7 @@ describe('采纳计划核对交办的历史可见范围', () => {
     expect(before.plan).toBeNull();
     expect(before.work.find(row => row.id === task.id).progress).toBe('保密报价');
     await f.rt.updateWorkspaceConfig({ sources: { ...sources, entries: [], defaults: { todo: null, calendar: null } } },
-      f.rt.workspaceBinding, (await f.rt.sourcesSnapshot()).configHash);
+      f.rt.workspaceBinding, (await f.rt.sourcePanel.sources()).configHash);
     expect((await f.repos.workItems.get(task.id)).mandate_state).toBe('active');
     const after = await context();
     expect(after.work.map(row => row.id)).toContain(reader.workId);

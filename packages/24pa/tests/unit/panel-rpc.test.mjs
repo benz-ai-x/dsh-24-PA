@@ -96,7 +96,7 @@ describe('面板动作注册表（arch-2 seam 直测）', () => {
     let route, received;
     const runtime = {
       inspectWorkspace: async work => work(),
-      sourcesSnapshot: async payload => { received = payload; return { workspaceBinding: payload.workspaceBinding, entries: [] }; },
+      sourcePanel: { sources: async payload => { received = payload; return { workspaceBinding: payload.workspaceBinding, entries: [] }; } },
     };
     registerPanel({ effect: setup => setup(), connection: { fetch: { register: value => { route = value; } } } }, runtime);
     const response = await route.fetch(new Request('http://localhost/api/24pa', { method: 'POST', headers: { 'content-type': 'application/json' },
@@ -110,7 +110,7 @@ describe('面板动作注册表（arch-2 seam 直测）', () => {
     const home = { calendar: { count: 2 }, todos: { counts: { open: 3 } }, review: { count: 1 }, plans: { total: 1 }, runs: { runs24: 4 }, observedAt: '2026-11-01T02:00:00Z', workspaceBinding: 'binding-a' };
     const runtime = {
       inspectWorkspace: async work => work(),
-      homeSnapshot: async payload => { received = payload; return home; },
+      sourcePanel: { home: async payload => { received = payload; return home; } },
     };
     registerPanel({ effect: setup => setup(), connection: { fetch: { register: value => { route = value; } } } }, runtime);
     const response = await route.fetch(new Request('http://localhost/api/24pa', { method: 'POST', headers: { 'content-type': 'application/json' },

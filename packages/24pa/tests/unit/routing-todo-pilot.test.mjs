@@ -601,7 +601,7 @@ it('创建授权不包含其他写动作，也不能由执行者改清单、标�
 it.each([{ enabled: false }, { resourceId: 'other' }, { ownerId: 'other' }])('接单后清单停用或换绑，当前运行不能再按旧授权写入 %j', async patch => {
   const { f, worker } = await granted();
   await f.rt.updateWorkspaceConfig({ sources: { ...sources, entries: [personal, { ...team, ...patch }] } },
-    f.rt.workspaceBinding, (await f.rt.sourcesSnapshot()).configHash);
+    f.rt.workspaceBinding, (await f.rt.sourcePanel.sources()).configHash);
   expect(await f.rt.work(request, worker)).toMatchObject({ status: 'rejected', businessExecuted: false });
   expect(await f.rows('select id from pa24.action_operation')).toHaveLength(0);
   expect(await f.larkCalls()).toHaveLength(0);

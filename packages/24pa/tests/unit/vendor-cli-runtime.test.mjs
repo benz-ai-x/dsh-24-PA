@@ -174,7 +174,7 @@ describe('官方连接器宿主线上的 CLI 供给', () => {
     expect(refused.message).toBe(said);
     expect(refused.outcome).toBe('failed');
     // A source on a platform whose CLI cannot run is refused before any platform call, with the same sentence.
-    const listed = await rt.checkSource({ sourceId: 'legacy-todo-wecom', workspaceBinding: rt.workspaceBinding });
+    const listed = await rt.sourceVerification.source({ sourceId: 'legacy-todo-wecom', workspaceBinding: rt.workspaceBinding });
     expect(listed.entries.find(row => row.id === 'legacy-todo-wecom').evidence).toMatchObject({ state: 'failed', message: said });
   });
 
@@ -184,7 +184,7 @@ describe('官方连接器宿主线上的 CLI 供给', () => {
     const { make, path } = await connectorLine({ connect: false, config: { sources } });
     const rt = make(); await rt.bind(path);
     for (const [id, connector] of [['personal-calendar', 'dsh-feishu'], ['wecom-todo', 'dsh-wecom']]) {
-      const listed = await rt.checkSource({ sourceId: id, workspaceBinding: rt.workspaceBinding });
+      const listed = await rt.sourceVerification.source({ sourceId: id, workspaceBinding: rt.workspaceBinding });
       const evidence = listed.entries.find(row => row.id === id).evidence;
       expect(evidence.state).toBe('failed');
       expect(evidence.message).toContain(`dsh plugin --profile pa24-test add @deepseek-ai/${connector}`);

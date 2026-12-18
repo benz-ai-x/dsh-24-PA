@@ -155,10 +155,10 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
             if (endpoint === E.backups) return respond({ ok: true, value: await runtime.maintenance.backups.list(payload) });
             if (endpoint === E.backupDetail) return respond({ ok: true, value: await runtime.maintenance.backups.detail(payload) });
             if (endpoint === E.projectMeetings) return respond({ ok: true, value: await runtime.ownerWorkspace.meeting({ action: 'list', workspaceBinding: payload.workspaceBinding }) });
-            if (endpoint === E.sources) return respond({ ok: true, value: await runtime.sourcesSnapshot(payload) });
-            if (endpoint === E.home) return respond({ ok: true, value: await runtime.homeSnapshot(payload) });
-            if (endpoint === E.calendar) return respond({ ok: true, value: await runtime.calendarSnapshot(payload) });
-            if (endpoint === E.todos) return respond({ ok: true, value: await runtime.todoSnapshot(payload) });
+            if (endpoint === E.sources) return respond({ ok: true, value: await runtime.sourcePanel.sources(payload) });
+            if (endpoint === E.home) return respond({ ok: true, value: await runtime.sourcePanel.home(payload) });
+            if (endpoint === E.calendar) return respond({ ok: true, value: await runtime.sourcePanel.calendar(payload) });
+            if (endpoint === E.todos) return respond({ ok: true, value: await runtime.sourcePanel.todos(payload) });
             if (endpoint === E.snapshot) return respond({ ok: true, value: await snapshot(runtime) });
             if (endpoint === E.memoryHistory) return respond({ ok: true, value: await runtime.memorySnapshot(payload, true) });
             if (endpoint === E.memory) return respond({ ok: true, value: await runtime.memorySnapshot(payload) });
@@ -265,9 +265,9 @@ const ACTION_HANDLERS: Readonly<Record<string, PanelActionHandler>> = {
   [PANEL_RPC.actions.skillChange]: (runtime, payload) => runtime.workspaceSkills.change(payload),
   [PANEL_RPC.actions.appChange]: (runtime, payload) => runtime.applications.change(payload),
   [PANEL_RPC.actions.skillRun]: (runtime, payload) => runtime.skillRuns.command(payload),
-  [PANEL_RPC.actions.sourceCheck]: (runtime, payload) => runtime.checkSource(payload),
-  [PANEL_RPC.actions.calendarVerify]: (runtime, payload) => runtime.verifyCalendar(payload),
-  [PANEL_RPC.actions.todosVerify]: (runtime, payload) => runtime.verifyTodos(payload),
+  [PANEL_RPC.actions.sourceCheck]: (runtime, payload) => runtime.sourceVerification.source(payload),
+  [PANEL_RPC.actions.calendarVerify]: (runtime, payload) => runtime.sourceVerification.calendar(payload),
+  [PANEL_RPC.actions.todosVerify]: (runtime, payload) => runtime.sourceVerification.todos(payload),
   [PANEL_RPC.actions.workspaceBind]: async (runtime, payload) => {
     const path = String(payload.path ?? '');
     const expected = payload.workspaceBinding;

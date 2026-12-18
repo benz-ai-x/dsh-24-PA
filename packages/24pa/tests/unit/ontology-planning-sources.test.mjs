@@ -56,8 +56,8 @@ it('计划项只引用交办时，撤销原授权固定的清单后不再返回�
   expect(before.items[0].evidence).toContainEqual(expect.objectContaining({ fact: 'submitted', id: work.active_worker_run_id }));
   expect(before.items[0].evidence).toContainEqual(expect.objectContaining({ fact: 'acceptedResult', requestId: 'confirm-task-list' }));
 
-  const setSources = async sources => f.rt.updateWorkspaceConfig({ sources }, f.rt.workspaceBinding, (await f.rt.sourcesSnapshot()).configHash);
-  const verify = () => f.rt.checkSource({ sourceId: list.id, workspaceBinding: f.rt.workspaceBinding });
+  const setSources = async sources => f.rt.updateWorkspaceConfig({ sources }, f.rt.workspaceBinding, (await f.rt.sourcePanel.sources()).configHash);
+  const verify = () => f.rt.sourceVerification.source({ sourceId: list.id, workspaceBinding: f.rt.workspaceBinding });
   const unavailable = async () => {
     const calls = await f.larkCalls();
     expect((await ask()).items).toEqual([{ unavailable: true }, before.items[1]]);
@@ -91,7 +91,7 @@ it('计划项只引用交办时，撤销原授权固定的清单后不再返回�
   expect(JSON.stringify(saved.content.results[0])).not.toContain('confirm-task-list');
   await f.larkNext({});
   await verify();
-  expect((await f.rt.homeSnapshot()).workPlanning.review.content.results[0]).toMatchObject({
+  expect((await f.rt.sourcePanel.home()).workPlanning.review.content.results[0]).toMatchObject({
     itemId: 'private', status: 'unknown', unknownReason: 'access',
   });
   const revised = await review(1, 'completed');

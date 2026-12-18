@@ -178,7 +178,7 @@ export async function routingFixture({ router = false, tenantKey = '', evaluatio
   const routing = { attach: new WorkAttach(services), handback: new WorkHandback(services),
     router: new WorkRouter({ ...services, verify: async () => { throw new Error('read fixture'); } }) };
   const catalog = async () => {
-    const { workspaceBinding } = await rt.sourcesSnapshot();
+    const { workspaceBinding } = await rt.sourcePanel.sources();
     return rt.ontologyDesktop({ type: 'ontology.catalog', workspaceBinding });
   };
   const f = { ...services, routing, appId, catalog, root, rt, ctx, options, path, agents, prompts, sent, access, inject, taken, endTurn, turnEvents, sessionOf, rows, outbox, platformMessage, launches: () => launches, launched, persisted, histories, parents, host, catalogs,
