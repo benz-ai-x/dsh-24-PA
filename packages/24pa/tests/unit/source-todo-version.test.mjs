@@ -13,7 +13,7 @@ import { todoPending, todoResult } from '../../lib/todo-reference.js';
 import { todoObservation } from '../../lib/source-todo-version.js';
 import { ExternalOperations } from '../../lib/external-operations.js';
 import { todoProof } from '../../lib/source-write-proof.js';
-import { ChangedWork } from '../../lib/ontology-business.js';
+import { ChangedWork } from '../../lib/ontology-actions.js';
 
 const cleanup = [];
 afterEach(async () => { for (const stop of cleanup.splice(0)) await stop(); });

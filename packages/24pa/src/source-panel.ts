@@ -1,6 +1,6 @@
 import { localDay, localInstant } from './calendar-time.js';
 import type { PaConfig } from './config.js';
-import { actOnObject } from './ontology.js';
+import { actOnObject } from './ontology-actions.js';
 import { effectiveSources, sourceConfigurationFingerprint } from './source-config.js';
 import type { SourceCalendar } from './source-calendar.js';
 import type { SourceRegistry } from './source-registry.js';

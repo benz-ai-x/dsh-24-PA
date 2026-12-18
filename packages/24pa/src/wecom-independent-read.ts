@@ -6,7 +6,7 @@ import { asksForWecomRead } from './desktop-goal.js';
 import { desktopRead } from './desktop-journal.js';
 import type { DesktopContext } from './desktop-conversation.js';
 import type { HealthRepo, HealthIdentityRow } from './repo/health.js';
-import { checkLedger } from './ontology.js';
+import { checkLedger } from './ontology-actions.js';
 import { effectiveSources, sourceIdentityKey, sourceScopeFingerprint, type SourceDomain, type SourceRegistration } from './source-config.js';
 import type { SourceIdentity, SourceTarget } from './source-registry.js';
 import { SourceCalendarReader } from './source-calendar-reader.js';

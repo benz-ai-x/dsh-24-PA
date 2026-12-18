@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { PaConfig } from './config.js';
 import { feishuBindingConflict, knownTenant } from './feishu-setup.js';
 import { WORKER_BASE_TOOLS } from './roles.js';
-import { workActions } from './ontology-business.js';
+import { workActions } from './ontology-actions.js';
 import type { Repos } from './repo/index.js';
 import { triggerEventId, triggerIdentity, triggerRouteKey, type TriggerEventRow } from './repo/trigger-event.js';
 import type { WorkItemRow } from './repo/work.js';

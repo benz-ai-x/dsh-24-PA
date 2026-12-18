@@ -8,7 +8,7 @@ import type { AgentResolution, DshAgent } from './host.js';
 import type { KeyedQueue } from './keyed-queue.js';
 import { morningVoice, type MorningServices } from './morning-brief.js';
 import { morningPreview } from './morning-preview.js';
-import { checkLedger } from './ontology.js';
+import { checkLedger } from './ontology-actions.js';
 import { desktopDraftPreferences } from './preferences.js';
 import { ProjectConversation, reviewProject } from './project-conversation.js';
 import { admitProjectMeeting, projectMeeting } from './project-meeting.js';

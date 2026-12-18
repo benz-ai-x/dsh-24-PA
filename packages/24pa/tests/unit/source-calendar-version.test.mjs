@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from 'vitest';
-import { ChangedWork } from '../../lib/ontology-business.js';
+import { ChangedWork } from '../../lib/ontology-actions.js';
 import { routingFixture } from '../helpers/routing-runtime.mjs';
 import { calendarProof, frozenTarget } from '../../lib/source-write-proof.js';
 import { runLarkCli } from '../../lib/lark.js';
