@@ -1,4 +1,5 @@
 import { afterEach, expect, it } from 'vitest';
+import { jsonFingerprint } from '../../lib/util.js';
 import { leadTurn, until } from '../helpers/routing-runtime.mjs';
 import { A, B, E, F, ITEMS, handed, handled, inboxRow, ok, opened, ownerOutbox, receiptDelivered, reply, twoDispatched } from '../helpers/routing-followup.mjs';
 
@@ -12,7 +13,7 @@ async function question(f, id, parent, text = F) {
   return f.platformMessage(`clarify:${id}`);
 }
 
-it('同一毫秒接纳的同名事项按回执顺序编号，第二次澄清仍按主人看到的第一项续办', async () => {
+it('同一毫秒接纳的同名事项按回执顺序编号，序数只提议，完整编号才续办', async () => {
   const { f, call } = await opened(cleanup);
   const { results } = ok(await call('pa24_route', { items: ITEMS.map(item => ({ ...item, title: '查询' })),
     decisions: [B, A].map(quote => ({ quote, line: '查询' })) }));
@@ -25,10 +26,14 @@ it('同一毫秒接纳的同名事项按回执顺序编号，第二次澄清仍�
   expect((await locate(`msg_${E}`)).candidates.map(row => row.item.id)).toEqual([calendar, todo]);
   const first = await question(f, 'f_first', receipt);
   const again = await question(f, 'f_unsure', first, '查询');
-  for (const row of await ownerOutbox(f)) expect(row.text.split('\n').slice(1)).toEqual([
+  for (const row of await ownerOutbox(f)) expect(row.text.split('\n').slice(1, 3)).toEqual([
     `1. 查询——「${B}」（编号 ${todo}）`, `2. 查询——「${A}」（编号 ${calendar}）`,
   ]);
-  await reply(f, 'choice', '第1项', again);
+  const numbered = await question(f, 'f_numbered', again, '第1项');
+  expect(handed(f, todo)).toEqual([]);
+  expect(handed(f, calendar)).toEqual([]);
+  expect((await ownerOutbox(f)).find(row => row.key === 'clarify:f_numbered').text).toContain('完整交办编号确认');
+  await reply(f, 'choice', todo, numbered);
   await handled(f, 'choice');
   expect(handed(f, todo)).toEqual([expect.stringContaining(F)]);
   expect(handed(f, calendar)).toEqual([]);
@@ -41,8 +46,16 @@ it('升级前已发送的澄清问题按实际回执文字复原编号，缺失�
   const [head, first, second] = prompt.text.split('\n');
   const text = [head, second.replace(/^2/, '1'), first.replace(/^1/, '2')].join('\n');
   await f.rows('update pa24.outbox set content = $1 where message_id = $2', [JSON.stringify({ text }), message]);
+  // Legacy offers predated the versioned order fingerprint.
+  const trigger = await f.repos.triggerEvents.byOrigin('feishu', 'f_before');
+  for (const workId of [workA, workB]) {
+    const legacy = 'disposition-' + jsonFingerprint([trigger.id, 'offered', workId]).slice(0, 24);
+    await f.rows("update pa24.trigger_disposition set id = $1 where trigger_id = $2 and work_item_id = $3 and kind = 'offered'", [legacy, trigger.id, workId]);
+  }
   const locate = () => f.routing.attach.locate(message);
-  expect((await locate()).candidates.map(row => row.item.id)).toEqual([workB, workA]);
+  const historical = await locate();
+  expect(historical).toMatchObject({ kind: 'answer', explicit: false, snapshotCurrent: true });
+  expect(historical.candidates.map(row => row.item.id)).toEqual([workB, workA]);
   await f.rows("delete from pa24.trigger_disposition where kind = 'offered' and work_item_id = $1", [workA]);
   expect(await locate()).toEqual({ kind: 'invalid' });
 });
@@ -75,14 +88,16 @@ it('原结果仍有分派决定但授权丢失时不得按旧委派续办', asyn
   expect(handed(f, workA)).toEqual([]);
 });
 
-it('同一回合的兼容委派由 Lead 自行回复，仍可按收到的提问编号补充', async () => {
+it('同一回合的兼容委派由 Lead 自行回复，仍可按收到的完整交办编号补充', async () => {
   const { f, call } = await opened(cleanup);
   ok(await call('pa24_route', { items: ITEMS, decisions: [{ quote: A, line: '查日程' }] }));
   const { workId } = ok(await call('pa24_delegate', { worker: 'tasks', title: '列待办', instruction: B }));
   f.endTurn(1, [E], '两项均已接单。');
   const receipt = await receiptDelivered(f);
   const prompt = await question(f, 'f_compat', receipt);
-  await reply(f, 'choice', '2', prompt);
+  const numbered = await question(f, 'f_numbered', prompt, '2');
+  expect(handed(f, workId)).toEqual([]);
+  await reply(f, 'choice', workId, numbered);
   await handled(f, 'choice');
   expect(handed(f, workId)).toEqual([expect.stringContaining(F)]);
 });
@@ -114,7 +129,7 @@ it('否定一项并提及另一编号时继续澄清，不能按名称子串接�
   expect(again).toBeTruthy();
   expect(handed(f, workA)).toEqual([]);
   expect(handed(f, workB)).toEqual([]);
-  await reply(f, 'choice', '第二项', again);
+  await reply(f, 'choice', workB, again);
   await handled(f, 'choice');
   expect(handed(f, workB)).toHaveLength(1);
   expect(handed(f, workA)).toEqual([]);

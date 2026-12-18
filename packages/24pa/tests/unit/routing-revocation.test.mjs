@@ -35,7 +35,8 @@ async function granted() {
   ok(await call('pa24_route', { items: [{ quote: A, role: 'calendar', title: '日程查询' }, { quote: WRITE, role: 'calendar', title: '建复盘会' }, { quote: '列出今天到期的待办', role: 'tasks', title: '待办清单' }] }));
   const decided = ok(await call('pa24_route', { decisions: [{ quote: WRITE, line: '建复盘会', writes: [{ domain: 'calendar', quote: WRITE }], targets: { calendar: 'cal-team' } }] })).results[0];
   expect(decided.outcome, JSON.stringify(decided)).toBe('accepted');
-  await until(() => f.launches() === 1, 'the Worker to be started');
+  await until(async () => f.launches() === 1 && f.agents.has(decided.workId)
+    && (await f.repos.workItems.get(decided.workId))?.status === 'running', 'the original Worker to be running');
   f.endTurn(1, [EVENT_E], '已经安排好了。');
   return { f, workId: decided.workId, worker: f.agents.get(decided.workId) };
 }
@@ -68,7 +69,8 @@ describe('主人撤回一项交办的授权，运行还在', () => {
 
   it('撤回之后：同一运行向原获准目标再发起原本允许的写入——拒绝并记录，平台新增写入 0', async () => {
     const { f, workId, worker } = await granted();
-    expect((await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, worker)).status).not.toBe('rejected');
+    expect(await f.rt.workerActions.run({ action: 'calendar_create', ...CREATE }, worker))
+      .toMatchObject({ verification: { state: 'verified' } });
     const { call } = await ownerSays(f, 'om_withdraw', `${WITHDRAW}，先别动我的日历`);
     ok(await call('pa24_route', { revokes: [{ quote: WITHDRAW, workId }] }));
 

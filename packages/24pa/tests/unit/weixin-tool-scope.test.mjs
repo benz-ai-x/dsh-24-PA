@@ -81,7 +81,7 @@ describe('微信会话的实际宿主 scoped tools 边界', () => {
     expect(f.writes).toBe(1);
   });
   it('本地创建的业务 Worker 在微信续办前后保持自身工具范围，原父会话不变', async () => {
-    const rt = new PaRuntime({ skills: null, get: () => null }, { env: {}, workspacePath: '' });
+    const rt = new PaRuntime({ skills: null, get: () => null }, { env: {}, stateDirectory: '/fixture/.pa24-state', workspacePath: '/fixture' });
     rt.workspace = { statePath: '/fixture' }; rt.config = { enabledWorkers: ['tasks'] };
     const work = { role: 'tasks', parent_session_id: 'local', delivery_target: { channel: 'local' } };
     rt.workItemByChild.set('worker', work);
@@ -104,7 +104,7 @@ describe('微信会话的实际宿主 scoped tools 边界', () => {
       () => ({ allow: leadTools, active: true }))).rejects.toThrow('工具执行门禁');
   });
   it('真实角色判定保留退休身份、受管 Worker 与普通本地会话的边界', () => {
-    const rt = new PaRuntime({ skills: null, get: () => null }, { env: {}, workspacePath: '' });
+    const rt = new PaRuntime({ skills: null, get: () => null }, { env: {}, stateDirectory: '/fixture/.pa24-state', workspacePath: '/fixture' });
     rt.workspace = { statePath: '/fixture' }; rt.config = { enabledWorkers: ['tasks'] }; rt.backupWorkspaceId = 'workspace';
     const binding = { session_id: 'wx', workspace_id: 'workspace', state: 'active', enabled: true, generation: 'generation' };
     rt.weixin.register([binding]);

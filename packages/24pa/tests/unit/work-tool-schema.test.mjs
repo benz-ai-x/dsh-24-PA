@@ -61,7 +61,7 @@ describe('真实注册的 Worker 模型接口', () => {
     } finally { await ctx.fiber.dispose(); }
   });
   it('每个正式绑定动作都有模型 payload 契约，角色权限仍由 runtime 校验', () => {
-    const runtime = new PaRuntime({ skills: null, get: () => null }, { env: {}, workspacePath: '' });
+    const runtime = new PaRuntime({ skills: null, get: () => null }, { env: {}, stateDirectory: '/fixture/.pa24-state', workspacePath: '/fixture' });
     const bound = runtime.roles.list().flatMap(role => Object.keys(role.actions));
     expect([...new Set([...bound, 'digest_summarize'])].sort()).toEqual(Object.keys(minimal).sort());
     for (const [action, args] of Object.entries(minimal)) expect(validateJsonSchemaValue(registeredWork().parameters, { action, ...args }), action).toEqual([]);
