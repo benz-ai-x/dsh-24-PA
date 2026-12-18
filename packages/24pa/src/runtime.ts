@@ -24,6 +24,7 @@ import { consumedTurn, leadRequests, readHostSession, turnAnswers } from './host
 import { calendarProof, calendarReadCompletion, mayDeliverCalendar, reconcileCalendarReceipts } from './calendar-read-result.js';
 import { agentToolNames } from './local-tool-access.js';
 import { directChild } from './subagent-access.js';
+import { WorkerActions, weixinPlanWorkId } from './worker-actions.js';
 import { ToolAuthority, type ExtraTools } from './tool-authority.js';
 import { TaskPlanAccess, taskPlanFingerprint, itemReadAllowed } from './task-plan-access.js';
 import { MORNING_APPLICATION } from './skill-app-draft.js';
@@ -90,20 +91,12 @@ import { RunAdmission, type LaunchIntent, type LaunchOutcome, DEFAULT_START_AGAI
 import type { Pa24Events } from './host-events.js';
 import { DEFAULT_EVALUATION_TIMEOUT_MS, WorkRouter, type AdmissionVerdict, type SkillDispatch } from './work-router.js';
 import { dispatchBasis } from './dispatch-basis.js';
-import { todoCompletion, todoGrant, todoPending, todoReference, todoResult, todoScopeQuestion } from './todo-reference.js';
-import { bindTodoInstruction } from './todo-instruction.js';
-import type { TodoPage } from './todo-page.js';
-import { calendarGrant, calendarReference } from './calendar-reference.js';
-import { bindCalendarInstruction } from './calendar-instruction.js';
-import { isProjectMeetingWork, projectMeetingGrant, type ProjectMeetingGrant } from './project-meeting-worker.js';
+import { todoCompletion, todoReference, todoScopeQuestion } from './todo-reference.js';
 import { desktopRead } from './desktop-journal.js';
-import { desktopGrant, isDesktopWork } from './desktop-work.js';
-import { ChangedWork, currentWork, panelSourceActions, workActions } from './ontology-business.js';
+import { panelSourceActions } from './ontology-business.js';
 import { isPlanReadWork, planReadCompletion, planReadHold } from './accepted-plan-result.js';
-import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools, isPilotPolicy, knownTenant, pilotPolicy } from './ontology-worker.js';
-import { WorkAttach, pickItem, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
-import { WorkHandback } from './work-handback.js';
-import { authorizeWorkAction, type ActionVerdict } from './work-authorization.js';
+import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools, knownTenant, pilotPolicy } from './ontology-worker.js';
+import { pickItem, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
 import { IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
 import { acquireHostLock, type HostLock } from './lock.js';
 import { template, ConfigError, validateConfig, VOLC_TTS_VOICES, type PaConfig } from './config.js';
@@ -123,7 +116,6 @@ import { WecomChannels, wecomRepeatRule, type WecomDiagnostics } from './wecom-c
 import { DigestService } from './digest-service.js';
 import { WorkPlanning } from './work-planning.js';
 import { captureWorkOwnerInput, workOwnerInputPrompt, type WorkOwnerInput } from './work-owner-input.js';
-import { fixedPlanningWindow } from './work-planning-validation.js';
 import { ExternalOperations } from './external-operations.js';
 import { noteDerivedContent } from './note-derivation.js';
 import { OutboxDelivery, DeliveryHeld, checkDeliveryHold } from './outbox-delivery.js';
@@ -149,10 +141,9 @@ import { OperationReceipts } from './operation-receipts.js';
 import { SourcePanelReads, SourcePanelVerification } from './source-panel.js';
 import { effectiveSources, usesWecomCli, sourceConfigurationFingerprint, sourceScopeFingerprint, SourceError, SourcePreparationError } from './source-config.js';
 import { legacyContinuationEvidence, type LegacyEvidence } from './legacy-work-evidence.js';
-import { skillHash, readSkillFile } from './skill-package.js';
+import { skillHash } from './skill-package.js';
 import { FeishuChannels } from './feishu-channels.js';
 import { text, nowIso, isoDate, eventFingerprint, hash, platformMessageKey } from './util.js';
-import { localDay } from './calendar-time.js';
 
 import { RoleRegistry, bindBuiltinAction, roleGrant, workerRoleTools, WORKER_CONTRACTS, type BuiltinAction, type BuiltinWorkerId, type WorkerRoleDefinition,
   type WorkerActionHandler, type WorkerActionGuard, type RuntimeRole } from './roles.js';
@@ -270,12 +261,6 @@ function hasQueuedWorkerInput(history: DshSession): boolean {
   return [...queues.values()].some(length => length > 0);
 }
 
-// The plan-only compatibility path has one durable id per owner message.
-// Ordinary delegations (including those predating the pilot) use random UUIDs.
-const weixinPlanWorkId = (sessionId: string, eventId: string) =>
-  `pa24-work-reminders-${taskPlanFingerprint([sessionId, eventId])}`;
-const ordinaryWeixinReminder = /^pa24-work-reminders-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-
 export class PaRuntime {
   private readonly ctx: DshContext;
   readonly options: RuntimeOptions;
@@ -297,16 +282,15 @@ export class PaRuntime {
   /** The run admission for the ledger in use: how work the entry accepted is started (#350). */
   private admissionInstance: { repos: Repos; admission: RunAdmission } | null = null;
   /** Items found to have lost their authorization (#352): said in the log once for each. */
-  private readonly mandateMissing = new Set<string>();
   private readonly interpretRequirement: (system: string, input: string) => Promise<string>;
   /** The two tools the Lead has for new work (#349), over the entry's acceptance interface. */
   private readonly routingTools = new RoutingTools({
     interpretRequirement: (system, input) => this.interpretRequirement(system, input),
     entry: () => this.routingFor(), pilot: () => this.routerPilot, config: () => this.config, roleDefinition: id => this.roles.get(id),
     verdict: trigger => this.routingVerdict(trigger),
-    reference: trigger => this.quotedCalendar(trigger),
+    reference: trigger => this.workerActions.quotedCalendar(trigger),
     todoReference: async (trigger, instruction) => {
-      const ref = await todoReference(this.quotedContext(trigger), trigger, instruction.selector);
+      const ref = await todoReference(this.workerActions.quotedContext(trigger), trigger, instruction.selector);
       const question = todoScopeQuestion(instruction, ref);
       if (question) {
         await this.notifyEntry(`todo-scope:${trigger.id}`, question, trigger);
@@ -1138,7 +1122,7 @@ export class PaRuntime {
     });
     register('calendar', '日程编排', {
       calendar_sources: async () => this.sourceRegistry.list(),
-      accepted_item_evidence: (_args, item) => this.workerPlanEvidence(item),
+      accepted_item_evidence: (_args, item) => this.workerActions.workerPlanEvidence(item),
       ...this.planningActions,
       focus_update: (args, item) => this.planningResult(this.workPlanning.updateFocus(args, item)),
       daily_plan_confirm: (args, item) => this.planningResult(this.confirmPlanningObject(args, item)),
@@ -2129,7 +2113,7 @@ export class PaRuntime {
       const current = this.roles.get(item.role);
       if (!current?.available || !workerRoleTools(current).includes(name)) throw new Error('工具权限已变化。');
       const workspaceId = (await this.ontologyWorkspace()).workspaceId;
-      const mandate = await this.checkWorkOrigin(item, workspaceId);
+      const mandate = await this.workerActions.checkWorkOrigin(item, workspaceId);
       if (mandate && (item.mandate_state !== 'active' || mandate.execution.kind !== 'role' || !mandate.execution.tools.includes(name))) {
         throw new Error('交办授权已撤回或不包含该工具。');
       }
@@ -2889,7 +2873,7 @@ export class PaRuntime {
         canResumeDirect: async item => {
           if (!this.config?.enabledWorkers.includes(item.role) || !this.roles.get(item.role)?.available
             || item.execution_scope?.workspacePath !== this.workspace?.statePath || !await repos.workItems.ownsExecution(item)) return false;
-          await this.checkWorkOrigin(item, item.execution_scope!.workspaceId);
+          await this.workerActions.checkWorkOrigin(item, item.execution_scope!.workspaceId);
           await this.selectedWorkSkill(item);
           return directChild(this.ctx, item.parent_session_id, item.child_session_id!);
         },
@@ -4007,103 +3991,22 @@ export class PaRuntime {
       message: '已交回入口重新评估。不要再为这条补充执行动作；照常结束本次运行并答复主人。' };
   }
 
-  private quotedContext(trigger: TriggerEventRow) {
-    if (!this.repos || !this.db || trigger.workspace_id !== this.backupWorkspaceId) throw new ChangedWork();
-    // A previously accepted change still has to prove the original quote after opt-out.
-    // Read its evidence directly without reopening the path that admits new requests.
-    const deps = { db: this.db, repos: this.repos };
-    return { ...this.entryContext(trigger.workspace_id),
-      routing: { attach: new WorkAttach(deps), handback: new WorkHandback(deps) } };
-  }
+  readonly workerActions = new WorkerActions({
+    workspace: () => ({ id: this.backupWorkspaceId, db: this.db, config: this.config, cwd: this.workspace?.statePath,
+      localSessionId: this.localSessionId, accessSessionId: this.accessSessionId, repos: this.repos }),
+    roles: this.roles, lease: work => this.executions.run(work), planning: name => Object.hasOwn(this.planningActions, name),
+    planningArgs: (item, args) => this.digest.planningArgs(item, args), registry: this.sourceRegistry,
+    planAccess: this.taskPlanAccess, skills: () => this.skillRuns, workerRuns: () => this.workerRuns,
+    ontology: () => this.ontologyWorkspace(), entry: id => this.entryContext(id), remote: () => this.weixin,
+    resolve: id => this.ctx.sessionController.resolveAgent(id), role: agent => this.toolAuthority.roleFor(agent),
+    skillHandler: name => this.skillBusinessAction(name), canFinish: id => this.finishingBudgetStep(id),
+    readAccepted: item => this.readAcceptedEvidence(item),
+    onPending: async (key, text, trigger) => { await this.notifyEntry(key, text, trigger); void this.kickOutbox(); },
+    // Previously registered workspace role extensions still receive their original third argument.
+    dispatch: (handler, args, item, guard) => handler(args, item, this, guard),
+  });
 
-  private async quotedCalendar(trigger: TriggerEventRow) {
-    return calendarReference(this.quotedContext(trigger), trigger);
-  }
-
-  /** Roles and Skill contracts select an existing handler. Neither a panel argument nor
-   * a business object can choose the execution identity or its authorization. */
-  private async invokeWork(handler: WorkerActionHandler, item: WorkItemRow, sessionId: string,
-    request: Record<string, unknown>, params: Record<string, unknown>, finishing: boolean, meeting?: ProjectMeetingGrant) {
-    const action = String(request.action);
-    if ((isProjectMeetingWork(item.id) || isDesktopWork(item.id)) && !meeting) throw new ChangedWork();
-    if (this.dbRef.kind !== 'sqlite' || !Object.hasOwn(workActions, action)) return handler(params, item, this);
-    if (Object.keys(request).some(key => key.startsWith('_'))) throw new ChangedWork();
-    const { workspaceId, repos } = await this.ontologyWorkspace();
-    const role = workActions[action as keyof typeof workActions].role;
-    const mandate = item.mandate_id ? (await repos.workMandates.forWork(item.id))?.snapshot : null;
-    const grant = mandate?.capabilities.find(row => row.kind === 'pa24' && row.name === action);
-    // A pilot grant authorizes one effect. A retry with different parameters
-    // must meet the existing operation, including after a missing reply.
-    const exact = mandate && isPilotPolicy(mandate.policyVersion) && grant?.effect === 'write';
-    const trigger = exact ? await repos.triggerEvents.get(mandate.ownerEvidence.triggerIds[0]!) : null;
-    if (exact && !trigger) throw new ChangedWork();
-    const calendar = exact && trigger && role === 'calendar' ? calendarGrant(mandate, action, trigger) : undefined;
-    const todo = exact && trigger && role === 'tasks' ? todoGrant(mandate, action, trigger, effectiveSources(this.config!)) : undefined;
-    const fixed = calendar ?? todo;
-    const reference = fixed?.reference;
-    const bound = calendar ? bindCalendarInstruction(calendar.instruction, params, calendar.reference?.eventId)
-      : todo ? bindTodoInstruction(todo.instruction, todo.sourceId, params, todo.reference) : params;
-    if (reference) bound._sourceTarget = reference.sourceTarget;
-    const check = async () => {
-      const live = await this.ontologyWorkspace(), config = this.config!;
-      if (live.workspaceId !== workspaceId || live.repos !== repos || !config.enabledWorkers.includes(role)
-        || this.roles.get(role)?.actions[action] !== handler) throw new ChangedWork();
-      const current = await currentWork(repos, workspaceId, item, sessionId, action, finishing);
-      if (current.execution_mode === 'skill') {
-        if (!config.enabledWorkers.includes('skill') || this.skillBusinessAction(action) !== handler) throw new ChangedWork();
-      } else if (current.role !== role) throw new ChangedWork();
-      const now = await this.checkWorkOrigin(current, workspaceId);
-      if (mandate && !isDeepStrictEqual(now, mandate)) throw new ChangedWork();
-      if (fixed && trigger) {
-        if (fixed.instruction.timeZone !== config.timeZone || !isDeepStrictEqual(trigger, await repos.triggerEvents.get(trigger.id))
-          || (calendar?.reference && !isDeepStrictEqual(calendar.reference, await this.quotedCalendar(trigger)))
-          || (todo?.reference && !isDeepStrictEqual(todo.reference,
-            await todoReference(this.quotedContext(trigger), trigger, todo.instruction.selector)))) throw new ChangedWork();
-      }
-      const verdict = await this.authorizedWorkAction(current, action, request);
-      if (!verdict.allowed || !isDeepStrictEqual(verdict.meeting, meeting)
-        || (meeting && !isDeepStrictEqual(verdict.args, params))
-        || !isDeepStrictEqual(verdict.args._authorization, params._authorization)
-        || (current.mandate_id && verdict.args.sourceId !== params.sourceId)) throw new ChangedWork();
-    };
-    const report = item.role === 'tasks' && isPilotPolicy(mandate?.policyVersion);
-    return actOnObject({ workspaceId, role, check, run: async (_, args) => {
-      if (todo && !todo.reference) {
-        args._sourceTarget = await this.sourceRegistry.bind('todo', { sourceId: todo.sourceId }, 'create');
-      }
-      const captureTodos = report && action === 'task_list'
-        ? async (page: TodoPage) => {
-          await check();
-          if (mandate?.capabilities.some(g => g.effect === 'write')) return;
-          if (!await repos.workItems.stageTodoResult(item, todoResult(item, { page }))) throw new ChangedWork();
-        } : undefined;
-      const result = await handler(args, item, this, {
-        check, operationId: meeting?.operationId ?? fixed?.operationId,
-        expectedVersion: meeting?.expectedVersion ?? reference?.version, previousOperationId: meeting?.previousOperationId ?? reference?.operationId,
-        defaultDuration: calendar?.instruction.defaultDuration, captureTodos,
-      }).catch(async error => {
-        // An unknown tool outcome blocks the run before there is a final turn to deliver.
-        // Give the original sender a durable notice without marking the work complete.
-        if (todo && trigger) {
-          const op = await repos.operations.get(todo.operationId);
-          const pending = op?.work_item_id === item.id && op.status === 'unknown';
-          if (pending || error instanceof SourcePreparationError) {
-            const message = pending ? todoPending(op) : '未提交待办变更。原件、权限或变更条件无法核实，请重新查询后引用最新结果。';
-            await this.notifyEntry(`todo-check:${todo.operationId}`, message, trigger);
-            void this.kickOutbox();
-          }
-        }
-        throw error;
-      });
-      if (report && todo) {
-        const operation = await repos.operations.get(todo.operationId);
-        const verification = result && typeof result === 'object' && 'verification' in result ? result.verification : null;
-        if (!operation || operation.work_item_id !== item.id
-          || !await repos.workItems.stageTodoResult(item, todoResult(item, { operation, verification }))) throw new ChangedWork();
-      }
-      return result;
-    } }, action, { kind: 'work', id: item.id, version: item.revision, workspaceId }, bound);
-  }
+  work(input: Record<string, unknown>, agent: DshAgent): Promise<unknown> { return this.workerActions.run(input, agent); }
 
   private entryContext(workspaceId: string) {
     const config = this.config!;
@@ -4112,163 +4015,10 @@ export class PaRuntime {
       requireTenant: this.routerPilot, entryId: this.accessSessionId ?? '', appId: this.secretEnv()[config.appIdEnv] ?? '' };
   }
 
-  private async checkWorkOrigin(item: WorkItemRow, workspaceId: string) {
-    if (item.decision_id || item.mandate_id) {
-      try { return (await assertRoutedEntry(this.entryContext(workspaceId), item)).mandate; }
-      catch { throw new ChangedWork(); }
-    } else if (item.origin === 'weixin') {
-      const binding = await this.weixin.assertActive(item.parent_session_id);
-      if (!item.delivery_target || binding.workspace_id !== workspaceId || !sameWeixinIdentity(weixinIdentity(binding), item.delivery_target)) throw new ChangedWork();
-    } else if (item.origin === 'feishu') {
-      if (item.parent_session_id !== this.accessSessionId || item.delivery !== `feishu:${this.config?.ownerOpenId}`) throw new ChangedWork();
-    } else if (item.delivery !== `local:${item.parent_session_id}`) throw new ChangedWork();
-  }
-
-  async work(args: Record<string, unknown>, agent: DshAgent): Promise<unknown> {
-    return this.executions.run(async () => {
-      // A Worker's session is looked up in the durable ledger, for the live
-      // status instead of a cached snapshot: it is the work item's own id, or
-      // — for work started again on another session (#346) — the session the
-      // item names.
-      if (!this.repos) throw new Error('业务账本未就绪。');
-      const ownedRun = await this.repos.skillRuns.bySession(agent.id);
-      const run = ownedRun?.session_id === agent.id ? ownedRun : null;
-      if (run && args.action === 'skill_wait' && (run.status === 'running' || (run.status === 'waiting' && await this.finishingBudgetStep(run.id)))) return this.skillRuns.waitForInput(run, args.reason);
-      const item = run ? await this.repos.workItems.get(run.work_item_id) : await this.repos.workItems.byWorkerSession(agent.id);
-      const budgetWaiting = item?.status === 'waiting_input' && await this.finishingBudgetStep(run?.id ?? item.active_worker_run_id);
-      if (!item || (item.status !== 'running' && !budgetWaiting) || (run && (run.mode !== 'business' || (run.status !== 'running' && !(run.status === 'waiting' && budgetWaiting)) || item.child_session_id !== agent.id))) {
-        throw new Error('此会话不是运行中的 Worker，或事项已停止。');
-      }
-      try {
-        if (this.dbRef.kind === 'sqlite' && ['minutes_adopt_actions', 'note_adopt_actions'].includes(String(args.action))) {
-          return { status: 'rejected', businessExecuted: false, reason: '请在电脑端资料中单独确认当前版本的一项行动和办理位置。' };
-        }
-        if (run) {
-          const action = String(args.action ?? '');
-          if (action === 'skill_resource') {
-            const path = String(args.resourcePath ?? '');
-            const bytes = readSkillFile(run.snapshot.package, path);
-            if (bytes.length > 65536 || bytes.includes(0)) throw new Error('后台静态资源读取只支持不超过 64 KiB 的文本文件。');
-            return { path, versionId: run.version_id, content: new TextDecoder('utf-8', { fatal: true }).decode(bytes) };
-          }
-          if (action === 'skill_run') return { skill: run.snapshot.definition.name, content: run.snapshot.definition.content, parameters: run.snapshot.parameters };
-          if (!run.snapshot.contract?.actions?.includes(action)) throw new Error('此业务动作不在本次 Skill 的明确操作范围内。');
-          // The contract is the run's; the authorization underneath it is the owner's, read again as it stands now
-          // (#352), and fixed to the item (#350): withdrawn allows nothing, one gone missing is damaged data, and
-          // what may run goes on as the item is allowed to ask for it. The run's own plan authorization follows.
-          const standing = await this.authorizedWorkAction(item, action, args);
-          if (!standing.allowed) return await this.refusedWorkAction(item, action, standing);
-          return await capturePlanReads(this.repos!, this.taskPlanAccess, run, async () => {
-            let authorized = run.snapshot.plan ? await this.taskPlanAccess.action(run.snapshot.plan.authorization, action, standing.args) : standing.args;
-            if (run.snapshot.plan && Object.hasOwn(this.planningActions, action)) {
-              const timeZone = run.snapshot.plan.configuration.timeZone;
-              const date = localDay(run.snapshot.plan.triggeredAt, timeZone).date;
-              authorized = fixedPlanningWindow(authorized, date, timeZone);
-            }
-            return this.invokeWork(this.skillBusinessAction(action), item, agent.id, args, authorized, !!budgetWaiting);
-          });
-        }
-        const role = this.roles.get(item.role);
-        const action = String(args.action ?? '');
-        const handler = role && Object.hasOwn(role.actions, action) ? role.actions[action] : undefined;
-        // No handler has run: report a correctable business rejection without
-        // turning it into an ambiguous host/tool failure after dispatch.
-        if (!handler) return { status: 'rejected', businessExecuted: false, action,
-          reason: `此 Worker 不支持这项操作（${item.role}/${action}），未执行业务动作；请使用当前职责允许的动作。`,
-          allowedActions: Object.keys(role?.actions ?? {}) };
-        // #350: an item the entry accepted may run a business action only as its own authorization allows, and only
-        // on the source it fixed. Decided here, before any handler: what is refused reaches no platform, and is on
-        // record. What may run goes to the handler as the item is allowed to ask for it.
-        const verdict = await this.authorizedWorkAction(item, action, args);
-        if (!verdict.allowed) return await this.refusedWorkAction(item, action, verdict);
-        const allowed = verdict.args;
-        if (['focus_update', 'daily_plan_confirm', 'daily_plan_save', 'daily_review_save', 'digest_enable', 'digest_control'].includes(action)) await this.workerRuns.observe(agent.session, true);
-        const bounded = Object.hasOwn(this.planningActions, action) ? await this.digest.planningArgs(item, allowed) : allowed;
-        return await this.invokeWork(handler, item, agent.id, args, bounded, !!budgetWaiting, verdict.meeting);
-      } catch (error) {
-        const refusal = error instanceof SourcePreparationError ? error.cause : error;
-        if (refusal instanceof ChangedWork) return this.refusedWorkAction(item, String(args.action), {
-          allowed: false, code: 'not_granted', reason: refusal.message, target: null, grant: null, allowedActions: [],
-        });
-        if (!(error instanceof SourcePreparationError)) throw error;
-        const reason = `本次尚未提交平台写入，需补充或修复后继续：${error.message}`.slice(0, 2000);
-        const waiting = run ? await this.skillRuns.waitForInput(run, reason) : await this.workerRuns.wait(agent, reason);
-        return { ...(waiting as Record<string, unknown>), businessExecuted: false, reason, requested: args };
-      }
-    });
-  }
-
   private async readAcceptedEvidence(item: WorkItemRow) {
     const { workspaceId } = await this.ontologyWorkspace();
     if (!this.routerEntry || !this.accessSessionId) throw new Error('工作区尚未就绪。');
     return acceptedEvidence({ ...this.entryContext(workspaceId), read: ref => this.ontologyRead(ref) }, item);
-  }
-
-  /** No platform calls. Keep revalidation and the historical read on a single SQLite snapshot. */
-  private async workerPlanEvidence(item: WorkItemRow) {
-    return this.dbRef.withTransaction(async () => {
-      const current = await this.repos!.workItems.get(item.id);
-      if (current?.status === 'running' && current.active_worker_run_id === item.active_worker_run_id) {
-        try { return await this.readAcceptedEvidence(current); }
-        catch { /* Missing or stale evidence cannot grant access to a different revision. */ }
-      }
-      return this.refusedWorkAction(item, 'accepted_item_evidence', { allowed: false, code: 'not_granted',
-        reason: '原授权、入口、来源或采纳项依据已变化，不能读取，请重新核对。', target: null, grant: null, allowedActions: [] });
-    });
-  }
-
-  /** A business action the item's authorization did not allow (#350, #352): put on record and answered as
-   * something the run can act on. No handler ran and nothing reached a platform. Authorization gone missing is
-   * also said in the log, once for an item: that is damaged data, not a decision anyone made. */
-  private async refusedWorkAction(item: WorkItemRow, action: string, verdict: Extract<ActionVerdict, { allowed: false }>): Promise<Record<string, unknown>> {
-    await this.repos!.actionRefusals.record({ work_item_id: item.id, mandate_id: item.mandate_id ?? null, action,
-      requested_domain: verdict.target?.domain ?? null, requested_source_id: verdict.target?.sourceId ?? null,
-      granted: verdict.grant, code: verdict.code, reason: verdict.reason });
-    if (verdict.code === 'no_mandate' && !this.mandateMissing.has(item.id)) {
-      this.mandateMissing.add(item.id);
-      console.warn(`[pa24] 数据异常：交办「${item.title}」（${item.id}）经分派接纳，却找不到授权快照；它的业务动作一律拒绝。`);
-    }
-    return { status: 'rejected', businessExecuted: false, action, reason: verdict.reason, allowedActions: verdict.allowedActions };
-  }
-
-  /** Whether a work item's business action may run, as the item's own authorization allows (#350), as that
-   * authorization stands now (#350 fixed it, #352 reads its state): withdrawn allows nothing, and missing is
-   * damaged data. Only an authorization fixed to the item is read otherwise; an item without one — delegated
-   * directly, or by the compatible tool — is left to the action's own checks, as before. */
-  private async authorizedWorkAction(item: WorkItemRow, action: string, args: Record<string, unknown>):
-    Promise<ActionVerdict & { meeting?: ProjectMeetingGrant }> {
-    if (isProjectMeetingWork(item.id) || isDesktopWork(item.id)) {
-      if (this.dbRef.kind !== 'sqlite' || !this.localSessionId || item.parent_session_id !== this.localSessionId) throw new ChangedWork();
-      const parent = await this.ctx.sessionController.resolveAgent(this.localSessionId);
-      if ('error' in parent || parent.agent.id !== this.localSessionId || this.toolAuthority.roleFor(parent.agent) !== 'local-robot') throw new ChangedWork();
-      const context = { ...await this.ontologyWorkspace(), sessionId: parent.agent.id,
-        timeZone: this.config!.timeZone, registry: this.sourceRegistry };
-      if (isDesktopWork(item.id)) {
-        if (parent.agent.session.header.parentSession || parent.agent.session.header.cwd !== this.workspace?.statePath
-          || !this.config?.enabledWorkers.includes(item.role)) throw new ChangedWork();
-        return desktopGrant({ ...context, db: this.dbRef }, item, args);
-      }
-      return projectMeetingGrant(context, item, args);
-    }
-    if (item.origin === 'weixin' && item.role === 'reminders' && !ordinaryWeixinReminder.test(item.id)) {
-      const source = item.owner_input;
-      if (source?.kind !== 'weixin' || !source.sourceId || item.id !== weixinPlanWorkId(item.parent_session_id, source.sourceId))
-        return { allowed: false, code: 'not_granted', reason: '微信计划交办的原消息与编号不符，请核对原交办。', target: null, grant: null, allowedActions: [] };
-      const allowedActions = ['digest_list', 'digest_control', 'digest_enable'];
-      if (!allowedActions.includes(action)) return { allowed: false, code: 'not_granted',
-        reason: '微信常用计划只开放查询、预览和本人确认。', target: null, grant: null, allowedActions };
-    }
-    const mandate = item.mandate_id ? await this.repos!.workMandates.forWork(item.id) : null;
-    if (mandate && isPilotPolicy(mandate.policy_version) && !Object.hasOwn(workActions, action) && item.mandate_state !== 'revoked') {
-      const { workspaceId } = await this.ontologyWorkspace();
-      await this.checkWorkOrigin(item, workspaceId);
-    }
-    const registrations = mandate?.snapshot.access === 'item' && mandate.snapshot.capabilities.some(grant => grant.targets?.length)
-      ? await this.repos!.sources.list() : [];
-    return authorizeWorkAction({ action, args, registrations, owner: item.owner_input ?? null, sources: effectiveSources(this.config!), recipient: this.config?.ownerOpenId ?? null,
-      decisionId: item.decision_id, mandateState: item.mandate_state,
-      mandate: mandate ? { id: mandate.id, decisionId: mandate.decision_id, capabilities: mandate.snapshot.capabilities, ownerEvidence: mandate.snapshot.ownerEvidence,
-        ...(mandate.snapshot.access ? { access: mandate.snapshot.access } : {}) } : null });
   }
 
   async memorySnapshot(input: Record<string, unknown> = {}, history = false) {

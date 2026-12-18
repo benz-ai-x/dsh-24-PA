@@ -196,7 +196,7 @@ export function apply(ctx: DshContext) {
     'Worker 按本人明确委托执行业务动作（按角色可用：memo_save/memo_find、task_*、calendar_*、meeting_schedule、reminder_*、note_submit）。动作是否可用由运行时按角色绑定校验，未绑定会被拒绝。',
     workToolProperties,
     ['action'],
-    (args, exec) => runtime.work(args, exec.agent!),
+    (args, exec) => runtime.workerActions.run(args, exec.agent!),
   );
 
   register(
