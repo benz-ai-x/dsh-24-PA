@@ -54,6 +54,12 @@ export class WorkerRuns {
     });
   }
   dispose(): void { this.clock.dispose(); this.revived.clear(); }
+
+  async finishingBudgetStep(runId?: string | null): Promise<boolean> {
+    const control = runId ? await this.deps.context()?.repos.runControls.get(runId) : null;
+    return !!control && control.state.blocks.some(block => block.kind === 'budget') && canFinishDispatchedStep(control.state);
+  }
+
   private async recordResult(owned: NonNullable<Awaited<ReturnType<WorkerRuns['owned']>>>, call: RunToolCall, result: RunToolResult, runId: string, key: string, status = resultStatus(call, result)): Promise<void> {
     if (status === 'unknown') { this.blocked.add(runId); this.clock.disarm(runId); }
     const proof = this.callKeys.get(call)?.calendar;

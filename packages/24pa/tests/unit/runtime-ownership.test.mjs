@@ -61,7 +61,7 @@ describe('公开 runtime 执行归属与恢复', () => {
   it('无显式目录冷启动发现上次工作区；手工绑定立即启动纯 queued 队列', async () => {
     const f = await setup(); await f.rt.repos.workItems.insert({ ...row('queued', 'queued'), parent_session_id: await f.rt.openLocalSession() }); await f.rt.stop();
     const fresh = f.make(); await fresh.start(); expect(fresh.workspace.statePath).toBe(f.a); expect((await fresh.repos.workItems.get('queued')).status).toBe('running');
-    await fresh.control({ action: 'stop', workId: 'queued' }, f.agents.get(await fresh.openLocalSession())); await fresh.stop();
+    await fresh.workControls.tool({ action: 'stop', workId: 'queued' }, f.agents.get(await fresh.openLocalSession())); await fresh.stop();
     const manual = f.make(); await manual.bind(f.a); await manual.repos.workItems.insert({ ...row('later', 'queued'), parent_session_id: await manual.openLocalSession() }); await manual.stop();
     const last = f.make(); await last.bind(f.a); expect((await last.repos.workItems.get('later')).status).toBe('running');
   });

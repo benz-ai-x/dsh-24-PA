@@ -1,4 +1,4 @@
-import { visibleSources, visibleTarget } from './ontology-sources.js';
+import { visibleTarget } from './ontology-sources.js';
 import { canReadPlanningWork, canReadPlanningObservation, completePlanningObservation } from './planning-work-access.js';
 import { assessOutcome, confirmsDelivery } from './work-planning-evidence.js';
 import type { Repos } from './repo.js';
@@ -22,7 +22,7 @@ function withGaps<T>(row: T, item: WorkPlanItem) {
 }
 
 async function planningReader(repos: Repos<'sources' | 'workItems'>, registry: SourceRegistry, targets?: SourceTarget[]) {
-  const [sources, visible] = await Promise.all([repos.sources.list(), visibleSources(registry)]);
+  const [sources, visible] = await Promise.all([repos.sources.list(), registry.visible()]);
   const current = targets ? targets.flatMap(target => {
     const source = visibleTarget(visible, target);
     return source && registry.isOriginalConnection(target) ? [source] : [];

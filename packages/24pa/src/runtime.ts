@@ -1,7 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { WorkspaceStorage } from './workspace-storage.js';
 import { WorkspaceSources } from './workspace-sources.js';
-import { visibleSources } from './ontology-sources.js';
 import { planRunView, skillRunListView } from './plan-occurrence-evidence.js';
 import { MaterialActions, memoAcknowledged } from './material-actions.js';
 import { MinutesActions } from './minutes-actions.js';
@@ -13,7 +12,6 @@ import { OwnerWorkspace } from './owner-workspace.js';
 import { noteRequest, registerNoteAction, candidateRegistration, candidateCreation, isCandidateOperation, candidateDestination, type CandidateSources } from './candidate-target.js';
 import { hiddenPlanningItems, visibleMorningProgress, visiblePlanning } from './planning-projection.js';
 import { actOnObject, checkLedger, ontologyCatalog, panelSourceOperation, readWorkspaceObject } from './ontology.js';
-import { canFinishDispatchedStep } from './run-control.js';
 import { UNSETTLED_WORK_STATUSES } from './repo/work.js';
 import { WorkspaceExecution } from './workspace-execution.js';
 import { consumedTurn, leadRequests, readHostSession, turnAnswers } from './host-turn.js';
@@ -39,7 +37,6 @@ import { randomUUID } from 'node:crypto';
 import { WorkspaceMaintenance } from './maintenance.js';
 import { ConnectionHealth } from './connection-health.js';
 import { ConnectionTests } from './connection-tests.js';
-import { redactDiagnostic } from './diagnostic-redaction.js';
 import type { HealthIdentity, HealthIdentityRow } from './repo/health.js';
 
 /** Whether a configuration switches the Feishu channel on: sources are verified and used in Feishu mode only. */
@@ -71,7 +68,6 @@ import { jsonFingerprint } from './util.js';
 import { WorkControls } from './work-controls.js';
 import { WorkItemLifecycle } from './work-item-lifecycle.js';
 import { WorkCompletionHistory, dispatchedResult, readLaunchEvidence, untouchedWorkerSession } from './work-completion.js';
-import { enqueueOutbox } from './repo/outbox.js';
 import { createRepos, type Repos, type WorkItemRow, type CalendarEventRow, type NewOutbox, type TriggerEventRow } from './repo.js';
 import { RoutingEntry, leadRequestId } from './routing-entry.js';
 import { RoutingTools, type DelegationArgs, type RouteDecisionInput, type RouteItemInput, type RouteRevokeInput } from './routing-tools.js';
@@ -491,7 +487,7 @@ export class PaRuntime {
     repo: () => this.repos!.health, outbox: () => this.repos!.outbox, config: () => this.config!, version: () => this.connectionVersion(), registry: this.workspaceSources.registry,
     feishu: () => this.connectionDiagnostics.probeFeishu(), wecom: () => this.wecomChannels.wecomCheck(), local: scope => this.maintenanceHealth.checkLocal(scope),
     notify: (key, body) => this.ownerNotification(key, body), silentUntil: () => this.silencePolicy.silentUntil(), gate: this.gate,
-    sanitize: value => this.sanitizeDiagnostic(value),
+    secretValues: () => [this.secretValue('feishuAppSecret'), this.secretValue('pgDsn'), this.secretValue('volcTtsKey')],
   });
   readonly installationStatus = new InstallationStatus({
     host: () => this.ctx, read: work => this.executions.read(work),
@@ -763,10 +759,9 @@ export class PaRuntime {
       lease: work => this.executions.run(work), control: work => this.executions.control(work), detached: work => this.executions.detached(work),
       diagnostic: (id, phase, error) => this.runHistory.capture(id, phase, error),
       // Only work the isolated entry accepted has an owner waiting for a Skill run's result (#350).
-      resultDelivery: async (run, status, text, tx) => {
+      resultDelivery: async (run, status, text) => {
         const item = await this.repos!.workItems.get(run.work_item_id);
-        const message = item && dispatchedResult(item, { failed: status !== 'completed', output: text, key: `workitem:${item.id}:result:run:${run.id}` });
-        if (message) for (const row of Array.isArray(message) ? message : [message]) await enqueueOutbox(tx, row);
+        return item && dispatchedResult(item, { failed: status !== 'completed', output: text, key: `workitem:${item.id}:result:run:${run.id}` });
       },
     });
     const planContext = () => this.workspace && this.workspaceBinding && this.repos && this.config && this.accessSessionId
@@ -854,7 +849,7 @@ export class PaRuntime {
       // the row's own pre-send check resolves the live identity.
       fallbackTarget: async () => this.config?.ownerOpenId ?? null });
     this.runHistory = new RunHistory({ context: planContext, skills: this.skillRuns, receipts: this.operationReceipts, readBoundary: async () => {
-        const [visible, hiddenMaterials] = await Promise.all([visibleSources(this.workspaceSources.registry),
+        const [visible, hiddenMaterials] = await Promise.all([this.workspaceSources.registry.visible(),
           this.dbRef.kind === 'sqlite' ? this.repos?.notes.hiddenMaterials(source => this.mayReadMaterial(source)) : undefined]);
         return { visible, hiddenMaterials };
       },
@@ -3037,11 +3032,6 @@ export class PaRuntime {
     stopSkill: (runId, workspaceBinding) => this.skillRuns.stop({ runId, workspaceBinding }),
   });
 
-  private async finishingBudgetStep(runId?: string | null): Promise<boolean> {
-    const control = runId ? await this.repos?.runControls.get(runId) : null;
-    return !!control && control.state.blocks.some(block => block.kind === 'budget') && canFinishDispatchedStep(control.state);
-  }
-
   async runControl(args: Record<string, unknown>, agent: DshAgent): Promise<unknown> {
     return this.executions.run(async () => {
       const run = await this.repos?.skillRuns.bySession(agent.id);
@@ -3049,7 +3039,7 @@ export class PaRuntime {
       if (!run && args.action === 'wait') return this.workerRuns.wait(agent, args.reason, args.kind);
       // A run handing a message back is not a business action of the item: it is the run's own, whoever may do what.
       if (!run && args.action === 'handback') return RoutingEntry.handbackHeld(this.routingFor(), await this.workerRuns.holding(agent), args);
-      if (!run || run.session_id !== agent.id || (run.status !== 'running' && !(run.status === 'waiting' && await this.finishingBudgetStep(run.id))) || args.action !== 'wait') throw new Error('此操作只用于当前受管 Skill 运行等待主人补充。');
+      if (!run || run.session_id !== agent.id || (run.status !== 'running' && !(run.status === 'waiting' && await this.workerRuns.finishingBudgetStep(run.id))) || args.action !== 'wait') throw new Error('此操作只用于当前受管 Skill 运行等待主人补充。');
       return this.skillRuns.waitForInput(run, args.reason);
     });
   }
@@ -3062,7 +3052,7 @@ export class PaRuntime {
     planAccess: this.taskPlanAccess, skills: () => this.skillRuns, workerRuns: () => this.workerRuns,
     ontology: () => this.ontologyWorkspace(), entry: id => this.entryContext(id), remote: () => this.weixin,
     resolve: id => this.ctx.sessionController.resolveAgent(id), role: agent => this.toolAuthority.roleFor(agent),
-    skillHandler: name => this.skillBusinessAction(name), canFinish: id => this.finishingBudgetStep(id),
+    skillHandler: name => this.skillBusinessAction(name), canFinish: id => this.workerRuns.finishingBudgetStep(id),
     readAccepted: item => this.readAcceptedEvidence(item),
     onPending: async (key, text, trigger) => { await this.notifyEntry(key, text, trigger); void this.kickOutbox(); },
     // Previously registered workspace role extensions still receive their original third argument.
@@ -4056,7 +4046,7 @@ export class PaRuntime {
   private connectionVersion(): string { return this.connectionDiagnostics.version(); }
 
   sanitizeDiagnostic<T>(value: T): T {
-    return redactDiagnostic(value, ['feishuAppSecret', 'pgDsn', 'volcTtsKey'].map(key => this.secretValue(key as SecretKey)));
+    return this.connectionHealth.sanitize(value);
   }
 
   private async recordConnectionEvidence(scope: string, message: string, detail: unknown): Promise<void> {

@@ -2,6 +2,7 @@ import type { planRunView, skillRunListView } from './plan-occurrence-evidence.j
 import type { ModelBudgets } from './model-budgets.js';
 import type { DshAgent, DshContext, DshSession, ContentBlock } from './host.js';
 import type { PaQueryer } from './db.js';
+import type { NewOutbox } from './repo/outbox.js';
 import type { Repos, SkillRunRow, SkillRunSnapshot, SkillRunReview, SkillEntryRow } from './repo.js';
 import type { SkillPackages } from './skill-packages.js';
 import type { SkillManagement } from './skill-management.js';
@@ -44,7 +45,7 @@ interface SkillRunsDeps {
   checkBusiness(name: string, actions: string[]): void;
   startBusiness(run: SkillRunRow, content: ContentBlock[]): Promise<string | void>;
   /** Queues, in the transaction that ends the run, what the owner is told of it (#350). */
-  resultDelivery?(run: SkillRunRow, status: 'completed' | 'failed' | 'stopped', text: string, tx: PaQueryer): Promise<void>;
+  resultDelivery?(run: SkillRunRow, status: 'completed' | 'failed' | 'stopped', text: string, tx: PaQueryer): Promise<NewOutbox | NewOutbox[] | null | void>;
   template(def: SkillDefinitionLike, parameters: Record<string, unknown>, run?: SkillRunRow): Promise<string>;
   checkTemplate(def: SkillDefinitionLike): void;
   lease<T>(work: () => Promise<T>): Promise<T>;
@@ -896,7 +897,7 @@ export class SkillRuns {
     // What the owner is told is the entry's business (#350): the run hands over how it ended — its reply and,
     // where it did not complete, why — in the transaction that ends it.
     const text = status === 'completed' ? output : [output, reason].filter(Boolean).join('\n');
-    const settled = await repo.transition(run.id, status, reason, output, observedRequests, async tx => { await this.deps.resultDelivery?.(run, status, text, tx); });
+    const settled = await repo.transition(run.id, status, reason, output, observedRequests, async tx => this.deps.resultDelivery?.(run, status, text, tx));
     if (settled?.status !== status) return;
     const state = this.active.get(run.id); if (state) state.allowed = false;
     this.clock.disarm(run.id);

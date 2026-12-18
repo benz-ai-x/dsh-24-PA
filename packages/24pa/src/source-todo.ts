@@ -5,7 +5,6 @@ import type { TaskRow, ActionOperationRow } from './repo.js';
 import { activeTodoPerson } from './source-todo-reader.js';
 import { buildTodoPage, type TodoPage } from './todo-page.js';
 import { projectObservation, readableProjectTarget } from './project-tasks.js';
-import { visibleSources } from './ontology-sources.js';
 import { localDay } from './calendar-time.js';
 import { isDeepStrictEqual } from 'node:util';
 import { capturingBusinessReads, mayReadBusinessSource, recordBusinessSource, sameBusinessSource, unverifiedBusinessRead } from './business-read-scope.js';
@@ -122,7 +121,7 @@ export class SourceTodo {
       const ref = localRefs.get(task.id);
       return ref?.target ? [[ref.objectId, { task, target: ref.target }] as const] : [];
     })) : null;
-    const readable = project && !refresh ? await visibleSources(this.deps.registry) : [];
+    const readable = project && !refresh ? await this.deps.registry.visible() : [];
     const objects = new Map<string, { row: SourceMembershipRow; locations: any[]; match: boolean; stale: boolean }>();
     const sources = [];
     const collectReads = !!(capture || capturingBusinessReads() || project && refresh);
@@ -168,7 +167,7 @@ export class SourceTodo {
         reason: !source.enabled ? '来源已停用，本次不读取或计入待办' : failure ?? observation?.reason ?? (status === 'canceled' ? '原生列表不提供完整已删除待办范围，不能报告已删除总数' : unknownRoles ? `${unknownRoles} 项待办的所选角色尚未核实，可能遗漏匹配结果` : stored?.evidence?.state === 'failed' ? stored.evidence.message : state === 'unverified' ? '尚未核验此来源' : null) });
     }
     if (project && objects.size) {
-      const current = await visibleSources(this.deps.registry);
+      const current = await this.deps.registry.visible();
       for (const [objectId, { locations }] of objects) {
         const original = project.get(objectId)!;
         const source = readableProjectTarget(this.deps.registry, original.target, current);

@@ -3,30 +3,17 @@ import { absoluteInstant } from './calendar-time.js';
 import { frozenTarget } from './source-write-proof.js';
 import type { SkillRunRow } from './repo/skill-run.js';
 import type { ActionOperationRow } from './repo/work.js';
-import { sourceObjectId, sourceIdentityKey, sourceScopeFingerprint } from './source-config.js';
+import { sourceObjectId } from './source-config.js';
 import type { SourceRegistry, SourceTarget } from './source-registry.js';
 
-// Reuse the registry's local check of connection and credential identity. Calling check()/bind()
-// here would turn a historical read into an implicit platform request.
-export async function visibleSources(registry: SourceRegistry) {
-  const { entries } = await registry.list();
-  return entries.flatMap(row => {
-    const proof = row.evidence;
-    if (!row.enabled || !row.revision || proof?.state !== 'verified' || proof.capabilities.read !== 'allowed' || !proof.identity
-      || !proof.resource?.id || proof.resource.kind !== row.resourceKind || proof.resource.id === 'primary'
-      || (row.resourceId !== 'primary' && row.resourceId !== proof.resource.id)) return [];
-    return [{ ...row, revision: row.revision, resource: proof.resource, identityKey: sourceIdentityKey(proof.identity), checkedAt: proof.checkedAt, scopeHash: sourceScopeFingerprint(row) }];
-  });
-}
-
-export function visibleTarget(sources: Awaited<ReturnType<typeof visibleSources>>, target: SourceTarget) {
+export function visibleTarget(sources: Awaited<ReturnType<SourceRegistry['visible']>>, target: SourceTarget) {
   return sources.find(row => row.id === target.sourceId && row.domain === target.domain && row.platform === target.platform
     && row.identityKey === target.identityKey && row.revision === target.registrationRevision && row.scopeHash === target.scopeHash
     && row.resource.kind === target.resource?.kind && row.resource.id === target.resource.id);
 }
 
 export async function assertSourceRead(registry: SourceRegistry, target: SourceTarget) {
-  if (!visibleTarget(await visibleSources(registry), target)) throw new Error('原来源的连接或读取权限已改变，请核验后再查。');
+  if (!visibleTarget(await registry.visible(), target)) throw new Error('原来源的连接或读取权限已改变，请核验后再查。');
 }
 
 /** Only the recorded business reads, not the plan's allowed write destinations.
@@ -34,7 +21,7 @@ export async function assertSourceRead(registry: SourceRegistry, target: SourceT
 export async function planReadSummary(registry: SourceRegistry | undefined, run: SkillRunRow) {
   const scope = run.read_scope, inherited = !!run.snapshot.continuation;
   if (!registry || scope?.version !== 1 || !Array.isArray(scope.targets)) return { sources: [], complete: false, inherited };
-  const visible = scope.targets.length ? await visibleSources(registry) : [];
+  const visible = scope.targets.length ? await registry.visible() : [];
   const sources = scope.targets.flatMap(target => {
     const row = target && visibleTarget(visible, target);
     return row && registry.isOriginalConnection(target) ? [{ domain: row.domain, platform: row.platform, name: row.name }] : [];

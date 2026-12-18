@@ -84,6 +84,18 @@ export class SourceRegistry {
     }));
     return { config, legacy: this.deps.config().sources == null, entries, removed };
   }
+  /** Read only persisted evidence for the current registration and actor. */
+  async visible() {
+    const { entries } = await this.list();
+    return entries.flatMap(row => {
+      const proof = row.evidence;
+      if (!row.enabled || !row.revision || proof?.state !== 'verified' || proof.capabilities.read !== 'allowed' || !proof.identity
+        || !proof.resource?.id || proof.resource.kind !== row.resourceKind || proof.resource.id === 'primary'
+        || (row.resourceId !== 'primary' && row.resourceId !== proof.resource.id)) return [];
+      return [{ ...row, revision: row.revision, resource: proof.resource, identityKey: sourceIdentityKey(proof.identity), checkedAt: proof.checkedAt, scopeHash: sourceScopeFingerprint(row) }];
+    });
+  }
+
   private validEvidence(source: SourceRegistration, row: SourceRegistrationRow, proof: SourceEvidenceRow | null): boolean {
     return !!proof && !row.removed && proof.registration_revision === row.revision && proof.scope_hash === sourceScopeFingerprint(source)
       && proof.connection_hash === this.deps.connectionHash(source.platform)

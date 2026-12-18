@@ -18,6 +18,7 @@ interface HealthDeps {
   notify(key: string, body: string): Promise<NewOutbox | null>; silentUntil(): Promise<Date | null>;
   gate<T>(key: string, work: () => Promise<T>): Promise<T>; now?(): Date;
   sanitize?<T>(value: T): T;
+  secretValues?(): string[];
 }
 
 export interface ConnectionVersionInput {
@@ -39,7 +40,9 @@ export const WECOM_MODE_COVERAGE = '常规企微业务模式';
 export class ConnectionHealth {
   constructor(private readonly deps: HealthDeps) {}
   private now(): Date { return this.deps.now?.() ?? new Date(); }
-  private safe<T>(value: T): T { return this.deps.sanitize?.(value) ?? redactDiagnostic(value); }
+  sanitize<T>(value: T): T {
+    return this.deps.sanitize?.(value) ?? redactDiagnostic(value, this.deps.secretValues?.() ?? []);
+  }
   async snapshot() {
     const version = this.deps.version(), records = await this.deps.repo().latest(), identity = await this.deps.repo().identity('wecom');
     const identities = { wecom: identity, feishu: await this.deps.repo().identity('feishu') };
@@ -58,7 +61,7 @@ export class ConnectionHealth {
     for (const scope of HEALTH_SCOPES) if (!records.some(row => row.scope === scope)) records.push({ scope, state: 'unchecked', configVersion: version, checkedAt: '',
       coverage: '尚未主动检查此范围', message: '未检查，不代表可用或故障。', impact: '尚无本范围的检查证据。', nextSteps: ['选择此范围执行只读检查。'] });
     const monitor = await this.deps.repo().monitor('wecom');
-    return this.safe({ configVersion: version, readAt: this.now().toISOString(), scopes: HEALTH_SCOPES, feishuChanged: !!identities.feishu?.changed,
+    return this.sanitize({ configVersion: version, readAt: this.now().toISOString(), scopes: HEALTH_SCOPES, feishuChanged: !!identities.feishu?.changed,
       evidence: records.map(row => current(row) ? row : { ...row, previousState: row.state, state: 'stale',
         message: `旧配置或身份的证据已过期：${row.message}`, nextSteps: ['对当前生效配置重新核验。'] }),
       traffic: { ...(await this.deps.repo().traffic()), coverage: '当前工作区完整持久账本，按渠道与状态分组；历史集合不证明当前配置可用，拒绝入站另列。' },
@@ -71,7 +74,7 @@ export class ConnectionHealth {
       const configVersion = this.deps.version(), records: HealthEvidence[] = [];
       const save = async (scope: string, value: Omit<HealthEvidence, 'scope' | 'checkedAt' | 'configVersion'>) => {
         if (configVersion !== this.deps.version()) throw new Error('检查期间配置已改变，本次结果未用于新配置。');
-        const row = this.safe({ scope, configVersion, checkedAt: this.now().toISOString(), ...value });
+        const row = this.sanitize({ scope, configVersion, checkedAt: this.now().toISOString(), ...value });
         await this.deps.repo().save(row); records.push(row);
       };
       for (const scope of [...new Set(scopes)] as HealthScope[]) {
@@ -155,7 +158,7 @@ export class ConnectionHealth {
         if (!notice) throw new Error('当前通知渠道没有可用主人目标；请在面板处理告警。');
         await this.deps.outbox().enqueue(notice);
         await repo.saveMonitor('wecom', { ...state, notifiedDay: day, notifiedProblem: state.problem, notificationKey: key, notificationChannel: notice.channel, notificationError: null, silentUntil: null });
-      } catch (error) { await repo.saveMonitor('wecom', { ...state, notificationError: this.safe(String((error as Error).message)).slice(0, 500) }); }
+      } catch (error) { await repo.saveMonitor('wecom', { ...state, notificationError: this.sanitize(String((error as Error).message)).slice(0, 500) }); }
     });
   }
 }
