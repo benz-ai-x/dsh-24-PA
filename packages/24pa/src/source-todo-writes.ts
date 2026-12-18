@@ -372,22 +372,11 @@ export class SourceTodoWrites {
       this.deps.registry.attemptName(target, item.role));
     if (guard && (staged.row.work_item_id !== item.id || staged.row.params.requestHash !== params.requestHash
       || !isDeepStrictEqual(staged.row.params.versionCheck, params.versionCheck))) throw unknown('原待办操作已由其他请求登记，请核对原回执。');
-    let receipt: Record<string, any>;
-    try {
-      if (!staged.created) receipt = staged.row.receipt!;
-      else {
-        const response = await this.deps.external.perform(id, async () => {
-          if (guard) try {
-            await this.verifyGrantSource(target, kind);
-            await guard.check();
-          } catch (error) {
-            throw Object.assign(error instanceof Error ? error : new Error(String(error)), { outcome: 'failed' });
-          }
-          return this.invoke(id, kind, target, params);
-        });
-        receipt = await this.accept(kind, id, params, response);
-      }
-    } catch (error) { await this.deps.external.fail(id, error); throw error; }
+    const receipt = await this.deps.external.settle(staged, () => this.invoke(id, kind, target, params),
+      response => this.accept(kind, id, params, response), guard && (async () => {
+        await this.verifyGrantSource(target, kind);
+        await guard.check();
+      }));
     await guard?.check();
     return this.reported(staged.row, receipt, guard ? !staged.created : !!previous);
   }

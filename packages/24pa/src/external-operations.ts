@@ -39,7 +39,7 @@ export class ExternalOperations {
     return { created: true, row: claimed };
   }
 
-  async perform<T>(id: string, invoke: () => Promise<T>): Promise<T> {
+  async perform<T>(id: string, invoke: () => Promise<T>, authorize?: () => Promise<void>): Promise<T> {
     const row = await this.repo().get(id);
     if (!row) throw new Error('外部操作尚未登记。');
     if (hasExternalResult(row)) return row.receipt![RESULT_KEY] as T;
@@ -47,6 +47,13 @@ export class ExternalOperations {
     let result: T;
     this.sent.add(id);
     try {
+      if (authorize) {
+        // A rejected preflight has not reached the platform and can be recorded as failed.
+        try { await authorize(); }
+        catch (error) {
+          throw Object.assign(error instanceof Error ? error : new Error(String(error)), { outcome: 'failed' });
+        }
+      }
       try {
         result = await invoke();
       } catch (error) {
@@ -62,6 +69,14 @@ export class ExternalOperations {
       }
     } finally { this.sent.delete(id); }
     return result;
+  }
+
+  async settle<T, Receipt>(staged: Awaited<ReturnType<ExternalOperations['stageWithId']>>, invoke: () => Promise<T>,
+    accept: (result: T) => Promise<Receipt>, authorize?: () => Promise<void>): Promise<Receipt | NonNullable<ActionOperationRow['receipt']>> {
+    const { created, row } = staged;
+    if (!created) return row.receipt!;
+    try { return await accept(await this.perform(row.id, invoke, authorize)); }
+    catch (error) { await this.fail(row.id, error); throw error; }
   }
 
   async fail(id: string, error: unknown): Promise<void> {

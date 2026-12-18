@@ -1,3 +1,4 @@
+import type { ExternalOperations } from './external-operations.js';
 import { KeyedQueue } from './keyed-queue.js';
 // Handwriting note pipeline (F29): the whole submit→crops→transcribe→publish
 // →review-card→process→verify→republish flow behind one deep module. The
@@ -13,7 +14,7 @@ import { join, relative, resolve } from 'node:path';
 import type { DshAgent, DshSession, UserQuestions } from './host.js';
 import { captureWorkOwnerInput } from './work-owner-input.js';
 import { requiredNoteParent } from './config.js';
-import type { ChannelContextDeps, ChannelCli, StagedWrites } from './channel-deps.js';
+import type { ChannelContextDeps, ChannelCli } from './channel-deps.js';
 import { runLarkCli } from './lark.js';
 import { cliOptions, type FeishuTransport, type InboundEvent } from './feishu.js';
 import {
@@ -79,7 +80,7 @@ function legacyRead(session: DshSession, callId: string) {
 
 export interface HandwritingDeps extends ChannelContextDeps {
   cli(): ChannelCli;
-  external: StagedWrites;
+  external: Pick<ExternalOperations, 'stageWithId' | 'settle' | 'fail'>;
   ownerNotification(key: string, body: string): Promise<NewOutbox | null>;
   /** F44：工作流口径参数（handwriting-review-flow 的 frontmatter params）。 */
   skillParams(name: string): Promise<Record<string, unknown>>;
@@ -377,15 +378,11 @@ export class HandwritingPipeline {
 
   private async externalWrite<T>(item: WorkItemRow, id: string, kind: string, params: Record<string, unknown>, invoke: () => Promise<T>): Promise<T> {
     const staged = await this.deps.external.stageWithId(id, item, kind, params);
-    if (!staged.created && staged.row.status === 'succeeded') return staged.row.receipt?.result as T;
-    try {
-      const result = await this.deps.external.perform(id, invoke);
+    const receipt = await this.deps.external.settle(staged, invoke, async result => {
       await this.deps.repos().operations.update(id, { status: 'succeeded', receipt: { result } });
-      return result;
-    } catch (error) {
-      await this.deps.external.fail(id, error);
-      throw error;
-    }
+      return { result };
+    });
+    return receipt?.result as T;
   }
 
   // ---- handwriting notes (F06) ----------------------------------------------

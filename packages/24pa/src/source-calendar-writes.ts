@@ -38,16 +38,6 @@ const requestFields = ['sourceId', 'company', 'project', 'calendarId', 'channel'
   'timeZone', 'attendees', 'rrule', 'repeatScope', 'instanceStart', 'effect', 'reminderMinutes', 'instruction', '_authorization'];
 const unknown = (message: string) => Object.assign(new Error(message), { outcome: 'unknown' });
 
-// The platform has definitely not been called if the last authorization check fails.
-// Mark that failure explicitly so ExternalOperations does not infer a lost reply.
-async function whileAuthorized<T>(guard: CalendarWriteGuard | undefined, invoke: () => Promise<T>): Promise<T> {
-  if (guard) {
-    try { await guard.check(); }
-    catch (error) { throw Object.assign(error instanceof Error ? error : new Error(String(error)), { outcome: 'failed' }); }
-  }
-  return invoke();
-}
-
 function sameMinutes(actual: number[] | null, expected: number[] | null): boolean {
   return !!actual && !!expected && JSON.stringify(actual) === JSON.stringify([...expected].sort((a, b) => a - b));
 }
@@ -214,14 +204,8 @@ export class SourceCalendarWrites {
     }
     const staged = await this.deps.external.stageWithId(id, item, action, params, undefined,
       this.deps.registry.attemptName(target, item.role));
-    let receipt: Record<string, any>;
-    try {
-      if (!staged.created && staged.row.status === 'succeeded') receipt = staged.row.receipt!;
-      else {
-        const response = await this.deps.external.perform(id, () => whileAuthorized(guard, () => this.invoke(id, kind, target, params)));
-        receipt = await this.accept(kind, id, params, response.data);
-      }
-    } catch (error) { await this.deps.external.fail(id, error); throw error; }
+    const receipt = await this.deps.external.settle(staged, () => this.invoke(id, kind, target, params),
+      response => this.accept(kind, id, params, response.data), guard && (() => guard.check()));
     return this.reported(item, kind, id, params, !!previous, receipt, guard);
   }
 
@@ -510,8 +494,9 @@ export class SourceCalendarWrites {
       const staged = await this.deps.external.stageWithId(id, item, 'calendar.invite', { sourceTarget: target, eventId, attendees }, undefined,
         this.deps.registry.attemptName(target, item.role));
       if (!staged.created) return { state: 'succeeded', operationId: id, reused: true };
-      const response = await this.deps.external.perform(id, () => whileAuthorized(guard, () => this.deps.lark(['calendar', 'event.attendees', 'create', '--as', 'user', '--calendar-id', target.resource.id,
-        '--event-id', eventId, '--user-id-type', 'open_id', '--data', JSON.stringify({ attendees: attendees.map(user_id => ({ type: 'user', user_id })), need_notification: true })])));
+      const response = await this.deps.external.perform(id, () => this.deps.lark(['calendar', 'event.attendees', 'create', '--as', 'user', '--calendar-id', target.resource.id,
+        '--event-id', eventId, '--user-id-type', 'open_id', '--data', JSON.stringify({ attendees: attendees.map(user_id => ({ type: 'user', user_id })), need_notification: true })]),
+      guard && (() => guard.check()));
       if (!this.invited(response.data, attendees)) throw unknown('邀请回执未覆盖全部指定参会人，请核对原会议参与人；不重复创建会议或盲重发邀请。');
       await this.deps.repos().operations.update(id, { status: 'succeeded', receipt: { eventId, attendees, sourceTarget: target } });
       return { state: 'succeeded', operationId: id, count: attendees.length };
