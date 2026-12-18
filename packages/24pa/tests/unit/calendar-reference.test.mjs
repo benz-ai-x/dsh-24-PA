@@ -1,4 +1,4 @@
-import { scriptedCalendarModel } from '../helpers/calendar-intent.mjs';
+import { creation, scriptedCalendarModel } from '../helpers/calendar-intent.mjs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
@@ -43,7 +43,8 @@ async function handback(f, worker, text) {
   expect(result.status, JSON.stringify(result)).toBe('handed_back');
 }
 
-async function received({ finished = false, wecom = false, followup = move, extraSources = sources } = {}) {
+async function received({ finished = false, wecom = false, followup = move, extraSources = sources,
+  originalRequest = create, originalTitle = '项目讨论' } = {}) {
   const config = wecom ? { sources: { ...sources, entries: [{ ...sources.entries[0], platform: 'wecom', ownerId: 'wou_test_owner',
     resourceKind: 'authorized_scope', resourceId: 'authorized' }] } } : { sources: extraSources };
   const f = await routingFixture({ tenantKey: 'fixture-tenant', stubLark: true, cliTimeoutMs: 20000, config });
@@ -57,9 +58,9 @@ async function received({ finished = false, wecom = false, followup = move, extr
   const { workspaceId } = await f.catalog();
   f.options.env.PA24_ROUTER_WORKSPACES = workspaceId;
   await f.restart();
-  scriptedCalendarModel(f);
-  await ownerMessage(f, EVENT_E, create);
-  const original = await accept(f, 1, EVENT_E, create, 'calendar_create');
+  scriptedCalendarModel(f, creation(originalTitle));
+  await ownerMessage(f, EVENT_E, originalRequest);
+  const original = await accept(f, 1, EVENT_E, originalRequest, 'calendar_create');
   const parent = finished ? await f.finishWork(original.workId) : original.receipt;
   await reply(f, 'om_move', followup, parent);
   await handled(f, 'om_move');
@@ -234,6 +235,39 @@ it('一次理解混合改期和待办，沿原日历事件与明确待办清单�
   expect(reads('PA24_READ_INTENT_V1')).toEqual([]);
   expect(reads('PA24_TODO_ASSIGNMENTS_V1')).toEqual([]);
   expect(requests).toEqual([]);
+});
+
+it('明确原产品会议和材料准备时点后，改期并为准备材料建立单独的日历提醒', async () => {
+  const originalTitle = '产品会议', prepTitle = '准备材料';
+  const moveTime = '2099-07-03上午十点', prepTime = '2099-07-02下午三点';
+  const move = `把${originalTitle}改到${moveTime}`, prep = `${prepTime}安排${prepTitle}，提前十分钟提醒`;
+  const followup = `${move}，另外${prep}`;
+  const { f, original, repos } = await received({ followup, originalTitle,
+    originalRequest:`明天下午三点安排${originalTitle}，提前半小时提醒` });
+  await handback(f, original.worker, followup);
+  await f.finishWork(original.workId);
+  const request = scriptedCalendarModel(f, { items:[
+    { quote:move, kind:'calendar_write', write:{ action:'calendar_update', target:originalTitle, time:moveTime } },
+    { quote:prep, kind:'calendar_write', write:{ action:'calendar_create', summary:prepTitle, time:prepTime,
+      selector:'', mapping:'', reminder:'十分钟' } },
+  ] });
+  const { call } = await leadTurn(f, 2, 'om_move');
+  const decisions = [[move, 'calendar_update'], [prep, 'calendar_create']].map(([quote, action]) =>
+    ({ quote, line:quote, writes:[{ domain:'calendar', quote, action }] }));
+  const result = await call('pa24_route', { items:decisions.map(({ quote }) => ({ quote, title:quote, role:'calendar' })), decisions });
+  expect(result.value.results.map(row => [row.outcome, row.reason])).toEqual([['accepted', undefined], ['accepted', undefined]]);
+  expect(request).toHaveBeenCalledTimes(1);
+  const [meeting, materials] = result.value.results;
+  await until(() => f.agents.has(meeting.workId) && f.agents.has(materials.workId), '两项日历原生运行已启动');
+  const moved = await f.rt.workerActions.run({ action:'calendar_update' }, f.agents.get(meeting.workId));
+  const prepared = await f.rt.workerActions.run({ action:'calendar_create' }, f.agents.get(materials.workId));
+  expect(moved).toMatchObject({ eventId:original.write.eventId, start:'2099-07-03T02:00:00.000Z', verification:{ state:'verified' } });
+  expect(prepared).toMatchObject({ start:'2099-07-02T07:00:00.000Z', verification:{ state:'verified' }, observation:{ reminderMinutes:[10] } });
+  expect(prepared.eventId).not.toBe(moved.eventId);
+  expect((await repos.operations.get(prepared.operationId)).params).toMatchObject({ summary:prepTitle, reminderMinutes:[10] });
+  const replay = await call('pa24_route', { decisions:[...decisions].reverse() });
+  expect(replay.value.results.map(row => row.outcome)).toEqual(['repeated', 'repeated']);
+  expect(request).toHaveBeenCalledTimes(1);
 });
 
 it.each([
