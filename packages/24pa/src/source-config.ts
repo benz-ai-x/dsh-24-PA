@@ -1,4 +1,6 @@
-import { createHash } from 'node:crypto';
+import { sourceScopeFingerprint } from './repo/source-keys.js';
+
+export { sourceConfigurationFingerprint, sourceIdentityKey, sourceObjectId, sourceScopeFingerprint } from './repo/source-keys.js';
 
 export type SourceDomain = 'calendar' | 'todo';
 export type SourcePlatform = 'feishu' | 'wecom';
@@ -245,27 +247,4 @@ export function selectSource(config: SourceConfiguration, kind: SourceDomain, se
   if (writable && source.access !== 'readwrite') throw new SourceError(`来源「${source.name}」仅登记为读取；请确认写入范围。`);
   if (!source.resourceId) throw new SourceError(`来源「${source.name}」缺少资源标识，请先补齐并核验。`);
   return { source, reason };
-}
-
-/** Display names, purposes and query filters do not rebind a frozen write
- * target. Memberships retain all roles, so filtering never needs a new cache. */
-export function sourceScopeFingerprint(source: SourceRegistration): string {
-  return sourceDigest([source.id, source.domain, source.platform, source.ownerId, source.resourceKind, source.resourceId, source.access, source.enabled]);
-}
-
-export function sourceConfigurationFingerprint(config: SourceConfiguration): string {
-  return sourceDigest(config);
-}
-
-function sourceDigest(value: unknown): string {
-  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
-}
-
-/** Stable ledger identifiers of a platform actor and its original object. */
-export function sourceIdentityKey(identity: SourceIdentity): string {
-  return sourceDigest([identity.platform, identity.authority, identity.ownerId]);
-}
-
-export function sourceObjectId(target: { domain: SourceDomain; platform: SourcePlatform; identityKey: string }, nativeId: string): string {
-  return `object:${sourceDigest([target.domain, target.platform, target.identityKey, nativeId])}`;
 }

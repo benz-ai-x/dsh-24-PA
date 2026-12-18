@@ -1,5 +1,6 @@
 import type { PaDb } from '../db.js';
-import { sourceIdentityKey, sourceConfigurationFingerprint, sourceScopeFingerprint, type SourceConfiguration, type SourceRegistration } from '../source-config.js';
+import type { SourceConfiguration, SourceRegistration } from '../source-config.js';
+import { sourceIdentityKey, sourceConfigurationFingerprint, sourceScopeFingerprint } from './source-keys.js';
 import type { SourceEvidence } from '../source-registry.js';
 
 export interface SourceRegistrationRow {

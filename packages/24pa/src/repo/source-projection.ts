@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { PaDb } from '../db.js';
-import { sourceObjectId, type SourceDomain, type SourcePlatform } from '../source-config.js';
+import type { SourceDomain, SourcePlatform } from '../source-config.js';
+import { sourceObjectId } from './source-keys.js';
 import type { SourceTarget } from '../source-registry.js';
 import type { SourceRegistrationRow } from './source.js';
 import type { ActionOperationRow } from './work.js';
