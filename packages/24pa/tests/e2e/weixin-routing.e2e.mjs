@@ -350,9 +350,9 @@ it('微信混合查询和新建只授权后一项写入，重投不重复创建'
   expect((await writes()).map(call => call.args[2])).toEqual(['create']);
 });
 
-it('同名两项按微信接单回执顺序澄清，选定后只追问该项；交办编号和原生引用冲突时拒绝', async () => {
+it('同名两项按微信接单回执顺序给建议，完整编号才续办；交办编号和原生引用冲突时拒绝', async () => {
   const calendar = '查明天下午的日程', text = `${list}，再${calendar}`, title = '查询安排';
-  const { wx, rows, count, received, quote, delivery, checkTarget, writes, replay } = await scenario({
+  const { opened, wx, rows, count, received, quote, delivery, checkTarget, writes, replay } = await scenario({
     ...script, leadRequestText: text, leadTool: { name: 'pa24_route', input: {
       items: [{ quote: list, role: 'tasks', title }, { quote: calendar, role: 'calendar', title }],
       decisions: [{ quote: calendar, line: calendar }, { quote: list, line: list }],
@@ -377,12 +377,26 @@ it('同名两项按微信接单回执顺序澄清，选定后只追问该项；�
     `1. ${title}——「${calendar}」（编号 ${schedule}）`, `2. ${title}——「${list}」（编号 ${tasks}）`,
   ]);
   expect(count('worker_run_input')).toBe(2);
-  const choose = quote('第2项', { svr_id: question.message_id });
+  const ambiguous = quote('第2项', { svr_id: question.message_id });
+  const suggestion = await received(ambiguous);
+  const clarification = await delivery(suggestion.event_id, null);
+  checkTarget(clarification);
+  expect(textOf(clarification)).toContain('先核对第 2 项');
+  expect(count('worker_run_input')).toBe(2);
+  expect(count('routing_decision', "where kind='attach'")).toBe(0);
+  const choices = () => opened.llm.requests.filter(row => row.workChoice);
+  expect(choices()).toHaveLength(1);
+  expect(choices()[0].tools).toEqual([]);
+  expect(JSON.parse(choices()[0].lastUserText)).toMatchObject({ text: '第2项',
+    candidates: [{ title, quote: calendar }, { title, quote: list }] });
+
+  const choose = quote(tasks, { svr_id: clarification.message_id });
   await received(choose);
   const answer = await delivery(follow.event_id, tasks);
   checkTarget(answer);
   expect(textOf(answer)).toContain('原查询已完成');
-  await replay(ask, choose);
+  await replay(ask, ambiguous, choose);
+  expect(choices()).toHaveLength(1);
   expect(count('worker_run_input')).toBe(3);
   expect(rows("select reason_code, work_item_id from pa24_routing_decision where kind='attach'"))
     .toEqual([{ reason_code: 'owner_answer', work_item_id: tasks }]);

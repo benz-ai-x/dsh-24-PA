@@ -194,10 +194,15 @@ export function requirementResponse({ messages, tools }, kind = 'requirement') {
     throw Error('Expected only the requirement input and no tools or session history');
   const input = JSON.parse(first.content[0].text);
   if (kind === 'workChoice') {
-    if (input.text !== '改成第一个' || input.candidates?.map(row => row.title).join('/') !== '日程查询/待办清单') {
-      throw Error('Expected the actual ordered candidates and the original answer');
+    const titles = input.candidates?.map(row => row.title).join('/');
+    const quotes = input.candidates?.map(row => row.quote).join('/');
+    if (input.text === '改成第一个' && titles === '日程查询/待办清单') {
+      return JSON.stringify({ position: 1, quote: input.text });
     }
-    return JSON.stringify({ position:1, quote:input.text });
+    if (input.text === '第2项' && titles === '查询安排/查询安排' && quotes === '查明天下午的日程/列出我的待办') {
+      return JSON.stringify({ position: 2, quote: input.text });
+    }
+    throw Error('Expected the actual ordered candidates and the original answer');
   }
   if (kind === 'readIntent') {
     if (Object.keys(input).length !== 1 || typeof input.message !== 'string') throw Error('Expected only the original message');
