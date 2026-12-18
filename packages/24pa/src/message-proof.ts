@@ -1,6 +1,7 @@
 import type { InboxRow } from './repo/inbox.js';
 import type { OutboxRow } from './repo/outbox.js';
-import { matchesWeixinDelivery, sameWeixinIdentity, type WeixinIdentity } from './weixin-binding.js';
+import type { Repos } from './repo.js';
+import { matchesWeixinDelivery, sameWeixinIdentity, weixinIdentity, type WeixinIdentity } from './weixin-binding.js';
 import type { WeixinEnvelope } from './weixin-protocol.js';
 
 /** Only classify a whole message as seen when every part has owner evidence. */
@@ -43,10 +44,16 @@ export function messageProof(inbox: InboxRow | null, rows: OutboxRow[], target: 
   return { state:acceptedMessageState(replies), receivedAt, checkedAt };
 }
 
-export function weixinConnectionAnswer(previous: MessageProof) {
-  const prior = previous.state === 'accepted' ? '平台已接收这次绑定下上一条消息的回复，不能据此判断你是否已读。'
-    : previous.state === 'owner' ? '你已在电脑端确认看到了上次回复。'
-    : previous.state === 'unknown' ? '上次回复还要核对原回执，暂不重发。'
+/** Both the access report and the binding panel read the same original reply evidence. */
+export async function weixinReplyProof(repos: Repos<'inbox' | 'outbox'>, binding: Parameters<typeof weixinIdentity>[0], exclude?: string) {
+  const original = await repos.inbox.latestWeixinMessage(binding.generation, exclude);
+  return original ? messageProof(original, await repos.outbox.messageReplies(original.event_id), weixinIdentity(binding)) : null;
+}
+
+export function weixinConnectionAnswer(previous: MessageProof | null) {
+  const prior = previous?.state === 'accepted' ? '平台已接收这次绑定下上一条消息的回复，不能据此判断你是否已读。'
+    : previous?.state === 'owner' ? '你已在电脑端确认看到了上次回复。'
+    : previous?.state === 'unknown' ? '上次回复还要核对原回执，暂不重发。'
     : '此前的回复尚未核验。';
   return '已收到你从当前绑定的微信发来的这条私聊。' + prior +
     '这条回复发出前还没有本次平台回执。日程、待办等权限需单独核验。';

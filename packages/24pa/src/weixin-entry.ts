@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { isWeixinConnectionQuestion, messageProof, weixinConnectionAnswer } from './message-proof.js';
+import { isWeixinConnectionQuestion, weixinConnectionAnswer, weixinReplyProof } from './message-proof.js';
 import { matchesWeixinInput } from './repo/weixin.js';
 import { sameWeixinIdentity, weixinIdentity, type WeixinIdentity } from './weixin-binding.js';
 import { isWeixinStopCommand, numberedReplyIntent, weixinRevocationTarget, weixinWorkIds } from './weixin-reference.js';
@@ -127,8 +127,7 @@ export class WeixinEntry {
     }
     if (storage === 'sqlite' && isWeixinConnectionQuestion(payload)) {
       const target = weixinIdentity(binding);
-      const prior = await repos.inbox.latestWeixinMessage(binding.generation, row.event_id);
-      const evidence = messageProof(prior, prior ? await repos.outbox.messageReplies(prior.event_id) : [], target);
+      const evidence = await weixinReplyProof(repos, binding, row.event_id);
       await access.enqueue(`weixin-connection:${row.event_id}`, target, { inboxEventId: row.event_id }, weixinConnectionAnswer(evidence));
       await repos.inbox.mark(row.event_id, { status: 'delivered' });
       return;
@@ -204,8 +203,7 @@ export class WeixinEntry {
         const bindings = (await repos.weixin.list()).filter(row => row.workspace_id === workspaceId)
           .map(({ cursor: _cursor, ...row }) => row);
         if (generation && !bindings.some(row => row.generation === generation)) throw new Error('微信历史不属于此工作区。');
-        const original = state.binding && storage === 'sqlite' ? await repos.inbox.latestWeixinMessage(state.binding.generation) : null;
-        const reply = original && state.binding ? messageProof(original, await repos.outbox.messageReplies(original.event_id), weixinIdentity(state.binding)) : null;
+        const reply = state.binding && storage === 'sqlite' ? await weixinReplyProof(repos, state.binding) : null;
         return { ...state, bindings, generation, offset, workspaceBinding, reply,
           inbox: generation ? await repos.inbox.weixinRows(generation, offset) : [],
           deliveries: generation ? await repos.outbox.weixinRows(generation, offset) : [] };

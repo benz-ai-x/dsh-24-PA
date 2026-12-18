@@ -2,9 +2,8 @@ import { ApplicationSamples, sampleHistory } from './application-sample.js';
 import { appEvidence, appTools, checkWecomService } from './application-links.js';
 import { desktopRead } from './desktop-journal.js';
 import { goalStep, saveGoalProof } from './desktop-goal-proof.js';
-import { messageProof } from './message-proof.js';
+import { messageProof, weixinReplyProof } from './message-proof.js';
 import { feishuBindingConflict, knownTenant } from './feishu-setup.js';
-import { weixinIdentity } from './repo/weixin.js';
 import { effectiveSources } from './source-config.js';
 import { serviceKind } from './task-plan.js';
 import { hash } from './util.js';
@@ -163,12 +162,11 @@ export class ApplicationAccess {
     const original = row && row.payload?.appId === app && knownTenant(row.payload?.tenantKey)
       && !await feishuBindingConflict(repos, config.ownerOpenId, app, row.payload.tenantKey, { requireUniqueTenant: true }) ? row : null;
     const active = sqlite && workspaceId && await repos.weixin.active(workspaceId);
-    const wx = active ? await repos.inbox.latestWeixinMessage(active.generation) : null;
     return {
       feishu: { credentials, simulated: fakeTransport,
         reply: messageProof(original, original ? await repos.outbox.messageReplies(original.event_id) : [], config.ownerOpenId) },
       weixin: { bindingGeneration: active ? active.generation : null,
-        reply: active ? messageProof(wx, wx ? await repos.outbox.messageReplies(wx.event_id) : [], weixinIdentity(active)) : { state: 'no_activity' } },
+        reply: (active ? await weixinReplyProof(repos, active) : null) ?? { state: 'no_activity' as const } },
     };
   }
 
