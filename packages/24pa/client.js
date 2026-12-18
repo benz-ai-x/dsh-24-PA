@@ -6171,6 +6171,16 @@ window.__ModuleLoader__.load({
           if (!item?.reason) return item || {};
           return { state: item.reason === 'connectorUnavailable' ? 'cliUnavailable' : item.reason, checkedAt: item.checkedAt };
         }
+        function connectionEvidence(data, platform, config, transport) {
+          const identity = displayProof(data?.proofs?.[platform + '.identity']);
+          const changed = platform === 'feishu' ? !!data?.feishuChanged : platform === 'wecom' && !!data?.changed;
+          const matches = platform !== 'feishu' || data?.proofs?.['feishu.application']?.state === 'verified';
+          const message = data?.messages?.[platform], reply = message?.reply;
+          return { identity, changed, matches, usable: !changed && matches && identity.state === 'verified',
+            connected: platform === 'feishu' && config?.mode === 'feishu' && !!transport?.connected && transport.name !== 'fake',
+            reply, credentials: !!message?.credentials,
+            answered: !changed && !message?.simulated && ['accepted', 'owner'].includes(reply?.state) && !!reply.receivedAt };
+        }
         function officialPresent(data, app) {
           const name = '@deepseek-ai/dsh-' + app;
           return data.connectors[app] === 'official' || data.connectorPackages?.some(row => row === name || row.startsWith(name + '@'));
@@ -6188,9 +6198,7 @@ window.__ModuleLoader__.load({
         function appProgress(helpers, data, app) {
           const wecom = app === 'wecom', channel = data.connectors[app];
           const installed = officialPresent(data, app);
-          const identity = displayProof(data.proofs[app + '.identity']);
-          const changed = wecom ? data.changed : data.feishuChanged;
-          const match = wecom || data.proofs['feishu.application']?.state === 'verified';
+          const { identity, changed, matches, connected } = connectionEvidence(data, app, helpers.config, helpers.state.transport);
           const mode = helpers.config?.mode === 'feishu';
           const items = (helpers.desktop?.items || []).filter(item => item.target === app);
           const access = items.find(item => item.kind === 'access');
@@ -6224,13 +6232,12 @@ window.__ModuleLoader__.load({
               : channel === 'official' ? L('已安装，待核验身份', 'Installed, verify identity') : L('已配置，待核验身份', 'Configured, verify identity'),
             wecom ? L('本人在官方插件扫码，返回后检查真人和机器人。', 'Scan in the official plugin, then check user and bot here.')
               : L('本人在官方插件登录，返回后点「连接与核验」。', 'Sign in to the official plugin, then choose Connect and verify.'));
-          if (!match) return progress(L('本人身份已核验', 'Identity verified'), L('核对飞书应用是否匹配。', 'Check that the Feishu app matches.'));
+          if (!matches) return progress(L('本人身份已核验', 'Identity verified'), L('核对飞书应用是否匹配。', 'Check that the Feishu app matches.'));
           if (blocked) return progress(L('身份已核验，写入待核实', 'Identity verified, write pending'),
             blocked.kind === 'event' ? L('核对目标日历和新建权限。', 'Check the calendar and create permission.')
               : L('核对目标清单和新建权限。', 'Check the task list and create permission.'));
           if (items.some(item => item.kind === 'brief' && !item.planId)) {
-            const transport = helpers.state.transport;
-            if (!wecom && (!mode || !transport?.connected || transport.name === 'fake')) return progress(
+            if (!wecom && !connected) return progress(
               L('本人身份已核验', 'Identity verified'), L('晨报投递还需连接飞书消息服务。', 'Connect Feishu messaging for briefing delivery.'));
             return progress(L('本人身份已核验', 'Identity verified'), L('请核对晨报和接收人，确认后再启用。', 'Review the briefing and recipient before enabling it.'));
           }
@@ -7451,7 +7458,6 @@ window.__ModuleLoader__.load({
           return assessGoal(helpers, group, data, delivery);
         }
         function assessGoal({desktop, state, config}, group, data, delivery) {
-          const verified = key => data?.proofs?.[key]?.state === 'verified';
           const feishuDelivery = group.some(row => row.kind === 'brief' && row.target === 'feishu');
           const steps = group.map(item => {
             // A local draft's title is owner text, never a connector key.
@@ -7459,13 +7465,13 @@ window.__ModuleLoader__.load({
             const key = goalKey(item), service = goalService(item);
             const priorPause = item.kind === 'goal' && desktop.items.some(row =>
               row.kind === 'access' && row.paused && row.target === key);
-            const platform = service === 'feishuRead' ? 'feishu' : service;
+            const platform = service === 'feishuRead' ? 'feishu' : service === 'wecomRead' ? 'wecom' : service;
+            const evidence = connectionEvidence(data, platform, config, state.transport);
             const proof = goalEvidence(desktop.wecomRead?.[key],item.sourceId);
-            const read = !(item.sourceOnly && data?.changed) && proof?.state === 'verified' && proof.result;
+            const read = !evidence.changed && proof?.state === 'verified' && proof.result;
             const sample = desktop.goalProofs?.[item.sourceId]?.[key];
             const messaging = service === 'weixin' || service === 'feishu' && feishuDelivery;
-            const message = messaging ? data?.messages?.[platform] : null, reply = message?.reply;
-            const answered = !message?.simulated && ['accepted','owner'].includes(reply?.state) && !!reply.receivedAt;
+            const reply = messaging ? evidence.reply : undefined;
             const domain = item.sourceOnly ? key : service === 'feishuRead' ? key.slice(7) : null;
             const access = domain ? data?.access?.filter(row => row.platform === platform && row.domain === domain) || [] : [];
             let done = false, reason = proof?.reason;
@@ -7474,23 +7480,20 @@ window.__ModuleLoader__.load({
             else if (service === 'wecomRead') done = !!read?.complete;
             else if (key === 'weixin') {
               const wx = state.weixin;
-              done = !!wx?.binding?.enabled && wx.phase === 'polling' && !!wx.binding.session_ready && answered;
-            } else if (key === 'wecom') done = !data?.changed && verified('wecom.identity');
+              done = !!wx?.binding?.enabled && wx.phase === 'polling' && !!wx.binding.session_ready && evidence.answered;
+            } else if (key === 'wecom') done = evidence.usable;
             else if (key === 'feishu') {
-              const connected = config?.mode === 'feishu' && state.transport?.connected && state.transport.name !== 'fake';
-              done = !data?.feishuChanged && verified('feishu.identity') && verified('feishu.application')
-                && (!feishuDelivery || connected && message?.credentials && answered);
+              done = evidence.usable && (!feishuDelivery || evidence.connected && evidence.credentials && evidence.answered);
               if (reply?.state === 'stale') reason = 'expired';
             }
             else if (domain) {
-              const changed = platform === 'feishu' ? data?.feishuChanged : data?.changed;
               const ready = access.length > 0 && access.every(r => r.sourceId && r.reason === 'ready' && r.sourceState === 'verified' && r.checkedAt);
-              done = !changed && (ready || item.sourceOnly && !!read?.complete);
+              done = !evidence.changed && (ready || item.sourceOnly && !!read?.complete);
               reason ||= access.find(r => r.reason !== 'ready')?.reason;
             } else done = sample?.state === (key === 'voice' ? 'generated' : 'read');
             const pending = plan?.pending || ['pending','unknown'].includes(reply?.state);
-            const blocked = plan && (!plan.active || plan.failed) || proof?.state === 'blocked' || reason === 'changed' || data?.[platform === 'feishu' ? 'feishuChanged' : 'changed'] && ['wecom','feishu'].includes(platform);
-            return { item, platform, read, reply, access, sample, pending, feishuDelivery, priorPause, done: !item.paused && !priorPause && done,
+            const blocked = plan && (!plan.active || plan.failed) || proof?.state === 'blocked' || reason === 'changed' || evidence.changed;
+            return { item, platform, read, reply, access, sample, pending, feishuDelivery, priorPause, changed: evidence.changed, done: !item.paused && !priorPause && done,
               status:item.paused ? L('已暂缓','Deferred') : priorPause ? L('原接入已暂缓','Previous setup deferred')
                 : done && item.sourceOnly && read?.complete ? L('已核对一次','One-time check complete')
                 : done ? item.planId ? L('已关联计划','Scheduled') : L('已核对','Verified')
@@ -7534,7 +7537,7 @@ window.__ModuleLoader__.load({
             h('p',null,L('请先在原接入卡片上选择「继续接入」。本次交办不会自动恢复账号。',
               'Choose Resume setup on the original connection card. This request does not resume the account.')),
             deskButton(L('查看原接入','Review original setup'),() => helpers.openApps(platform),{className:'pa24-primary'}));
-          if (service === 'wecomRead') return h(WecomRead,{helpers,service:key,goalId:item.sourceId,receiptsOnly:step.done});
+          if (service === 'wecomRead' && !step.changed) return h(WecomRead,{helpers,service:key,goalId:item.sourceId,receiptsOnly:step.done});
           if (key === 'weixin') return h('div',null,
             h('p',null,!reply || reply.state === 'no_activity' || reply.state === 'stale'
               ? L('用本人微信私聊发送「连上了吗」，等收到回复后核对收发记录。','Send “连上了吗” from your private WeChat chat, then check the original reply receipt.')
@@ -7545,7 +7548,7 @@ window.__ModuleLoader__.load({
           if (!data) return wait;
           if (service === 'sample') return h(ApplicationSample,{key:data.configVersion,helpers,data,app:key,goalId:item.sourceId,refreshing:links.refreshing});
           const component = data.components?.[platform]?.state || data.connectors?.[platform];
-          const changed = platform === 'feishu' ? data.feishuChanged : data.changed;
+          const { changed } = step;
           const setup = h('div',{className:'pa24-desk-column'},
             h('p',null,component === 'missing' ? L('先在 DSH 插件页添加官方组件。','Add the official plugin in DSH first.') :
               component === 'pending' ? L('已安装，等待 DSH 加载。无需重复安装。','Installed. Wait for DSH to load it.') :

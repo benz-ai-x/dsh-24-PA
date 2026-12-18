@@ -307,6 +307,8 @@ interface ConnectionDiagnosticsDeps {
   secret(key: SecretKey): string;
   feishuBindingMatches(appId: string, tenantKey: string): Promise<boolean>;
   wecom(): Promise<WecomDiagnostics>;
+  status(): { transport: unknown; wecom: WecomDiagnostics | null };
+  visionRoute(): ReturnType<MaintenanceHealth['visionRoute']>;
   changed(): void;
   accepted(row: HealthIdentityRow): void;
 }
@@ -319,6 +321,10 @@ export class ConnectionDiagnostics {
   forgetFeishu(): void { this.result = null; }
 
   constructor(private readonly deps: ConnectionDiagnosticsDeps) {}
+
+  read() {
+    return { ...this.deps.status(), diagnostics: this.result, visionRoute: this.deps.visionRoute() };
+  }
 
   async acceptWecomIdentity(input: Record<string, unknown>): Promise<unknown> {
     return this.deps.transition(async () => {

@@ -568,6 +568,8 @@ export class PaRuntime {
     findLark: () => this.findCli('lark'), secret: key => this.secretValue(key),
     feishuBindingMatches: (appId, tenantKey) => this.feishuBindingMatches(appId, tenantKey),
     wecom: () => this.wecomChannels.wecomCheck(), changed: () => this.accessAccountChanged(),
+    status: () => ({ transport: this.transportSnapshot(), wecom: this.wecomChannels.wecomDiagnosticsSnapshot() }),
+    visionRoute: () => this.maintenanceHealth.visionRoute(),
     accepted: row => { this.wecomIdentity = row; this.forgetWecomAccess(); },
   });
   readonly connectionHealth: ConnectionHealth = new ConnectionHealth({
@@ -4864,6 +4866,11 @@ export class PaRuntime {
     }
   }
 
+  private transportSnapshot() {
+    return { connected: !!this.transport, name: this.transport?.name ?? null, message: this.transportError,
+      lastReceivedAt: this.lastReceivedAt, lastSentAt: this.lastSentAt };
+  }
+
   snapshot(): Record<string, unknown> {
     const setupState = this.setupState;
     return {
@@ -4886,13 +4893,7 @@ export class PaRuntime {
         }
         : null,
       availableWorkspaces: this.ctx.workspaceRegistry.list().map(w => ({ id: w.id, title: w.title, path: w.path })),
-      transport: {
-        connected: !!this.transport,
-        name: this.transport?.name ?? null,
-        message: this.transportError,
-        lastReceivedAt: this.lastReceivedAt,
-        lastSentAt: this.lastSentAt,
-      },
+      transport: this.transportSnapshot(),
       diagnostics: this.connectionDiagnostics.diagnostics,
       wecom: this.wecomChannels.wecomDiagnosticsSnapshot(),
       // F36: 密钥状态只含 {set, source}，永不回显值。
