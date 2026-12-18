@@ -1,20 +1,20 @@
 import { mkdir, mkdtemp, realpath, open, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { DshAgent, DshContext, DshSession, ContentBlock } from './host.js';
+import type { DshAgent, DshContext, DshSession, ContentBlock, RunInput } from './host.js';
 import type { SkillRegistryLike } from './skills.js';
 import type { SkillRunRow } from './repo/skill-run.js';
 import { readSkillFile, skillHash, validateSkillPackage } from './skill-package.js';
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { submitResumePrompt, agentRelayBody, canceledInputIds, consumedTurn, hostContext, isDelegatedInputSource, readHostSession } from './host-turn.js';
+import { submitResumePrompt, admittedInputs, agentRelayBody, canceledInputIds, consumedTurn, hostContext, isDelegatedInputSource, readHostSession } from './host-turn.js';
 import { assertActiveSubagentTree, assertDirectChild, assertSubagentAccess, directChild } from './subagent-access.js';
 import type { DispatchBasis } from './dispatch-basis.js';
 import { dispatchedSkillRunHead, routeNoteLine } from './prompts.js';
 import { recoverInputId, recoverInputMarker } from './work-completion.js';
 import { applicationScope } from './skill-app-draft.js';
 
-export interface RunInput { id: string; content: ContentBlock[]; source?: { kind?: string; rpcId?: string; name?: string; senderSessionId?: string }; [key: string]: unknown }
+export type { RunInput } from './host.js';
 interface RunAgent extends DshAgent {
   inbox: { nextTurn: RunInput[]; nextStep: RunInput[]; remove(id: string): boolean };
   runMaintenance<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T>;
@@ -101,13 +101,10 @@ export class SkillRunHost {
     const canceled = canceledInputIds(session, message => this.recoveryInputId(run, message), turn =>
       preserveInputsOnParentAbort || this.waitingTurns.get(run.id)?.has(turn) === true);
     const owned = new Set<string>();
-    for (const event of session.ownEvents()) {
-      const messages: RunInput[] = event.type === 'agent/inbox/spliced' ? event.data.inserted ?? [] : event.type === 'user/message' ? [event.data] : [];
-      for (const message of messages) {
-        const recovered = this.recoveryInputId(run, message);
-        if (recovered) owned.add(recovered);
-        if (this.ownsQueuedInput(run, message)) owned.add(message.id);
-      }
+    for (const message of admittedInputs(session.ownEvents(), true)) {
+      const recovered = this.recoveryInputId(run, message);
+      if (recovered) owned.add(recovered);
+      if (this.ownsQueuedInput(run, message)) owned.add(message.id);
     }
     // Native context refresh also uses inbox.remove/canceled. It has no
     // authority to cancel an owner's task, even if accepted into its history.
@@ -310,10 +307,10 @@ export class SkillRunHost {
     if (run.mode !== 'local' || !this.live.has(run.session_id)) throw new Error('原运行权限尚未挂载，不能提交补充。');
     await submitResumePrompt(this.ctx, { sessionId: run.session_id, requestId: id, mode: 'queue', content });
     await this.checkpoint(resolved.agent.session);
-    const messages = resolved.agent.session.ownEvents().filter(event => event.type === 'agent/inbox/spliced').flatMap(event => event.data.inserted ?? []);
-    const accepted = messages.filter(message => message.source?.kind === 'user' && message.source.rpcId === id);
-    if (accepted.length !== 1) throw new Error('补充输入尚无唯一原生回执，需核对。');
-    return accepted[0].id;
+    const accepted = [...admittedInputs(resolved.agent.session.ownEvents())].filter(message => message.source?.kind === 'user' && message.source.rpcId === id);
+    const [receipt] = accepted;
+    if (!receipt || accepted.length !== 1) throw new Error('补充输入尚无唯一原生回执，需核对。');
+    return receipt.id;
   }
   async checkpoint(session: DshSession): Promise<void> {
     if (!await this.ctx.sessions.flush(session)) throw new Error('宿主尚未确认持久化运行证据。');

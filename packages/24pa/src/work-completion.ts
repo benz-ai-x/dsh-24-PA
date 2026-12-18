@@ -1,9 +1,8 @@
-import type { ContentBlock, DshContext, DshSession, SessionEvent, SessionHeader } from './host.js';
-import { agentRelayBody, consumedTurn, isDelegatedInputSource, readHostSession } from './host-turn.js';
+import type { ContentBlock, DshContext, DshSession, RunInput, SessionEvent } from './host.js';
+import { admittedInputs, agentRelayBody, canReadDrainedSession, consumedTurn, isDelegatedInputSource, readHostSession, readPersistedSession } from './host-turn.js';
 import type { WorkExecutionScope, WorkItemRow } from './repo/work.js';
 import type { LaunchIntent, LaunchRead } from './run-admission.js';
 import { sessionUntouched } from './launch-recovery.js';
-import type { RunInput } from './skill-run-host.js';
 import type { NewOutbox } from './repo/outbox.js';
 import { sameWeixinIdentity, splitWeixinText } from './weixin-protocol.js';
 
@@ -85,10 +84,7 @@ export async function readLaunchEvidence(host: DshContext, intent: LaunchIntent,
     ? isWorkExecutionInput(message, intent.id, workerScope)
     : skillInput?.(message) === true;
   const messages: Record<string, unknown> = {};
-  for (const event of session.ownEvents()) {
-    const inputs: RunInput[] = event.type === 'user/message' ? [event.data] : event.type === 'agent/inbox/spliced' ? event.data.inserted ?? [] : [];
-    for (const message of inputs) if (typeof message?.id === 'string' && owns(message)) messages[message.id] = message;
-  }
+  for (const message of admittedInputs(session.ownEvents(), true)) if (typeof message?.id === 'string' && owns(message)) messages[message.id] = message;
   const parent = session.header.parentSession, parentId = typeof parent === 'string' ? parent : parent?.id;
   return { session: { found: true, executionInputs: Object.keys(messages),
     matchesRun: session.id === intent.childSessionId && parentId === intent.parentSessionId && session.header.cwd === intent.workspacePath }, messages };
@@ -145,34 +141,18 @@ export class WorkCompletionHistory {
         await this.checkpoint(live);
         return verifyWorkCompletion(item, live, await this.continuations(item));
       } catch (error) {
-        // A closed write handle has drained its log. Only a retired Session
-        // may use the not-live fallback; other checkpoint failures stay visible.
-        const closed = error instanceof Error && error.name === 'SessionHandleClosedError';
-        const retired = error instanceof Error && this.ctx.sessions.get?.(childId) !== live
-          && error.message === `session "${childId}" is not live in this store`;
-        if (!closed && !retired) throw error;
+        if (!canReadDrainedSession(this.ctx, live, childId, error)) throw error;
       }
     }
-    const persistence = this.ctx.get('sessionPersistence') as {
-      open?(id: string, access: 'read'): Promise<{ header: SessionHeader & { id: string }; inheritedEventCount: number;
-        read(start: number): Promise<{ events: SessionEvent[] }>; close(): Promise<void> }>;
-    } | null;
-    if (!persistence?.open) return { kind: 'unproven', reason: '宿主未提供公开持久历史读取能力，请核对原事项结果。' };
-    let handle: Awaited<ReturnType<NonNullable<typeof persistence.open>>> | undefined;
-    try {
-      handle = await persistence.open(childId, 'read');
-      const { events } = await handle.read(0);
-      const inheritedEventCount = handle.inheritedEventCount;
-      return verifyWorkCompletion(item, { id: handle.header.id, header: handle.header,
-        ownEvents: () => events.slice(inheritedEventCount) }, await this.continuations(item));
-    } catch (error) {
-      const name = (error as Error).name;
-      if (['SessionPersistenceNotFoundError', 'SessionPersistenceCorruptionError', 'SessionFormatUnsupportedError'].includes(name)) {
-        // Only a session the store has none of is one nothing can have run in. One it cannot read back may have.
-        return { kind: 'unproven', reason: '原生持久历史缺失、损坏或格式无法核验，请先核对原事项结果。', ...(name === 'SessionPersistenceNotFoundError' ? { absent: true as const } : {}) };
-      }
-      throw error;
-    } finally { await handle?.close(); }
+    const persisted = await readPersistedSession(this.ctx, childId);
+    if (!persisted) return { kind: 'unproven', reason: '宿主未提供公开持久历史读取能力，请核对原事项结果。' };
+    if ('session' in persisted) return verifyWorkCompletion(item, persisted.session, await this.continuations(item));
+    const name = (persisted.error as Error)?.name;
+    if (['SessionPersistenceNotFoundError', 'SessionPersistenceCorruptionError', 'SessionFormatUnsupportedError'].includes(name)) {
+      // Unreadable history may already have executed, so only a missing session can be started again.
+      return { kind: 'unproven', reason: '原生持久历史缺失、损坏或格式无法核验，请先核对原事项结果。', ...(name === 'SessionPersistenceNotFoundError' ? { absent: true as const } : {}) };
+    }
+    throw persisted.error;
   }
 }
 
@@ -188,15 +168,11 @@ function verifyWorkCompletion(item: WorkItemRow, session: DshSession, continuati
   const events = session.ownEvents();
   const executionId = item.execution_id;
   const accepted = new Set<string>(), wakes = new Set<string>();
-  const checkInput = (message: any) => {
-    if (typeof message?.id !== 'string') return;
+  for (const message of admittedInputs(events, true)) {
+    if (typeof message?.id !== 'string') continue;
     if (isWorkExecutionInput(message, executionId, scope)) accepted.add(message.id);
     // A recovery wake names an input this execution was given: a turn that takes it goes on with the same work.
     else if (accepted.has(recoverInputId(message, scope.parentSessionId) ?? '')) wakes.add(message.id);
-  };
-  for (const event of events) {
-    if (event.type === 'user/message') checkInput(event.data);
-    if (event.type === 'agent/inbox/spliced') (event.data.inserted ?? []).forEach(checkInput);
   }
   if (accepted.size > 1) return { kind: 'unproven', reason: '同一执行标识对应多个宿主输入，需核对实际执行结果。' };
   if (!accepted.size) return { kind: 'pending' };

@@ -1,12 +1,12 @@
 import type { ModelBudgets } from './model-budgets.js';
-import type { DshAgent, DshSession } from './host.js';
+import type { DshAgent, DshSession, RunInput } from './host.js';
 import type { Repos } from './repo.js';
 import { workerRunView, workVisibility } from './work-visibility.js';
-import type { RunInput, RunToolCall, RunToolResult } from './skill-run-host.js';
+import type { RunToolCall, RunToolResult } from './skill-run-host.js';
 import { SkillRunClock } from './skill-run-clock.js';
 import { beginRunAttempt, canFinishDispatchedStep, blockRun, clearRunBlock } from './run-control.js';
 import { executionMarker, isWorkExecutionInput, recoverInputId } from './work-completion.js';
-import { canceledInputIds, consumedTurn, turnHasModelInput } from './host-turn.js';
+import { admittedInputs, canceledInputIds, consumedTurn, turnHasModelInput } from './host-turn.js';
 import type { WorkerInputRow } from './repo/worker-run.js';
 import { messageDeniedBeforeDispatch } from './business-tool-scope.js';
 import type { CalendarProof } from './calendar-read-result.js';
@@ -110,8 +110,8 @@ export class WorkerRuns {
     const owned = await this.owned(session); if (!owned) return;
     const { run, context } = owned;
     const events = session.ownEvents().filter(event => typeof event.time === 'number' && event.time >= run.snapshot.startedAt);
+    const candidates = [...admittedInputs(events, true)];
     for (const input of await context.repos.workerRuns.inputs(run.id)) {
-      const candidates: RunInput[] = events.flatMap(event => event.type === 'user/message' ? [event.data as RunInput] : event.type === 'agent/inbox/spliced' ? event.data.inserted ?? [] : []);
       const accepted = candidates.filter(message => isWorkExecutionInput(message, input.execution_id, input.scope));
       const unique = [...new Map(accepted.map(message => [message.id, message])).values()];
       if (unique.length === 1) {
@@ -248,8 +248,8 @@ export class WorkerRuns {
     if (batch.some(other => other.id === nativeId)) return [];
     // A copy still parked would be run a second time after this one.
     (agent as DshAgent & { inbox?: { remove(id: string): boolean } }).inbox?.remove(nativeId);
-    const kept = events.flatMap(event => event.type === 'agent/inbox/spliced' ? event.data.inserted ?? [] : []).find(kept => kept.id === nativeId);
-    return kept ? [kept] : [];
+    for (const kept of admittedInputs(events)) if (kept.id === nativeId) return [kept];
+    return [];
   }
   /** The run this session is, whoever may do what: the item and the run, where the session is the item's run.
    * For what a run says about itself — that it hands a message back — which is not a business action. */

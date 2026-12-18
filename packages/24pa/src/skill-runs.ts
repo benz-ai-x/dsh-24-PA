@@ -1,6 +1,6 @@
 import type { planRunView, skillRunListView } from './plan-occurrence-evidence.js';
 import type { ModelBudgets } from './model-budgets.js';
-import type { DshAgent, DshContext, DshSession, ContentBlock } from './host.js';
+import type { DshAgent, DshContext, DshSession, ContentBlock, RunInput } from './host.js';
 import type { PaQueryer } from './db.js';
 import type { NewOutbox } from './repo/outbox.js';
 import type { Repos, SkillRunRow, SkillRunSnapshot, SkillRunReview, SkillEntryRow } from './repo.js';
@@ -11,8 +11,8 @@ import { jsonFingerprint } from './util.js';
 import { skillContract, skillHash, skillParameters } from './skill-package.js';
 import { captureRunSkill, templateRunParameters } from './skill-selection.js';
 import type { TaskPlanConfiguration, TaskPlanAuthorization } from './task-plan.js';
-import { SkillRunHost, type RunInput, type RunToolCall, type RunToolResult } from './skill-run-host.js';
-import { ResumePromptRejected, agentRelayBody, consumedTurn } from './host-turn.js';
+import { SkillRunHost, type RunToolCall, type RunToolResult } from './skill-run-host.js';
+import { ResumePromptRejected, admittedInputs, agentRelayBody, consumedTurn } from './host-turn.js';
 import { SkillRunNative, uncertainTool } from './skill-run-native.js';
 import { agentToolNames, skillDelegationTools } from './local-tool-access.js';
 import { skillRequirements } from './skill-requirements.js';
@@ -638,9 +638,8 @@ export class SkillRuns {
     for (const row of pending) {
       if (row.status !== 'prepared') {
         const history = await this.host.history(run);
-        const messages = history?.ownEvents().filter(event => event.type === 'agent/inbox/spliced').flatMap(event => event.data.inserted ?? []) ?? [];
         let found = false;
-        for (const message of messages) if (await this.ownsResume(run, run.session_id, message, row.request_id)) found = true;
+        for (const message of admittedInputs(history?.ownEvents() ?? [])) if (await this.ownsResume(run, run.session_id, message, row.request_id)) found = true;
         if (!found) { await controls.unknown(row.request_id); await this.block(run, '补充输入的原生接纳结果待核对，不重复提交。'); }
         return true;
       }
@@ -669,9 +668,8 @@ export class SkillRuns {
     const canceled = this.host.canceledInputs(run, history, this.deps.closing?.() || run.status === 'waiting');
     if (!canceled.size) return false;
     const repo = this.context().repos.skillRuns, inputs = await repo.inputs(run.id);
-    const admissions = history.ownEvents().filter(event => event.type === 'agent/inbox/spliced').flatMap(event => event.data.inserted ?? []) as RunInput[];
     let owned = inputs.some(input => input.accepted && input.session_id === run.session_id && canceled.has(input.message_id));
-    for (const message of admissions) if (canceled.has(message.id) && (this.host.ownsInput(run, message) || await this.ownsResume(run, run.session_id, message))) {
+    for (const message of admittedInputs(history.ownEvents())) if (canceled.has(message.id) && (this.host.ownsInput(run, message) || await this.ownsResume(run, run.session_id, message))) {
       await repo.input(run.id, message, true, run.session_id); owned = true;
     }
     if (!owned) return false;
@@ -685,7 +683,7 @@ export class SkillRuns {
     const context = this.context(), history = await this.host.history(run);
     if (!history) return [];
     const events = history.ownEvents(), adopted = new Set(events.filter(event => event.type === 'user/message').map(event => event.data.id));
-    const candidates = events.filter(event => event.type === 'agent/inbox/spliced').flatMap(event => event.data.inserted ?? []) as RunInput[];
+    const candidates = [...admittedInputs(events)];
     candidates.push(...(await context.repos.skillRuns.inputs(run.id)).filter(row => row.accepted && row.session_id === run.session_id).map(row => row.message as RunInput));
     const remembered = (await context.repos.skillRuns.get(run.id))?.recovery?.message as RunInput | undefined;
     if (remembered) candidates.push(remembered);
@@ -865,10 +863,7 @@ export class SkillRuns {
     const parent = history.header.parentSession, parentId = typeof parent === 'string' ? parent : parent?.id;
     if (history.id !== run.session_id || history.header.cwd !== run.workspace_path || (run.mode === 'business' ? parentId !== run.source_session_id : !!parentId)) return this.block(run, '原会话的身份或工作区归属不符。');
     const events = history.ownEvents(), original = new Set<string>();
-    for (const event of events) {
-      if (event.type === 'user/message' && this.host.ownsInput(run, event.data as RunInput)) original.add(event.data.id);
-      if (event.type === 'agent/inbox/spliced') for (const message of event.data.inserted ?? []) if (this.host.ownsInput(run, message)) original.add(message.id);
-    }
+    for (const message of admittedInputs(events, true)) if (this.host.ownsInput(run, message)) original.add(message.id);
     const accepted = new Set((await repo.inputs(run.id)).filter(input => input.accepted && input.session_id === run.session_id).map(input => input.message_id));
     const ends = events.filter(event => event.type === 'turn/end' && [...consumedTurn(history, event.data.turn).messageIds].some(id => accepted.has(id)));
     const consumed = new Set(ends.flatMap(event => [...consumedTurn(history, event.data.turn).messageIds]));

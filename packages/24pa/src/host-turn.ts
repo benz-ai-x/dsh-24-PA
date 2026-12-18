@@ -1,4 +1,4 @@
-import type { ContentBlock, PromptRequest, DshContext, DshSession, SessionEvent, SessionHeader } from './host.js';
+import type { ContentBlock, PromptRequest, DshContext, DshSession, RunInput, SessionEvent, SessionHeader } from './host.js';
 
 export class ResumePromptRejected extends Error {}
 
@@ -164,22 +164,48 @@ export async function readHostSession(ctx: DshContext, sessionId: string): Promi
       const events = live.ownEvents().slice();
       return { id: live.id, header: live.header, ownEvents: () => events };
     } catch (error) {
-      // Closing a write handle drains it, even while the session stays live. Only a retired session falls back to the store.
-      const closed = error instanceof Error && error.name === 'SessionHandleClosedError';
-      const retired = error instanceof Error && ctx.sessions.get?.(sessionId) !== live
-        && error.message === `session "${sessionId}" is not live in this store`;
-      if (!closed && !retired) throw error;
+      if (!canReadDrainedSession(ctx, live, sessionId, error)) throw error;
     }
   }
-  const store = ctx.get('sessionPersistence') as { open(id: string, mode: 'read'): Promise<{ header: SessionHeader & { id: string }; inheritedEventCount: number; read(start: number): Promise<{ events: SessionEvent[] }>; close(): Promise<void> }> } | null;
-  if (!store?.open) throw new Error('宿主未提供可核验的持久会话历史。');
-  let handle: Awaited<ReturnType<typeof store.open>> | undefined;
+  return readColdHostSession(ctx, sessionId, '宿主未提供可核验的持久会话历史。');
+}
+
+/** Closing a write handle drains it even while the session is still registered as live. */
+export function canReadDrainedSession(ctx: DshContext, live: DshSession, id: string, error: unknown): boolean {
+  return error instanceof Error && (error.name === 'SessionHandleClosedError'
+    || (error.message === `session "${id}" is not live in this store` && ctx.sessions.get?.(id) !== live));
+}
+
+type ReadHandle = { header: SessionHeader & { id: string }; inheritedEventCount: number;
+  read(start: number): Promise<{ events: SessionEvent[] }>; close(): Promise<void> };
+
+/** Read only this session's events. Keep store availability, read errors and close failures distinct. */
+export async function readPersistedSession(ctx: DshContext, id: string): Promise<{ session: DshSession } | { error: unknown } | null> {
+  const store = ctx.get('sessionPersistence') as { open?(id: string, mode: 'read'): Promise<ReadHandle> } | null;
+  if (!store?.open) return null;
+  let handle: ReadHandle | undefined;
   try {
-    handle = await store.open(sessionId, 'read');
+    handle = await store.open(id, 'read');
     const { events } = await handle.read(0), own = events.slice(handle.inheritedEventCount);
-    return { id: handle.header.id, header: handle.header, ownEvents: () => own };
-  } catch (error) { if ((error as Error).name === 'SessionPersistenceNotFoundError') return null; throw error; }
+    return { session: { id: handle.header.id, header: handle.header, ownEvents: () => own } };
+  } catch (error) { return { error }; }
   finally { await handle?.close(); }
+}
+
+export async function readColdHostSession(ctx: DshContext, id: string, unavailable: string): Promise<DshSession | null> {
+  const persisted = await readPersistedSession(ctx, id);
+  if (!persisted) throw new Error(unavailable);
+  if ('session' in persisted) return persisted.session;
+  if ((persisted.error as Error)?.name === 'SessionPersistenceNotFoundError') return null;
+  throw persisted.error;
+}
+
+/** The receipt is the inbox insertion. Callers reading older execution evidence can also inspect user/message. */
+export function* admittedInputs(events: readonly SessionEvent[], includeUserMessages = false): Generator<RunInput> {
+  for (const event of events) {
+    if (event.type === 'agent/inbox/spliced') yield* event.data.inserted ?? [];
+    if (includeUserMessages && event.type === 'user/message') yield event.data as RunInput;
+  }
 }
 
 /** A claimed inbox item can be rejected before it reaches the model history. */

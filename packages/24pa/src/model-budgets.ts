@@ -1,11 +1,10 @@
 import { isDeepStrictEqual } from 'node:util';
 import { recoverInputMarker } from './work-completion.js';
-import type { DshAgent, DshContext, DshSession, SessionEvent, SessionHeader } from './host.js';
+import type { DshAgent, DshContext, DshSession, RunInput, SessionEvent } from './host.js';
 import type { Repos } from './repo.js';
-import type { RunInput } from './skill-run-host.js';
 import type { BudgetOwner, BudgetReleaseRow, WakeFailure } from './repo/model-budget.js';
 import { budgetHash, budgetUsage, type BudgetConfig } from './model-budget.js';
-import { submitResumePrompt, ResumePromptRejected, agentRelayBody, inputEvidence } from './host-turn.js';
+import { submitResumePrompt, ResumePromptRejected, admittedInputs, agentRelayBody, inputEvidence, readColdHostSession } from './host-turn.js';
 import { toolStateForResume, canFinishDispatchedStep, budgetBlockKey } from './run-control.js';
 import type { WorkspaceExecution } from './workspace-execution.js';
 import { directChild } from './subagent-access.js';
@@ -157,12 +156,7 @@ export class ModelBudgets {
         await new Promise(resolve => setTimeout(resolve, 50));
       }
     }
-    const store = host.get('sessionPersistence') as { open(id: string, mode: 'read'): Promise<{ header: SessionHeader & { id: string }; inheritedEventCount: number; read(start: number): Promise<{ events: SessionEvent[] }>; close(): Promise<void> }> } | null;
-    if (!store) throw new Error('宿主缺少持久历史读取接口。');
-    let handle: Awaited<ReturnType<typeof store.open>> | undefined;
-    try { handle = await store.open(id, 'read'); const { events } = await handle.read(0), own = events.slice(handle.inheritedEventCount); return { id: handle.header.id, header: handle.header, ownEvents: () => own }; }
-    catch (error) { if ((error as Error).name === 'SessionPersistenceNotFoundError') return null; throw error; }
-    finally { await handle?.close(); }
+    return readColdHostSession(host, id, '宿主缺少持久历史读取接口。');
   }
   private async verifySession(ctx: BudgetContext, release: BudgetReleaseRow, owner: BudgetOwner, session: DshSession) {
     const parent = session.header.parentSession, parentId = typeof parent === 'string' ? parent : parent?.id;
@@ -215,7 +209,7 @@ export class ModelBudgets {
         await this.verifySession(ctx, release, owner, session);
         const { matches, resume } = await this.inputMatcher(ctx, release, session);
         const events = session.ownEvents();
-        const admissions = events.filter(event => event.type === 'agent/inbox/spliced').flatMap(event => event.data.inserted ?? []) as RunInput[];
+        const admissions = [...admittedInputs(events)];
         const received = admissions.filter(matches), message = received[0];
         if (!message?.id || received.some(other => other.id !== message.id)
           || admissions.some(other => other.id === message.id && !isDeepStrictEqual(other, message))
