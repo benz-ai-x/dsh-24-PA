@@ -1,14 +1,13 @@
 import { isDeepStrictEqual } from 'node:util';
 import { quotedWork, singleWrite, verifiedRegistration, type ReferenceContext as Context } from './work-reference.js';
 import { bindCalendarInstruction, calendarInstruction } from './calendar-instruction.js';
-import { matchesOperationSource } from './ontology-sources.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';
 import type { ActionOperationRow, WorkItemRow } from './repo/work.js';
 import type { WorkMandate } from './repo/work-mandate.js';
 import { calendarObservation } from './source-calendar-version.js';
 import { effectiveSources } from './source-config.js';
 import type { SourceTarget } from './source-registry.js';
-import { frozenTarget } from './source-write-proof.js';
+import { frozenTarget, verifiedReceiptTarget } from './source-write-proof.js';
 import { jsonFingerprint } from './util.js';
 import { authorizeWorkAction } from './work-authorization.js';
 
@@ -48,13 +47,12 @@ export function calendarGrant(mandate: WorkMandate, action: string, trigger: Tri
 async function verifiedTarget(context: Context, item: WorkItemRow, mandate: WorkMandate,
   original: TriggerEventRow, op: ActionOperationRow) {
   const { repos, config } = context;
-  const target = frozenTarget(op);
+  const target = verifiedReceiptTarget(op);
   const { params, receipt } = op;
   // These grants all start with a create. WeCom can prove it only by its receipt
   // and readback. "attemptable" never substitutes for the current read permission.
   if (target?.domain !== 'calendar' || target.permission?.capability !== 'create'
     || (target.permission.verdict !== 'allowed' && !(target.platform === 'wecom' && target.permission.verdict === 'attemptable'))
-    || !matchesOperationSource(op, target) || !isDeepStrictEqual(receipt?.sourceTarget, target)
     || receipt.sourceId !== target.sourceId || receipt.channel !== target.platform || receipt.calendarId !== target.resource.id)
     throw uncertain();
   const action = `calendar_${params.kind}`;

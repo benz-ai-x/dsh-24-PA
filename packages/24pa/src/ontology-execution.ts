@@ -4,7 +4,8 @@ import { fallbackGroup, fallbackKey, matchesStandIn } from './plan-fallback.js';
 import { planEvidence } from './plan-occurrence-evidence.js';
 import { jsonFingerprint } from './util.js';
 import { sameWeixinIdentity } from './weixin-protocol.js';
-import { assertSourceRead, matchesOperationSource } from './ontology-sources.js';
+import { assertSourceRead } from './ontology-sources.js';
+import { matchesOperationSource } from './source-write-proof.js';
 import { type LedgerContext, type projection, required } from './ontology-projection.js';
 
 type View = ReturnType<typeof projection>;

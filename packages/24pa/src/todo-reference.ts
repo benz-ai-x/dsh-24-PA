@@ -1,12 +1,11 @@
 import { formatLocalWallTime } from './calendar-time.js';
 import { isDeepStrictEqual } from 'node:util';
-import { matchesOperationSource } from './ontology-sources.js';
 import type { TriggerEventRow } from './repo/trigger-event.js';
 import type { ActionOperationRow, WorkItemRow } from './repo/work.js';
 import type { WorkMandate } from './repo/work-mandate.js';
 import { sourceObjectId, effectiveSources, type SourceConfiguration } from './source-config.js';
 import type { SourceTarget } from './source-registry.js';
-import { frozenTarget } from './source-write-proof.js';
+import { verifiedReceiptTarget } from './source-write-proof.js';
 import { todoObservation, type TodoObservation } from './source-todo-version.js';
 import { jsonFingerprint } from './util.js';
 import { bindTodoInstruction, matchesTodoCreation, todoInstruction, type TodoInstruction } from './todo-instruction.js';
@@ -127,9 +126,9 @@ export function todoScopeQuestion(instruction: TodoInstruction, reference: TodoR
 
 function fromOperation(op: ActionOperationRow, item: WorkItemRow, mandate: WorkMandate, original: TriggerEventRow, selector: string, sources: SourceConfiguration) {
   const { receipt, params } = op;
-  const target = frozenTarget(op), read = receipt?.todoReadback;
+  const target = verifiedReceiptTarget(op), read = receipt?.todoReadback;
   if (!target || target.domain !== 'todo' || op.status !== 'succeeded' || op.work_item_id !== item.id
-    || !receipt?.platformAccepted || !matchesOperationSource(op, target) || !isDeepStrictEqual(target, receipt.sourceTarget)
+    || !receipt?.platformAccepted
     || !read || !receipt.guid || receipt.guid !== read.guid || read.objectId !== receipt.objectId
     || sourceObjectId(target, read.guid) !== read.objectId || !Number.isFinite(Date.parse(read.observedAt))
     || !['create', 'update'].includes(params.kind) || receipt.kind !== params.kind

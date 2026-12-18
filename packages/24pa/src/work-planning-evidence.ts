@@ -1,4 +1,4 @@
-import { matchesOperationSource } from './ontology-sources.js';
+import { matchesOperationSource } from './source-write-proof.js';
 import type { WorkPlanningRepo } from './repo/work-planning.js';
 import type { SourceMembershipRow } from './repo/source-projection.js';
 import type { ActionOperationRow } from './repo/work.js';

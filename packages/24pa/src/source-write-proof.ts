@@ -1,4 +1,6 @@
-import { sourceIdentityKey } from './source-config.js';
+import { isDeepStrictEqual } from 'node:util';
+import { absoluteInstant } from './calendar-time.js';
+import { sourceIdentityKey, sourceObjectId } from './source-config.js';
 import type { ActionOperationRow } from './repo.js';
 import type { ObservedSourceItem } from './repo/source-projection.js';
 import type { SourceTarget } from './source-registry.js';
@@ -43,6 +45,78 @@ export function frozenTarget(row: ActionOperationRow): SourceTarget | null {
     || (p.kind !== 'create' && (!present(p.guid) || p.before?.nativeId !== p.guid))) return null;
   const verb = p.kind === 'cancel' ? 'delete' : !feishu && p.kind === 'complete' ? 'finish' : p.kind;
   return row.action === (feishu ? 'task.' : 'wecom_todo.') + verb ? target : null;
+}
+
+// Check the saved selectors against the *original* resolution. Re-resolving a
+// display name, a default or a project now could select a different calendar.
+function matchesOriginalRequest({ params, receipt }: ActionOperationRow, target: SourceTarget) {
+  const request = params.request;
+  if (request === undefined) return true;
+  if (!request || typeof request !== 'object' || Array.isArray(request)) return false;
+  if (request.eventId !== undefined && (request.eventId !== params.eventId || request.eventId !== receipt?.eventId)) return false;
+  if (request.objectId !== undefined && (!params.before?.nativeId || request.objectId !== sourceObjectId(target, params.before.nativeId))) return false;
+  if (request.channel !== undefined && request.channel !== target.platform) return false;
+  if (request.sourceId !== undefined && (typeof request.sourceId !== 'string'
+    || ![target.sourceId, params.sourceName].includes(request.sourceId.trim()))) return false;
+  if (request.calendarId !== undefined && request.calendarId !== target.resource.id
+    && !(request.calendarId === 'primary' && params.registeredResourceId === 'primary' && target.platform === 'feishu')
+    && !(request.calendarId === 'wecom' && target.platform === 'wecom')) return false;
+  try {
+    for (const key of ['start', 'end']) {
+      if (request[key] !== undefined && absoluteInstant(request[key]).getTime() !== Date.parse(params[key])) return false;
+    }
+    if (params.kind === 'create' && request.end === undefined && request.durationMinutes !== undefined
+      && Date.parse(params.end) - Date.parse(params.start) !== Number(request.durationMinutes) * 60000) return false;
+  } catch { return false; }
+  return true;
+}
+
+function matchesCalendarRequest({ action, params, receipt }: ActionOperationRow, target: SourceTarget): boolean {
+  const kind = action.slice(action.indexOf('.') + 1);
+  if (params.kind !== undefined && params.kind !== kind) return false;
+  if (receipt?.kind !== undefined && receipt.kind !== kind) return false;
+  if (target.resource.kind !== (target.platform === 'feishu' ? 'calendar' : 'authorized_scope')) return false;
+  const originalCalendar = params.before?.locator?.calendarId;
+  if (target.platform === 'feishu' && originalCalendar !== undefined && originalCalendar !== target.resource.id) return false;
+  if (params.calendarId !== undefined && params.calendarId !== target.resource.id) return false;
+  if (kind === 'update' && (typeof params.eventId !== 'string' || !params.eventId.trim() || params.eventId !== receipt?.eventId)) return false;
+  if (params.before?.locator?.eventId !== undefined && params.before.locator.eventId !== params.eventId) return false;
+  for (const field of ['start', 'end']) {
+    if (params[field] != null && Date.parse(params[field]) !== Date.parse(receipt?.[field])) return false;
+  }
+  return true;
+}
+
+export function matchesOperationSource(operation: ActionOperationRow, target?: SourceTarget): boolean {
+  const { action, params, receipt } = operation;
+  // Legacy writes predate sourceContract. A native ID or a reply alone cannot identify the authorized source.
+  const calendar = /^(calendar|wecom_calendar)\./.test(action) || action === 'reminder.calendar';
+  const todo = /^(task|wecom_todo|todo)\./.test(action);
+  if (!target) return !(calendar || todo || params?.sourceContract || params?.sourceId
+    || receipt?.sourceId || receipt?.sourceTarget || receipt?.eventId || receipt?.guid);
+  if ((calendar && target.domain !== 'calendar') || (todo && target.domain !== 'todo')) return false;
+  if ((calendar || todo) && action !== 'reminder.calendar' && action.startsWith('wecom_') !== (target.platform === 'wecom')) return false;
+  if (!target.resource?.id) return false;
+  if (params.sourceId !== undefined && params.sourceId !== target.sourceId) return false;
+  if (params.channel !== undefined && params.channel !== target.platform) return false;
+  if (calendar && action !== 'reminder.calendar') {
+    if (params.sourceContract === 1 && !frozenTarget(operation)) return false;
+    if (!matchesOriginalRequest(operation, target) || !matchesCalendarRequest(operation, target)) return false;
+  }
+  if (receipt?.sourceTarget !== undefined && !isDeepStrictEqual(receipt.sourceTarget, target)) return false;
+  if (receipt?.sourceId !== undefined && receipt.sourceId !== target.sourceId) return false;
+  if (receipt?.channel !== undefined && receipt.channel !== target.platform) return false;
+  if (receipt?.calendarChannel !== undefined && receipt.calendarChannel !== target.platform) return false;
+  if (receipt?.calendarId !== undefined && receipt.calendarId !== target.resource.id) return false;
+  if (receipt?.eventId && (target.domain !== 'calendar' || (params.eventId && params.eventId !== receipt.eventId))) return false;
+  if (receipt?.guid && (target.domain !== 'todo' || (params.guid && params.guid !== receipt.guid))) return false;
+  return true;
+}
+
+/** A cited receipt must repeat the original target, including account and access evidence. */
+export function verifiedReceiptTarget(row: ActionOperationRow): SourceTarget | null {
+  const target = frozenTarget(row);
+  return target && row.receipt?.sourceTarget !== undefined && matchesOperationSource(row, target) ? target : null;
 }
 
 function sameReminders(item: ObservedSourceItem, minutes: number[]) {

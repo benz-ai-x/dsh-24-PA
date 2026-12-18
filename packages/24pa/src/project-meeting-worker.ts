@@ -1,10 +1,10 @@
 import { isDeepStrictEqual } from 'node:util';
 import { bindCalendarInstruction } from './calendar-instruction.js';
-import { assertSourceRead, matchesOperationSource } from './ontology-sources.js';
+import { assertSourceRead } from './ontology-sources.js';
 import type { Repos, WorkItemRow } from './repo.js';
 import type { MeetingRecord } from './repo/project-meeting.js';
 import type { SourceRegistry } from './source-registry.js';
-import { frozenTarget } from './source-write-proof.js';
+import { frozenTarget, matchesOperationSource } from './source-write-proof.js';
 import { hash } from './util.js';
 import type { ActionVerdict } from './work-authorization.js';
 

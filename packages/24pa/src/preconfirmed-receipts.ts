@@ -2,14 +2,13 @@ import { sourceObjectId } from './source-config.js';
 import { isDeepStrictEqual } from 'node:util';
 import { sameBusinessSource } from './business-read-scope.js';
 import { bindCalendarInstruction } from './calendar-instruction.js';
-import { matchesOperationSource } from './ontology-sources.js';
 import { planEvidence } from './plan-occurrence-evidence.js';
 import { authorization, confirmedMeeting, isProjectMeetingWork, originalEvent, projectMeetingOperationId } from './project-meeting-worker.js';
 import type { SourceRegistry, SourceTarget } from './source-registry.js';
 import type { ActionOperationRow, Repos, SkillRunCall, SkillRunRow, WorkItemRow } from './repo.js';
 import { SourceCalendarWrites } from './source-calendar-writes.js';
 import { SourceTodoWrites } from './source-todo-writes.js';
-import { frozenTarget } from './source-write-proof.js';
+import { frozenTarget, verifiedReceiptTarget } from './source-write-proof.js';
 import { fixedPlanRequest, taskPlanFingerprint } from './task-plan-access.js';
 import { desktopArgs, desktopOperationId, desktopProof, isDesktopWork } from './desktop-work.js';
 
@@ -131,8 +130,7 @@ function matchesInvitation(parent: ActionOperationRow, op: ActionOperationRow, r
   const target = frozenTarget(op);
   if (!target || parent.action !== 'calendar.create' || op.work_item_id !== parent.work_item_id
     || parent.status !== 'succeeded' || parent.receipt?.platformAccepted !== true || parent.receipt.eventId !== op.params.eventId
-    || !isDeepStrictEqual(target, frozenTarget(parent)) || !isDeepStrictEqual(target, parent.receipt.sourceTarget)
-    || !matchesOperationSource(parent, target)) return false;
+    || !isDeepStrictEqual(target, verifiedReceiptTarget(parent))) return false;
   const { attendees, instruction } = parent.params.request;
   return Array.isArray(attendees) && attendees.length > 0 && typeof instruction === 'string' && !!instruction.trim()
     && isDeepStrictEqual([...new Set(attendees)], parent.params.attendees)
