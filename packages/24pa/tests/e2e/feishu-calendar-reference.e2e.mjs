@@ -123,6 +123,9 @@ it('创建后重启，引用原接单回执改期，只改同一个日程并保�
   const operations = () => rows('select id, action, status, attempt, receipt from pa24_action_operation order by action');
   const completed = operations(), callsBeforeRetry = await calendarCalls(opened);
   expect(completed).toMatchObject([{ action: 'calendar.create', status: 'succeeded' }, { action: 'calendar.update', status: 'succeeded' }]);
+  const interpret = () => opened.llm.requests.filter(row => row.readIntent);
+  const understood = interpret();
+  expect(understood).toMatchObject([initial, later].map(message => ({ tools: [], lastUserText: JSON.stringify({ message }) })));
   // The channel recovers. Restart alone cannot resubmit a failed notification.
   await restart();
   expect(rows('select * from pa24_outbox where id=?', failed.id)).toEqual([failed]);
@@ -139,9 +142,8 @@ it('创建后重启，引用原接单回执改期，只改同一个日程并保�
   await quote(); await submit();
   expect((await channel(updated.dedup_key)).map(row => row.type)).toEqual([...refused.map(row => row.type), 'channel-call', 'channel-accepted']);
   expect(operations()).toEqual(completed);
-  expect(opened.llm.requests.filter(row => row.calendarIntent)).toMatchObject([
-    { tools: [], lastUserText: JSON.stringify({ message: initial, item: initial }) },
-  ]);
+  expect(interpret()).toEqual(understood);
+  expect(opened.llm.requests.filter(row => row.calendarIntent)).toHaveLength(0);
   expect(await calendarCalls(opened)).toEqual(callsBeforeRetry);
   expect(count('work_item')).toBe(2);
   expect(count('work_mandate')).toBe(2);
