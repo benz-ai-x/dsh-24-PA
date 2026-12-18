@@ -19,3 +19,17 @@
 - `tsc -p packages/24pa/tsconfig.json --noUnusedLocals --noUnusedParameters` 无报错。
 - `tests/unit/panel-inventory.test.mjs` 独立固定旧 55 个端点和 42 个动作的值，逐条从注册后的 HTTP Request 核对到实际业务方法。校验独立租约路径、来源核验从动作入口到原业务、未知路由与动作拒绝。
 - `tests/e2e/manticore-health.e2e.mjs` 新增真实 DSH Loader 场景，绑定同一 SQLite 工作区，核对四条存量请求的 CLI 调用零增量。三个主动入口调用受控平台读接口。重启取得新绑定后，七条旧请求全部拒绝。模型及平台仅用受控替身。
+
+## 实例装配和访问范围
+
+面板直接接收实际业务服务。`ApplicationAccess` 持有通道发现、样本会话检查和显式服务核验所需的职责。`ConnectionDiagnostics` 持有飞书检查的进程内去重、记录和已确认的企微身份变更。连接测试与预算放行分别在 `ConnectionTests` 和 `ModelBudgets` 内保持工作区租约。`WorkspacePreferences` 执行配置和密钥修改、当前影响版本复核、失败状态与落盘证据读取。账本切换、通道激活和 DSH 的加载照常由装配层协调。
+
+按 `65b4329b` 的合成对照加本次提交统计，面板及所有面板业务调用方访问 Runtime 成员 27 个。`task-center.ts`、`owner-workspace.ts`、`desktop-handoff.ts` 和 `morning-preview.ts` 通过各自的业务依赖接口工作，对 Runtime 的直接访问为零。
+
+| 范围 | 去重数 | 实际成员 |
+|---|---:|---|
+| 面板业务调用方 | 27 | `bind`、`changeMaterial`、`changeWork`、`closed`、`config`、`desktopSessionId`、`dispatchReviewReminders`、`getTransport`、`inspectWorkspace`、`listRoles`、`materialSnapshot`、`memorySnapshot`、`minutesSnapshot`、`ontologyDesktop`、`openLocalSession`、`pollPendingNotes`、`recheckWork`、`registerRole`、`repos`、`reviewQueue`、`snapshot`、`startWorkspace`、`ttsProbe`、`ttsTestSend`、`weixin`、`weixinDesktop`、`workspace` |
+| `index.ts` 传入面板的服务实例 | 23 | `applicationAccess`、`applications`、`connectionDiagnostics`、`connectionTests`、`digestCatalog`、`digestCommands`、`feishuSetup`、`installationStatus`、`maintenance`、`maintenanceHealth`、`modelBudgets`、`ownerWorkspace`、`planEngine`、`planResults`、`reminders`、`runHistory`、`skillRuns`、`sourcePanel`、`sourceVerification`、`taskPlans`、`workerRuns`、`workspacePreferences`、`workspaceSkills` |
+| 上述装配和面板调用方合计 | 50 | 包含面板启用时实际选择的服务实例，宿主原生账号面另行核对。 |
+
+面板 HTTP 测试分别限缩 Runtime 与业务服务夹具的允许访问集合，对超出授权集合的索引直接报错。17 个 SQLite 定向套件通过，其中 261 个用例执行通过，81 个储存适用条件跳过。

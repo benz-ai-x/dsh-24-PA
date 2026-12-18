@@ -14,8 +14,8 @@ const fakeRuntime = overrides => ({
 
 describe('面板动作注册表（arch-2 seam 直测）', () => {
   it('未知动作拒绝（不再落同义反复断言）', async () => {
-    await expect(action(fakeRuntime(), { type: 'nope.nope' })).rejects.toThrow(/只提供/);
-    await expect(action(fakeRuntime(), { type: '' })).rejects.toThrow(/只提供/);
+    await expect(action(fakeRuntime(), { type: 'nope.nope' }, fakeRuntime())).rejects.toThrow(/只提供/);
+    await expect(action(fakeRuntime(), { type: '' }, fakeRuntime())).rejects.toThrow(/只提供/);
   });
 
   it('注册表覆盖 PANEL_RPC.actions 全部词汇（词汇表与 dispatch 面等价）', async () => {
@@ -25,7 +25,7 @@ describe('面板动作注册表（arch-2 seam 直测）', () => {
       const rt = fakeRuntime();
       let caught;
       try {
-        await action(rt, { type: name });
+        await action(rt, { type: name }, rt);
       } catch (error) {
         caught = error;
       }
@@ -35,9 +35,9 @@ describe('面板动作注册表（arch-2 seam 直测）', () => {
   });
 
   it('handler 自带 payload 校验：缺配置补丁在 seam 拒绝', async () => {
-    await expect(action(fakeRuntime(), { type: PANEL_RPC.actions.workspaceConfigUpdate })).rejects.toThrow(/缺少配置补丁/);
-    await expect(action(fakeRuntime(), { type: PANEL_RPC.actions.workspaceSecretUpdate, values: [] })).rejects.toThrow(/缺少密钥补丁/);
-    await expect(action(fakeRuntime(), { type: PANEL_RPC.actions.roleRegister })).rejects.toThrow(/缺少角色定义/);
+    await expect(action(fakeRuntime(), { type: PANEL_RPC.actions.workspaceConfigUpdate }, fakeRuntime())).rejects.toThrow(/缺少配置补丁/);
+    await expect(action(fakeRuntime(), { type: PANEL_RPC.actions.workspaceSecretUpdate, values: [] }, fakeRuntime())).rejects.toThrow(/缺少密钥补丁/);
+    await expect(action(fakeRuntime(), { type: PANEL_RPC.actions.roleRegister }, fakeRuntime())).rejects.toThrow(/缺少角色定义/);
   });
 
   it('旧简报立即运行缺少计划编号时不产生运行或投递记录', async () => {
@@ -48,7 +48,7 @@ describe('面板动作注册表（arch-2 seam 直测）', () => {
       const plan = await f.rt.repos.digests.insertPlan({ id: 'existing-brief', kind: 'morning', title: '原计划',
         schedule_id: null, session_id: f.rt.accessSessionId, schedule_spec: {}, status: 'paused', last_window: null,
         voice: false, skill: 'digest-morning' });
-      await expect(action(f.rt, { type: PANEL_RPC.actions.digestRunNow, workspaceBinding })).rejects.toThrow(/计划.*不存在/);
+      await expect(action(f.rt, { type: PANEL_RPC.actions.digestRunNow, workspaceBinding }, f.rt)).rejects.toThrow(/计划.*不存在/);
       expect(await f.rt.repos.digests.occurrencesOf(plan.id)).toEqual([]);
       expect(await f.rt.repos.outbox.recent()).toEqual([]);
     } finally { await f.cleanup(); }
@@ -63,8 +63,8 @@ describe('面板动作注册表（arch-2 seam 直测）', () => {
       await expect(f.rt.digestCatalog.list(workspaceBinding)).rejects.toThrow(/工作区已切换/);
       const { digestRunNow, digestReschedule, digestSetSkill, digestSetVoice } = PANEL_RPC.actions;
       for (const type of [digestRunNow, digestReschedule, digestSetSkill, digestSetVoice]) {
-        await expect(action(f.rt, { type, planId: 'morning' })).rejects.toThrow(/缺少工作区绑定/);
-        await expect(action(f.rt, { type, planId: 'morning', workspaceBinding })).rejects.toThrow(/工作区已切换/);
+        await expect(action(f.rt, { type, planId: 'morning' }, f.rt)).rejects.toThrow(/缺少工作区绑定/);
+        await expect(action(f.rt, { type, planId: 'morning', workspaceBinding }, f.rt)).rejects.toThrow(/工作区已切换/);
       }
     } finally { await f.cleanup(); }
   });
@@ -80,7 +80,7 @@ describe('面板动作注册表（arch-2 seam 直测）', () => {
       const draft = await f.rt.taskPlans.draft({ workspaceBinding, preset: 'morning' });
       const { plan } = await f.rt.taskPlans.submit({ ...draft.form, op: 'save', workspaceBinding, requestId: 'save-original-morning' });
       let route;
-      registerPanel({ effect: setup => setup(), connection: { fetch: { register: value => { route = value; } } } }, f.rt);
+      registerPanel({ effect: setup => setup(), connection: { fetch: { register: value => { route = value; } } } }, f.rt, f.rt);
       const request = new Request('http://localhost/api/24pa', { method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ endpoint: PANEL_RPC.endpoints.digests, payload: { workspaceBinding } }) });
       const response = await (await route.fetch(request)).json();
@@ -98,7 +98,7 @@ describe('面板动作注册表（arch-2 seam 直测）', () => {
       inspectWorkspace: async work => work(),
       sourcePanel: { sources: async payload => { received = payload; return { workspaceBinding: payload.workspaceBinding, entries: [] }; } },
     };
-    registerPanel({ effect: setup => setup(), connection: { fetch: { register: value => { route = value; } } } }, runtime);
+    registerPanel({ effect: setup => setup(), connection: { fetch: { register: value => { route = value; } } } }, runtime, runtime);
     const response = await route.fetch(new Request('http://localhost/api/24pa', { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ endpoint: PANEL_RPC.endpoints.sources, payload: { workspaceBinding: 'binding-a' } }) }));
     expect(received).toEqual({ workspaceBinding: 'binding-a' });
@@ -112,7 +112,7 @@ describe('面板动作注册表（arch-2 seam 直测）', () => {
       inspectWorkspace: async work => work(),
       sourcePanel: { home: async payload => { received = payload; return home; } },
     };
-    registerPanel({ effect: setup => setup(), connection: { fetch: { register: value => { route = value; } } } }, runtime);
+    registerPanel({ effect: setup => setup(), connection: { fetch: { register: value => { route = value; } } } }, runtime, runtime);
     const response = await route.fetch(new Request('http://localhost/api/24pa', { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ endpoint: PANEL_RPC.endpoints.home, payload: { workspaceBinding: 'binding-a' } }) }));
     expect(received).toEqual({ workspaceBinding: 'binding-a' });
@@ -124,9 +124,11 @@ describe('面板动作注册表（arch-2 seam 直测）', () => {
     const evidence = { state: 'saved_not_applied', savedHash: 'disk-hash', activeHash: 'runtime-hash' };
     const runtime = {
       inspectWorkspace: async work => work(),
-      updateWorkspaceConfig: async () => { throw Object.assign(new Error('reload failed'), { code: 'workspace_config_not_applied', evidence }); },
+      workspacePreferences: {
+        update: async () => { throw Object.assign(new Error('reload failed'), { code: 'workspace_config_not_applied', evidence }); },
+      },
     };
-    registerPanel({ effect: setup => setup(), connection: { fetch: { register: value => { route = value; } } } }, runtime);
+    registerPanel({ effect: setup => setup(), connection: { fetch: { register: value => { route = value; } } } }, runtime, runtime);
     const response = await route.fetch(new Request('http://localhost/api/24pa', { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         endpoint: 'action',

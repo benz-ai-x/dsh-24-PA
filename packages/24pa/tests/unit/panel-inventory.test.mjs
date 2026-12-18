@@ -51,17 +51,18 @@ const standalone = new Set(['desktop', 'desktop.change', 'action', 'feishu.setup
 
 function fixture() {
   const trace = [];
-  function stub(path) {
+  function stub(path, allowed) {
     return new Proxy(() => {}, {
       get(_value, key) {
         if (key === 'then') return undefined;
+        if (allowed && !allowed.includes(key)) throw new Error(`Undeclared panel dependency: ${String(key)}`);
         if (!path && ['closed', 'workspace', 'config'].includes(key)) return null;
         return stub(path ? path + '.' + key : key);
       },
       apply(_value, _scope, args) {
         trace.push({ path, args });
         if (path === 'inspectWorkspace') return args[0]();
-        if (path === 'sourceRegistry.list') return { entries: [] };
+        if (path === 'runHistory.projectPanel') return { items: [], deliveries: [] };
         if (path === 'getTransport') return { inject: stub('transport.inject') };
         if (path === 'snapshot') return { workspace: null };
         if (path === 'listRoles') return [];
@@ -71,7 +72,22 @@ function fixture() {
     });
   }
   let route;
-  registerPanel({ effect: attach => attach(), connection: { fetch: { register: value => { route = value; } } } }, stub(''));
+  const runtime = stub('', [
+    'bind', 'changeMaterial', 'closed', 'config',
+    'desktopSessionId', 'dispatchReviewReminders', 'getTransport', 'inspectWorkspace', 'listRoles',
+    'materialSnapshot', 'memorySnapshot', 'minutesSnapshot', 'ontologyDesktop', 'openLocalSession',
+    'pollPendingNotes', 'registerRole', 'repos', 'reviewQueue',
+    'snapshot', 'startWorkspace', 'ttsProbe', 'ttsTestSend', 'weixin',
+    'weixinDesktop', 'workspace',
+  ]);
+  const services = stub('', [
+    'applicationAccess', 'applications', 'connectionDiagnostics', 'connectionTests', 'digestCatalog',
+    'digestCommands', 'feishuSetup', 'installationStatus', 'maintenance', 'maintenanceHealth',
+    'modelBudgets', 'ownerWorkspace', 'planEngine', 'planResults', 'reminders',
+    'runHistory', 'skillRuns', 'sourcePanel', 'sourceVerification', 'taskPlans',
+    'workControls', 'workerRuns', 'workspacePreferences', 'workspaceSkills',
+  ]);
+  registerPanel({ effect: attach => attach(), connection: { fetch: { register: value => { route = value; } } } }, runtime, services);
   const request = async (endpoint, payload) => {
     trace.length = 0;
     const response = await route.fetch(new Request('http://localhost/api/24pa', { method: 'POST',

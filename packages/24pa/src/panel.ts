@@ -123,8 +123,23 @@ function endpoints<K extends string>(handlers: Record<K, EndpointHandler>, kind:
   return result;
 }
 
-type PanelReads = TaskReads & Pick<PaRuntime, 'installationStatus'
-  | 'memorySnapshot' | 'reviewQueue' | 'materialSnapshot' | 'minutesSnapshot' | 'listRoles' | 'sourcePanel'> & {
+/** Owned application services are supplied by the plugin's composition root. */
+export type PanelServices = Pick<PaRuntime,
+  | 'applicationAccess' | 'applications' | 'connectionDiagnostics' | 'connectionTests' | 'digestCatalog' | 'digestCommands'
+  | 'feishuSetup' | 'installationStatus' | 'maintenance' | 'maintenanceHealth' | 'modelBudgets' | 'ownerWorkspace'
+  | 'planEngine' | 'planResults' | 'reminders' | 'runHistory' | 'skillRuns' | 'sourcePanel' | 'sourceVerification'
+  | 'taskPlans' | 'workControls' | 'workerRuns' | 'workspacePreferences' | 'workspaceSkills'>;
+
+type PanelRuntime = Pick<PaRuntime,
+  | 'bind' | 'closed' | 'config' | 'desktopSessionId' | 'getTransport' | 'inspectWorkspace' | 'openLocalSession'
+  | 'repos' | 'snapshot' | 'startWorkspace' | 'weixin' | 'workspace'
+  | 'changeMaterial' | 'dispatchReviewReminders' | 'listRoles' | 'materialSnapshot' | 'memorySnapshot'
+  | 'minutesSnapshot' | 'ontologyDesktop' | 'pollPendingNotes' | 'registerRole' | 'reviewQueue'
+  | 'ttsProbe' | 'ttsTestSend' | 'weixinDesktop'>;
+
+type LocalReads = Pick<PanelRuntime, 'memorySnapshot' | 'reviewQueue' | 'materialSnapshot' | 'minutesSnapshot' | 'listRoles'>;
+
+type PanelReads = TaskReads & Pick<PanelServices, 'installationStatus' | 'sourcePanel'> & {
   applicationAccess: Pick<PaRuntime['applicationAccess'], 'list'>;
   workspacePreferences: Pick<PaRuntime['workspacePreferences'], 'evidence'>;
   maintenanceHealth: Pick<PaRuntime['maintenanceHealth'], 'snapshot' | 'report'>;
@@ -138,7 +153,7 @@ type PanelReads = TaskReads & Pick<PaRuntime, 'installationStatus'
   reminders: Pick<NonNullable<PaRuntime['reminders']>, 'list'> | null;
 };
 
-function queries(read: PanelReads, readSnapshot: EndpointHandler, meetings: EndpointHandler, weixin: EndpointHandler) {
+function queries(read: PanelReads, runtime: LocalReads, readSnapshot: EndpointHandler, meetings: EndpointHandler, weixin: EndpointHandler) {
   return {
     ...taskReadHandlers({
       workspaceSkills: read.workspaceSkills, skillRuns: read.skillRuns, taskPlans: read.taskPlans,
@@ -165,31 +180,32 @@ function queries(read: PanelReads, readSnapshot: EndpointHandler, meetings: Endp
     [E.home]: (payload: PanelAction) => read.sourcePanel.home(payload),
     [E.calendar]: (payload: PanelAction) => read.sourcePanel.calendar(payload),
     [E.todos]: (payload: PanelAction) => read.sourcePanel.todos(payload),
-    [E.memoryHistory]: (payload: PanelAction) => read.memorySnapshot(payload, true),
-    [E.memory]: (payload: PanelAction) => read.memorySnapshot(payload),
+    [E.memoryHistory]: (payload: PanelAction) => runtime.memorySnapshot(payload, true),
+    [E.memory]: (payload: PanelAction) => runtime.memorySnapshot(payload),
     [E.budget]: (payload: PanelAction) => read.modelBudgets.snapshot(payload),
     [E.health]: () => read.maintenanceHealth.report(),
-    [E.notesQueue]: () => read.reviewQueue(),
-    [E.materials]: (payload: PanelAction) => read.materialSnapshot(payload),
-    [E.minutes]: () => read.minutesSnapshot(),
-    [E.roles]: async () => ({ roles: read.listRoles() }),
+    [E.notesQueue]: () => runtime.reviewQueue(),
+    [E.materials]: (payload: PanelAction) => runtime.materialSnapshot(payload),
+    [E.minutes]: () => runtime.minutesSnapshot(),
+    [E.roles]: async () => ({ roles: runtime.listRoles() }),
     [E.reminders]: async () => read.reminders?.list() ?? { rules: [], occurrences: [] },
     [E.digests]: (payload: PanelAction) => read.digestCatalog.list(payload.workspaceBinding),
   };
 }
 
-type PanelPreflights = TaskPreflights & {
+type PanelPreflights = Omit<TaskPreflights, 'config'> & {
+  connectionTests: Pick<PanelServices['connectionTests'], 'preview'>;
   workspacePreferences: Pick<PaRuntime['workspacePreferences'], 'impact'>;
   applicationAccess: Pick<PaRuntime['applicationAccess'], 'sample'>;
   applications: Pick<PaRuntime['applications'], 'compose' | 'preview'>;
   skillRuns: Pick<PaRuntime['skillRuns'], 'preview'>;
 };
 
-function preflights(check: PanelPreflights, connectionTestPreview: EndpointHandler) {
+function preflights(check: PanelPreflights, runtime: Pick<PanelRuntime, 'config'>) {
   return {
-    ...taskPreflightHandlers({ get config() { return check.config; }, taskPlans: check.taskPlans, planEngine: check.planEngine }),
+    ...taskPreflightHandlers({ get config() { return runtime.config; }, taskPlans: check.taskPlans, planEngine: check.planEngine }),
     [E.applicationSample]: (payload: PanelAction, request: Request) => check.applicationAccess.sample(payload, request.signal),
-    [E.healthTestPreview]: connectionTestPreview,
+    [E.healthTestPreview]: (payload: PanelAction) => check.connectionTests.preview(payload),
     [E.configImpact]: (payload: PanelAction) => check.workspacePreferences.impact((payload.config ?? {}) as Record<string, unknown>,
       (payload.secretKeys ?? []) as string[], requiredBinding(payload)),
     [E.appCompose]: (payload: PanelAction) => check.applications.compose(payload),
@@ -200,26 +216,26 @@ function preflights(check: PanelPreflights, connectionTestPreview: EndpointHandl
 
 // Workflow endpoints have an explicit registration. The original standalone
 // lease for desktop and setup is kept so the workspace can still transition.
-function routeTable(runtime: PaRuntime) {
+function routeTable(runtime: PanelRuntime, services: PanelServices) {
   return {
-    ...endpoints(queries(runtime, () => snapshot(runtime),
-      payload => runtime.ownerWorkspace.meeting({ action: 'list', workspaceBinding: payload.workspaceBinding }),
+    ...endpoints(queries(services, runtime, () => snapshot(runtime, services.runHistory),
+      payload => services.ownerWorkspace.meeting({ action: 'list', workspaceBinding: payload.workspaceBinding }),
       payload => runtime.weixinDesktop(payload)), 'query'),
-    ...endpoints(preflights(runtime, payload => runtime.connectionTests.preview(payload)), 'preflight'),
+    ...endpoints(preflights(services, runtime), 'preflight'),
     ...endpoints({
-      [E.desktop]: payload => runtime.ownerWorkspace.desktop({ op: 'read', workspaceBinding: payload.workspaceBinding }),
+      [E.desktop]: payload => services.ownerWorkspace.desktop({ op: 'read', workspaceBinding: payload.workspaceBinding }),
     }, 'query'),
     ...endpoints({
-      [E.feishuSetup]: (payload, request) => runtime.feishuSetup.handle(payload, request.signal),
-      [E.desktopChange]: payload => runtime.ownerWorkspace.desktop(payload),
-      [E.action]: payload => action(runtime, payload),
+      [E.feishuSetup]: (payload, request) => services.feishuSetup.handle(payload, request.signal),
+      [E.desktopChange]: payload => services.ownerWorkspace.desktop(payload),
+      [E.action]: payload => action(runtime, payload, services),
     }, 'operation'),
   } satisfies Record<EndpointName, Endpoint>;
 }
 
 /** Read-mostly admin endpoint. DSH Connection owns loopback and cookie auth. */
-export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
-  const routes = routeTable(runtime);
+export function registerPanel(ctx: DshContext, runtime: PanelRuntime, services: PanelServices): void {
+  const routes = routeTable(runtime, services);
   ctx.effect(() => {
     const route = {
       path: PATH,
@@ -255,13 +271,13 @@ function str(value: unknown): string | undefined {
 }
 
 // Keep presentation labels out of authorization snapshots and confirmation hashes.
-async function snapshot(runtime: PaRuntime): Promise<Record<string, unknown>> {
+async function snapshot(runtime: PanelRuntime, history: Pick<PanelServices['runHistory'], 'projectPanel'>): Promise<Record<string, unknown>> {
   return runtime.inspectWorkspace(async () => {
     const base = runtime.snapshot();
     const repos = runtime.repos;
     const work = repos ? await repos.workItems.list(undefined, 50) : [];
     const outbox = repos ? await repos.outbox.recent(20) : [];
-    const projection = repos ? await runtime.runHistory.projectPanel(repos, work, outbox) : null;
+    const projection = repos ? await history.projectPanel(repos, work, outbox) : null;
     return {
       ...base,
       workspace: base.workspace && typeof base.workspace === 'object'
@@ -283,7 +299,7 @@ async function snapshot(runtime: PaRuntime): Promise<Record<string, unknown>> {
  * of a dispatcher branch plus a runtime forwarder plus client literals. The
  * PANEL_RPC vocabulary stays the single source for the string surface.
  */
-type PanelActionHandler = (runtime: PaRuntime, payload: PanelAction) => Promise<unknown>;
+type PanelActionHandler = (runtime: PanelRuntime, payload: PanelAction, services: PanelServices) => Promise<unknown>;
 
 function requiredBinding(payload: PanelAction): string {
   const binding = str(payload.workspaceBinding);
@@ -293,56 +309,56 @@ function requiredBinding(payload: PanelAction): string {
 
 const ACTION_HANDLERS: Readonly<Record<ActionName, PanelActionHandler>> = {
   [PANEL_RPC.actions.weixinChange]: (runtime, payload) => runtime.weixinDesktop(payload, String(payload.action ?? '')),
-  [PANEL_RPC.actions.budgetRelease]: (runtime, payload) => runtime.modelBudgets.grant(payload),
+  [PANEL_RPC.actions.budgetRelease]: (_runtime, payload, services) => services.modelBudgets.grant(payload),
   [PANEL_RPC.actions.ontologyAct]: (runtime, payload) => runtime.ontologyDesktop(payload),
   [PANEL_RPC.actions.ontologyRead]: (runtime, payload) => runtime.ontologyDesktop(payload),
   [PANEL_RPC.actions.ontologyCatalog]: (runtime, payload) => runtime.ontologyDesktop(payload),
   [PANEL_RPC.actions.materialChange]: (runtime, payload) => runtime.changeMaterial(payload),
-  [PANEL_RPC.actions.applicationCheck]: (runtime, payload) => runtime.applicationAccess.verify(payload),
-  [PANEL_RPC.actions.healthCheck]: (runtime, payload) => runtime.maintenanceHealth.check(payload),
-  [PANEL_RPC.actions.healthTest]: (runtime, payload) => runtime.connectionTests.execute(payload),
-  [PANEL_RPC.actions.healthTestCleanup]: (runtime, payload) => runtime.connectionTests.cleanup(payload),
-  [PANEL_RPC.actions.healthIdentityAccept]: (runtime, payload) => runtime.connectionDiagnostics.acceptWecomIdentity(payload),
-  [PANEL_RPC.actions.skillChange]: (runtime, payload) => runtime.workspaceSkills.change(payload),
-  [PANEL_RPC.actions.appChange]: (runtime, payload) => runtime.applications.change(payload),
-  [PANEL_RPC.actions.skillRun]: (runtime, payload) => runtime.skillRuns.command(payload),
-  [PANEL_RPC.actions.sourceCheck]: (runtime, payload) => runtime.sourceVerification.source(payload),
-  [PANEL_RPC.actions.calendarVerify]: (runtime, payload) => runtime.sourceVerification.calendar(payload),
-  [PANEL_RPC.actions.todosVerify]: (runtime, payload) => runtime.sourceVerification.todos(payload),
-  [PANEL_RPC.actions.workspaceBind]: async (runtime, payload) => {
+  [PANEL_RPC.actions.applicationCheck]: (_runtime, payload, services) => services.applicationAccess.verify(payload),
+  [PANEL_RPC.actions.healthCheck]: (_runtime, payload, services) => services.maintenanceHealth.check(payload),
+  [PANEL_RPC.actions.healthTest]: (_runtime, payload, services) => services.connectionTests.execute(payload),
+  [PANEL_RPC.actions.healthTestCleanup]: (_runtime, payload, services) => services.connectionTests.cleanup(payload),
+  [PANEL_RPC.actions.healthIdentityAccept]: (_runtime, payload, services) => services.connectionDiagnostics.acceptWecomIdentity(payload),
+  [PANEL_RPC.actions.skillChange]: (_runtime, payload, services) => services.workspaceSkills.change(payload),
+  [PANEL_RPC.actions.appChange]: (_runtime, payload, services) => services.applications.change(payload),
+  [PANEL_RPC.actions.skillRun]: (_runtime, payload, services) => services.skillRuns.command(payload),
+  [PANEL_RPC.actions.sourceCheck]: (_runtime, payload, services) => services.sourceVerification.source(payload),
+  [PANEL_RPC.actions.calendarVerify]: (_runtime, payload, services) => services.sourceVerification.calendar(payload),
+  [PANEL_RPC.actions.todosVerify]: (_runtime, payload, services) => services.sourceVerification.todos(payload),
+  [PANEL_RPC.actions.workspaceBind]: async (runtime, payload, services) => {
     const path = String(payload.path ?? '');
     const expected = payload.workspaceBinding;
     if (expected !== null && typeof expected !== 'string') throw new Error('工作区绑定标识无效，请刷新页面后重新选择。');
-    return runtime.bind(path, true, expected).then(() => snapshot(runtime));
+    return runtime.bind(path, true, expected).then(() => snapshot(runtime, services.runHistory));
   },
-  [PANEL_RPC.actions.workspaceStart]: async (runtime, payload) => {
+  [PANEL_RPC.actions.workspaceStart]: async (runtime, payload, services) => {
     if (Object.hasOwn(payload, 'path')) throw new Error('快速开始的目录由宿主创建，请勿指定路径。');
     await runtime.startWorkspace(payload.setupToken);
-    return snapshot(runtime);
+    return snapshot(runtime, services.runHistory);
   },
-  [PANEL_RPC.actions.workspaceReload]: runtime => runtime.workspacePreferences.reload().then(() => snapshot(runtime)),
-  [PANEL_RPC.actions.workspaceConfigUpdate]: (runtime, payload) => {
+  [PANEL_RPC.actions.workspaceReload]: (runtime, _payload, services) => services.workspacePreferences.reload().then(() => snapshot(runtime, services.runHistory)),
+  [PANEL_RPC.actions.workspaceConfigUpdate]: (runtime, payload, services) => {
     const config = payload.config as Record<string, unknown> | undefined;
     if (!config || typeof config !== 'object' || Array.isArray(config)) throw new ConfigError('缺少配置补丁。');
-    return runtime.workspacePreferences.update(config, requiredBinding(payload), str(payload.expectedSourcesHash), str(payload.expectedConfigHash), str(payload.expectedImpactVersion)).then(() => snapshot(runtime));
+    return services.workspacePreferences.update(config, requiredBinding(payload), str(payload.expectedSourcesHash), str(payload.expectedConfigHash), str(payload.expectedImpactVersion)).then(() => snapshot(runtime, services.runHistory));
   },
   // F36: 密钥值进工作区密钥库（.24pa/secrets.json，0600），与 AGENTS.md 解耦。
-  [PANEL_RPC.actions.workspaceSecretUpdate]: (runtime, payload) => {
+  [PANEL_RPC.actions.workspaceSecretUpdate]: (runtime, payload, services) => {
     const values = payload.values as Record<string, unknown> | undefined;
     if (!values || typeof values !== 'object' || Array.isArray(values)) throw new ConfigError('缺少密钥补丁。');
-    return runtime.workspacePreferences.updateSecrets(values, requiredBinding(payload), str(payload.expectedImpactVersion)).then(() => snapshot(runtime));
+    return services.workspacePreferences.updateSecrets(values, requiredBinding(payload), str(payload.expectedImpactVersion)).then(() => snapshot(runtime, services.runHistory));
   },
-  [PANEL_RPC.actions.connectionCheck]: runtime => runtime.connectionDiagnostics.verifyFeishu(),
-  [PANEL_RPC.actions.connectionWecomCheck]: runtime => runtime.connectionDiagnostics.verifyWecom(),
+  [PANEL_RPC.actions.connectionCheck]: (_runtime, _payload, services) => services.connectionDiagnostics.verifyFeishu(),
+  [PANEL_RPC.actions.connectionWecomCheck]: (_runtime, _payload, services) => services.connectionDiagnostics.verifyWecom(),
   [PANEL_RPC.actions.notesPoll]: async runtime => ({ verified: await runtime.pollPendingNotes() }),
   [PANEL_RPC.actions.notesRemindPoll]: async runtime => ({ sent: await runtime.dispatchReviewReminders() }),
-  [PANEL_RPC.actions.digestSupervise]: (runtime, payload) => runtime.digestCommands.supervise(Number(payload.graceMs)),
-  [PANEL_RPC.actions.planChange]: (runtime, payload) => runtime.taskPlans.submit(payload),
-  [PANEL_RPC.actions.planDelivery]: (runtime, payload) => runtime.planResults.change(payload),
-  [PANEL_RPC.actions.digestReschedule]: (runtime, payload) => runtime.digestCommands.change('adjust', payload, requiredBinding(payload)),
-  [PANEL_RPC.actions.digestSetSkill]: (runtime, payload) => runtime.digestCommands.change('skill', payload, requiredBinding(payload)),
-  [PANEL_RPC.actions.digestSetVoice]: (runtime, payload) => runtime.digestCommands.change('voice', payload, requiredBinding(payload)),
-  [PANEL_RPC.actions.digestRunNow]: (runtime, payload) => runtime.digestCommands.change('run', payload, requiredBinding(payload)),
+  [PANEL_RPC.actions.digestSupervise]: (_runtime, payload, services) => services.digestCommands.supervise(Number(payload.graceMs)),
+  [PANEL_RPC.actions.planChange]: (_runtime, payload, services) => services.taskPlans.submit(payload),
+  [PANEL_RPC.actions.planDelivery]: (_runtime, payload, services) => services.planResults.change(payload),
+  [PANEL_RPC.actions.digestReschedule]: (_runtime, payload, services) => services.digestCommands.change('adjust', payload, requiredBinding(payload)),
+  [PANEL_RPC.actions.digestSetSkill]: (_runtime, payload, services) => services.digestCommands.change('skill', payload, requiredBinding(payload)),
+  [PANEL_RPC.actions.digestSetVoice]: (_runtime, payload, services) => services.digestCommands.change('voice', payload, requiredBinding(payload)),
+  [PANEL_RPC.actions.digestRunNow]: (_runtime, payload, services) => services.digestCommands.change('run', payload, requiredBinding(payload)),
   [PANEL_RPC.actions.ttsProbe]: runtime => runtime.ttsProbe(),
   [PANEL_RPC.actions.ttsTest]: runtime => runtime.ttsTestSend(),
   [PANEL_RPC.actions.robotOpen]: async (runtime, payload) => ({ sessionId: await runtime.openLocalSession(typeof payload.workspaceBinding === 'string' ? payload.workspaceBinding : null) }),
@@ -362,12 +378,12 @@ const ACTION_HANDLERS: Readonly<Record<ActionName, PanelActionHandler>> = {
     );
     return { roles: runtime.listRoles() };
   },
-  [PANEL_RPC.actions.workRecheck]: (runtime, payload) => runtime.workControls.recheck(payload),
-  [PANEL_RPC.actions.projectMeeting]: (runtime, payload) => runtime.ownerWorkspace.meeting(payload),
-  [PANEL_RPC.actions.workChange]: (runtime, payload) => runtime.workControls.change(payload),
-  [PANEL_RPC.actions.workList]: runtime => runtime.inspectWorkspace(async () => {
+  [PANEL_RPC.actions.workRecheck]: (_runtime, payload, services) => services.workControls.recheck(payload),
+  [PANEL_RPC.actions.projectMeeting]: (_runtime, payload, services) => services.ownerWorkspace.meeting(payload),
+  [PANEL_RPC.actions.workChange]: (_runtime, payload, services) => services.workControls.change(payload),
+  [PANEL_RPC.actions.workList]: (runtime, _payload, services) => runtime.inspectWorkspace(async () => {
     const repos = runtime.repos;
-    return { items: repos ? (await runtime.runHistory.projectPanel(repos, await repos.workItems.list(undefined, 100))).items : [] };
+    return { items: repos ? (await services.runHistory.projectPanel(repos, await repos.workItems.list(undefined, 100))).items : [] };
   }),
   [PANEL_RPC.actions.testInject]: async (runtime, payload) => {
     const transport = runtime.getTransport();
@@ -399,11 +415,11 @@ const ACTION_HANDLERS: Readonly<Record<ActionName, PanelActionHandler>> = {
 };
 
 /** Dispatch one panel action through the registry (exported for seam tests). */
-export async function action(runtime: PaRuntime, payload: PanelAction): Promise<unknown> {
+export async function action(runtime: PanelRuntime, payload: PanelAction, services: PanelServices): Promise<unknown> {
   const type = String(payload.type ?? '');
   if (!Object.hasOwn(ACTION_HANDLERS, type)) {
     throw new Error('管理台只提供工作区绑定、配置重载、只读检查、事项查询与测试注入。');
   }
-  return ACTION_HANDLERS[type as ActionName](runtime, payload);
+  return ACTION_HANDLERS[type as ActionName](runtime, payload, services);
 }
 

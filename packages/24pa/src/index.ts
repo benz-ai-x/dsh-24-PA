@@ -64,7 +64,32 @@ export function apply(ctx: DshContext, config: any) {
   ctx.on('agent/created', async ({ agent }) => { await runtime.skillRuns.attach(agent); await runtime.workerRuns.attach(agent); });
   ctx.on('agent/pre-step', ({ agent, messages }, next) => runtime.planStep(agent, messages, next));
   ctx.on('session/event', (session, event) => runtime.onSessionEvent(session, event));
-  registerPanel(ctx, runtime);
+  registerPanel(ctx, runtime, {
+    applicationAccess: runtime.applicationAccess,
+    applications: runtime.applications,
+    connectionDiagnostics: runtime.connectionDiagnostics,
+    connectionTests: runtime.connectionTests,
+    digestCatalog: runtime.digestCatalog,
+    digestCommands: runtime.digestCommands,
+    feishuSetup: runtime.feishuSetup,
+    installationStatus: runtime.installationStatus,
+    maintenance: runtime.maintenance,
+    maintenanceHealth: runtime.maintenanceHealth,
+    modelBudgets: runtime.modelBudgets,
+    ownerWorkspace: runtime.ownerWorkspace,
+    planEngine: runtime.planEngine,
+    planResults: runtime.planResults,
+    get reminders() { return runtime.reminders; },
+    runHistory: runtime.runHistory,
+    skillRuns: runtime.skillRuns,
+    sourcePanel: runtime.sourcePanel,
+    sourceVerification: runtime.sourceVerification,
+    taskPlans: runtime.taskPlans,
+    workControls: runtime.workControls,
+    workerRuns: runtime.workerRuns,
+    workspacePreferences: runtime.workspacePreferences,
+    workspaceSkills: runtime.workspaceSkills,
+  });
   ctx.effect(() => {
     void runtime
       .start()

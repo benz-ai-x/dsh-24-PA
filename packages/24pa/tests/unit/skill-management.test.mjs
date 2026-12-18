@@ -169,7 +169,7 @@ describe('Skill 管理读取与导出', () => {
     const executions = new WorkspaceExecution();
     let route;
     const runtime = { workspaceSkills: { management: manager }, inspectWorkspace: fn => executions.read(fn), delegate: vi.fn(), digestRunNow: vi.fn(), updateWorkspaceConfig: vi.fn() };
-    registerPanel({ effect: fn => fn(), connection: { fetch: { register: value => { route = value; } } } }, runtime);
+    registerPanel({ effect: fn => fn(), connection: { fetch: { register: value => { route = value; } } } }, runtime, runtime);
     const call = async (endpoint, payload) => (await route.fetch(new Request('http://localhost/api/24pa', { method: 'POST', body: JSON.stringify({ endpoint, payload }) }))).json();
     const catalog = await call('skills.catalog', { workspaceBinding: 'workspace-a' });
     expect(catalog.ok).toBe(true);

@@ -9,9 +9,9 @@ let f, request, run, read;
 beforeEach(async () => {
   f = await fixture({ wecomCliBin: process.execPath });
   await f.rt.start();
-  const { workspaceBinding, workspace } = await action(f.rt, { type: 'workspace.start', setupToken: f.rt.snapshot().setupToken });
+  const { workspaceBinding, workspace } = await action(f.rt, { type: 'workspace.start', setupToken: f.rt.snapshot().setupToken }, f.rt);
   read = () => f.rt.applicationAccess.list(workspaceBinding);
-  request = (scope, extra) => action(f.rt, { type: 'application.check', scope, workspaceBinding, configVersion: workspace.configVersion, ...extra });
+  request = (scope, extra) => action(f.rt, { type: 'application.check', scope, workspaceBinding, configVersion: workspace.configVersion, ...extra }, f.rt);
   run = vi.spyOn(f.rt.wecomChannels, 'wecomRun').mockResolvedValue({
     raw: { extra_identity_context: '授权真人用户身份： 名字：本人 ID：current-user 机器人身份： 名字：私助 ID：bot-a' }, data: {},
   });

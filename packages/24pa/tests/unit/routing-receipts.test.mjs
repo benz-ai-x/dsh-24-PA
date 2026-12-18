@@ -149,17 +149,17 @@ describe('平台写了 1 次，本地回执丢了', () => {
     const inspected = await f.rt.runHistory.work({ workId, workspaceBinding });
     const payload = { type: 'work.recheck', workId, workspaceBinding, expectedRevision: inspected.work.revision };
     expect(inspected.unsettled).toMatchObject([{ operationId, target: '团队日历（cal-team）' }]);
-    await expect(action(f.rt, { ...payload, workspaceBinding: 'previous' })).rejects.toThrow('工作区');
-    await expect(action(f.rt, { ...payload, expectedRevision: inspected.work.revision + 1 })).rejects.toThrow('交办');
-    await expect(action(f.rt, { ...payload, workId: 'missing' })).rejects.toThrow('交办');
+    await expect(action(f.rt, { ...payload, workspaceBinding: 'previous' }, f.rt)).rejects.toThrow('工作区');
+    await expect(action(f.rt, { ...payload, expectedRevision: inspected.work.revision + 1 }, f.rt)).rejects.toThrow('交办');
+    await expect(action(f.rt, { ...payload, workId: 'missing' }, f.rt)).rejects.toThrow('交办');
     await f.rows("update pa24.work_item set decision_id = 'wrong' where id = $1", [workId]);
-    await expect(action(f.rt, payload)).rejects.toThrow('接纳');
+    await expect(action(f.rt, payload, f.rt)).rejects.toThrow('接纳');
     await f.rows('update pa24.work_item set decision_id = $2 where id = $1', [workId, inspected.work.decision_id]);
     expect(await listCalls(f)).toHaveLength(reads);
 
-    expect(await action(f.rt, payload)).toMatchObject({ workspaceBinding, checks: [{ operationId, outcome: 'settled' }] });
+    expect(await action(f.rt, payload, f.rt)).toMatchObject({ workspaceBinding, checks: [{ operationId, outcome: 'settled' }] });
     expect((await f.rt.runHistory.work({ workId, workspaceBinding })).unsettled).toEqual([]);
-    expect((await action(f.rt, payload)).checks).toEqual([]);
+    expect((await action(f.rt, payload, f.rt)).checks).toEqual([]);
     expect(await operations(f, workId)).toMatchObject([{ id: operationId, status: 'succeeded' }]);
     expect(await businessRecord(f)).toHaveLength(1);
     expect(await createCalls(f)).toHaveLength(1);
