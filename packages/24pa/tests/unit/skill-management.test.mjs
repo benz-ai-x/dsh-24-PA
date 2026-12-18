@@ -23,6 +23,14 @@ function setup(options = {}) {
 }
 
 describe('Skill 管理读取与导出', () => {
+  it('无效名称和非工作区来源不触发宿主目录查询', async () => {
+    const { manager, registry } = setup();
+    for (const id of ['project-dsh:', 'project-dsh:x--y', 'project-dsh:Legacy', 'user-dsh:valid-skill']) {
+      await expect(manager.inspect(id, 'workspace-a')).rejects.toThrow(/来源或名称无效/);
+    }
+    expect(registry.get).not.toHaveBeenCalled();
+  });
+
   it('采纳核对实际包与已查看定义，原生发现缓存未刷新也不能复制改动后的正文', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pa24-adopt-'));
     try {
@@ -160,7 +168,7 @@ describe('Skill 管理读取与导出', () => {
     const { manager } = setup();
     const executions = new WorkspaceExecution();
     let route;
-    const runtime = { skillManagement: manager, inspectWorkspace: fn => executions.read(fn), delegate: vi.fn(), digestRunNow: vi.fn(), updateWorkspaceConfig: vi.fn() };
+    const runtime = { workspaceSkills: { management: manager }, inspectWorkspace: fn => executions.read(fn), delegate: vi.fn(), digestRunNow: vi.fn(), updateWorkspaceConfig: vi.fn() };
     registerPanel({ effect: fn => fn(), connection: { fetch: { register: value => { route = value; } } } }, runtime);
     const call = async (endpoint, payload) => (await route.fetch(new Request('http://localhost/api/24pa', { method: 'POST', body: JSON.stringify({ endpoint, payload }) }))).json();
     const catalog = await call('skills.catalog', { workspaceBinding: 'workspace-a' });

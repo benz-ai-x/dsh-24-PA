@@ -18,7 +18,7 @@ import { sameBusinessSource } from './business-read-scope.js';
 import { planTriggerId } from './repo/plan-trigger.js';
 import { planEvidence } from './plan-occurrence-evidence.js';
 import { previewPlanTimes } from './plan-time.js';
-import { serviceKind } from './plan-conversation.js';
+import { listMorningPlans } from './task-plan.js';
 import { taskPlanForm } from './task-plan-service.js';
 
 type MorningHost = Pick<PaRuntime, 'applications' | 'config' | 'planEngine' | 'repos' | 'secretValue' | 'sourceCalendar' | 'sourceTodo'>;
@@ -152,7 +152,7 @@ export async function morningPreview(runtime: MorningHost, scope: DesktopScope, 
   const selected = input.itemId ? briefs.find(i => i.id === input.itemId)
     : !input.planId && drafts.length === 1 ? drafts[0] : undefined;
   if (input.itemId && !selected) throw changed();
-  const plans = (await runtime.repos!.digests.listPlans() as TaskPlanRow[]).filter(row => !row.recycled_at && serviceKind(row) === 'morning');
+  const plans = await listMorningPlans(runtime.repos!.digests);
   const requestedId = input.planId ?? selected?.planId;
   const original = requestedId ? plans.find(p => p.id === requestedId) : selected ? undefined : plans[0];
   if (requestedId && (!original || selected && requestedId !== selected.planId)) throw changed();

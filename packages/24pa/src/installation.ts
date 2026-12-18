@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
-import { OFFICIAL, type CliSource } from './cli-source.js';
+import { CliUnavailableError, OFFICIAL, type CliLocation, type CliSource, type VendorCli } from './cli-source.js';
 import type { DshContext, ProfileContextService } from './host.js';
+import type { Repos } from './repo/index.js';
+import { nowIso } from './util.js';
 
 type Host = Pick<DshContext, 'get'>;
 type App = 'wecom' | 'feishu';
@@ -102,4 +104,41 @@ export function installationHost(ctx: Host) {
     } catch { /* The optional peer dependency could resolve to a different installation. */ }
   }
   return { profile: profile?.name ?? null, version, compatibility, model };
+}
+
+interface InstallationStatusDeps {
+  host(): Host;
+  read<T>(work: () => Promise<T>): Promise<T>;
+  selection(): { workspaceBinding: string | null; setupState: 'new' | 'ready' | 'recovery' | 'unavailable' };
+  savedWorkspace(): Promise<{ path: string } | null>;
+  ledger(): Pick<Repos, 'health' | 'skillRuns'> | null;
+  findCli(id: VendorCli): CliLocation | CliUnavailableError;
+}
+
+/** Installation is a read of the current profile, including before binding a workspace. */
+export class InstallationStatus {
+  constructor(private readonly deps: InstallationStatusDeps) {}
+
+  components() {
+    const supply = (id: VendorCli) => {
+      const found = this.deps.findCli(id);
+      return found instanceof CliUnavailableError ? 'missing' : found.source;
+    };
+    return inspectComponents(this.deps.host(), { feishu: supply('lark'), wecom: supply('wecom') });
+  }
+
+  read(binding: unknown) {
+    return this.deps.read(async () => {
+      const { workspaceBinding, setupState } = this.deps.selection();
+      if (binding !== workspaceBinding) throw new Error('工作区已切换，请刷新后重新选择。');
+      const saved = setupState === 'recovery' ? await this.deps.savedWorkspace().catch(() => null) : null;
+      const repos = this.deps.ledger();
+      const active = repos ? await Promise.all([
+        repos.health.impacts(), repos.health.unsettledWrites(), repos.skillRuns.hasUnsettled(),
+      ]).then(([impact, writes, skills]) => ({ work: impact.work, outbox: impact.outbox, writes, skills })) : null;
+      const components = await this.components();
+      return { workspaceBinding, setupState, originalPath: saved?.path ?? null, active, components,
+        ...installationHost(this.deps.host()), checkedAt: nowIso() };
+    });
+  }
 }

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { Window } from 'happy-dom';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
 import { sourceConfigurationFingerprint } from '../../lib/source-config.js';
-let React, act, createRoot, win, root, container, requests, binding, failed, pending, poll, sourceFailed, sourceConfig, sourceEvidence, evidenceState, saveBarrier, todoResponse, sourcesGate, sourceHash, evidenceGate;
+let React, act, createRoot, win, root, Panel, container, requests, binding, failed, pending, poll, sourceFailed, sourceConfig, sourceEvidence, evidenceState, saveBarrier, todoResponse, sourcesGate, sourceHash, evidenceGate;
 beforeAll(async () => {
   win = new Window({ url: 'http://localhost/' });
   for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLSelectElement', 'Event', 'MouseEvent', 'KeyboardEvent', 'localStorage']) vi.stubGlobal(key, key === 'window' ? win : win[key]);
@@ -57,7 +57,7 @@ beforeEach(async () => {
       : req.endpoint === 'health' ? { capabilities: [] } : req.endpoint === 'memory' ? { items: [], total: 0, matched: 0 } : {};
     return { ok: true, json: async () => ({ ok: true, value }) };
   }));
-  let module, Panel; win.__ModuleLoader__ = { load: value => { module = value; } };
+  let module; win.__ModuleLoader__ = { load: value => { module = value; } };
   new Function('window', 'document', 'navigator', await readFile(new URL('../../client.js', import.meta.url), 'utf8'))(win, win.document, win.navigator);
   module.factory(name => { if (name !== 'react') throw Error(name); return React; }).apply({ effect: fn => fn(),
     locale: { register: () => () => {}, bind: () => key => key, resolveText: ({ zh }) => zh, subscribe: () => () => {}, getSnapshot: () => 'zh' },
@@ -374,4 +374,41 @@ it('焦点在弹层外时，Tab 与 Shift+Tab 分别回到弹层首尾控件', a
   win.document.body.focus();
   win.document.activeElement.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
   expect(win.document.activeElement).toBe(last);
+});
+
+
+it('最上层抽屉独占 Esc；输入法确认不关闭，下层恢复原焦点', async () => {
+  const opener = button('配置待办来源');
+  opener.focus();
+  await click('配置待办来源');
+  const firstTitle = drawer().querySelector('[data-drawer-title]');
+  expect(win.document.activeElement).toBe(firstTitle);
+
+  const sibling = win.document.createElement('div');
+  win.document.body.append(sibling);
+  const siblingRoot = createRoot(sibling);
+  try {
+    await act(async () => siblingRoot.render(React.createElement(Panel)));
+    await act(async () => sibling.querySelector('#pa24-tab-work').click());
+    const card = [...sibling.querySelectorAll('button')].find(node => node.getAttribute('aria-label')?.endsWith('：待办'));
+    await act(async () => card.click());
+    const secondOpener = [...sibling.querySelectorAll('button')].find(node => node.textContent === '配置待办来源');
+    await act(async () => secondOpener.click());
+    const top = sibling.querySelector('[role=dialog]');
+    expect(win.document.activeElement).toBe(top.querySelector('[data-drawer-title]'));
+    const escape = async isComposing => act(async () => win.document.activeElement.dispatchEvent(
+      new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, isComposing })));
+    await escape(true);
+    expect(sibling.querySelector('[role=dialog]')).toBe(top);
+    await escape(false);
+    expect(sibling.querySelector('[role=dialog]')).toBeNull();
+    expect(drawer()).toBeTruthy();
+    expect(win.document.activeElement).toBe(firstTitle);
+    await escape(false);
+    expect(drawer()).toBeNull();
+    expect(win.document.activeElement).toBe(opener);
+  } finally {
+    await act(async () => siblingRoot.unmount());
+    sibling.remove();
+  }
 });

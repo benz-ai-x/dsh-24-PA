@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { migrationsFor } from './db.js';
 import type { DshContext } from './host.js';
 import { WorkspaceBackup, safePath, safeRead, within, RESTORE_ISOLATION_FILE } from './backup.js';
-import { sha256Hex } from './handwriting.js';
+import { hash } from './util.js';
 import { parseWorkspaceIdentity } from './ledger-identity.js';
 import { MemoryStore, parseMemoryFile, emptyMemory, planMemoryRestore, memoryHash, canonical } from './memory.js';
 import type { MemoryFile } from './memory.js';
@@ -20,10 +20,10 @@ import { UNSETTLED_WORK_STATUSES, type WorkItemRow } from './repo/work.js';
 /** `warning` marks a step that passed with something the owner should know (#336). */
 export interface RecoveryStep { id: string; status: 'passed' | 'failed' | 'not_checked' | 'required'; message: string; evidence?: unknown; warning?: boolean }
 export interface RestoreContext { workspace: string; workspaceId: string; ownerOpenId: string; binding: string; host: DshContext; sourceRoots: string[] }
-const digest = (value: unknown) => sha256Hex(Buffer.from(canonical(value)));
+const digest = (value: unknown) => hash(canonical(value));
 
 async function memoryAt(workspace: string): Promise<{ file: MemoryFile; present: boolean; bytesHash: string }> {
-  try { const raw = await readFile(join(workspace, '.24pa/memory.json')); return { file: parseMemoryFile(raw.toString()), present: true, bytesHash: sha256Hex(raw) }; }
+  try { const raw = await readFile(join(workspace, '.24pa/memory.json')); return { file: parseMemoryFile(raw.toString()), present: true, bytesHash: hash(raw) }; }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { file: emptyMemory(), present: false, bytesHash: 'absent' }; throw error; }
 }
 
@@ -49,7 +49,7 @@ export async function previewRestore(context: RestoreContext, backupDir: string)
   const current = await currentMemoryEvidence(context.workspace);
   const backup = await memoryAt(join(backupDir, 'workspace'));
   const plan = planMemoryRestore(current.file, backup.file);
-  const manifestHash = sha256Hex(manifestBytes);
+  const manifestHash = hash(manifestBytes);
   const evidence = { manifestHash, currentHash: current.bytesHash, backupMemoryHash: backup.bytesHash, workspaceId: context.workspaceId, binding: context.binding };
   return { backupDir, manifestHash, currentRevision: plan.currentRevision, backupRevision: plan.backupRevision,
     added: plan.added, protectedIds: plan.protectedIds, conflicts: plan.conflicts, currentMemoryPresent: current.present,
@@ -78,7 +78,7 @@ async function copyVerified(backupDir: string, target: string, manifest: any) {
   await writeFile(join(target, 'workspace', RESTORE_ISOLATION_FILE), JSON.stringify({ version: 1, state: 'isolated', backupDir, createdAt: new Date().toISOString(), reason: '恢复演练副本；禁止业务执行。' }), { mode: 0o600, flag: 'wx' });
   for (const part of manifest.parts) {
     const bytes = await safeRead(backupDir, part.path);
-    if (sha256Hex(bytes) !== part.sha256 || bytes.length !== part.bytes) throw new Error('预览后备份内容发生变化，请重新校验。');
+    if (hash(bytes) !== part.sha256 || bytes.length !== part.bytes) throw new Error('预览后备份内容发生变化，请重新校验。');
     if (String(part.id).endsWith('-manifest')) {
       const id = String(part.id).replace(/-manifest$/, '');
       if (!['workspace', 'dsh-state', 'sessions', 'storages', 'attachments'].includes(id)) throw new Error('未知备份集合。');
@@ -90,7 +90,7 @@ async function copyVerified(backupDir: string, target: string, manifest: any) {
       }
       for (const file of listing.files) {
         const data = await safeRead(join(backupDir, id), file.path);
-        if (sha256Hex(data) !== file.sha256 || data.length !== file.bytes) throw new Error('复制期间备份文件发生变化，请重新校验。');
+        if (hash(data) !== file.sha256 || data.length !== file.bytes) throw new Error('复制期间备份文件发生变化，请重新校验。');
         if (id === 'workspace' && file.path === RESTORE_ISOLATION_FILE) continue;
         await mkdir(dirname(join(target, id, file.path)), { recursive: true });
         await writeFile(join(target, id, file.path), data, { mode: 0o600, flag: 'wx' });
@@ -354,7 +354,7 @@ function reconciliation(records: Record<string, Record<string, any>[]>, storage:
 export async function inspectRecovery(context: RestoreContext, backupDir: string, targetDir: string, mergeMemory: boolean, previewToken?: string) {
   const steps: RecoveryStep[] = [];
   const manifestBytes = await safeRead(backupDir, 'backup-manifest.json');
-  const manifestHash = sha256Hex(manifestBytes), manifest = JSON.parse(manifestBytes.toString());
+  const manifestHash = hash(manifestBytes), manifest = JSON.parse(manifestBytes.toString());
   const fileCheck = await WorkspaceBackup.verify(backupDir);
   steps.push({ id: 'files', status: fileCheck.complete ? 'passed' : 'failed', message: fileCheck.message, evidence: { coverage: fileCheck.coverage, parts: fileCheck.parts } });
   if (!fileCheck.complete) return { backupDir, manifestHash, complete: false, steps, message: '备份校验未通过，尚未导入账本或准备恢复副本。' };
@@ -372,7 +372,7 @@ export async function inspectRecovery(context: RestoreContext, backupDir: string
     if (typeof path !== 'string' || !isAbsolute(sourceRoot)) throw new Error('缺少资料源路径映射');
     const rel = isAbsolute(path) ? relative(sourceRoot, path) : path;
     const data = await safeRead(join(target, 'workspace'), rel);
-    if (sha256Hex(data) !== expected || (bytes !== undefined && bytes !== data.length)) throw new Error('资料字节/摘要不符');
+    if (hash(data) !== expected || (bytes !== undefined && bytes !== data.length)) throw new Error('资料字节/摘要不符');
   };
   let ledger: Awaited<ReturnType<typeof openBackupLedger>> | undefined;
   let snapshot: Awaited<ReturnType<BackupInspectionRepo['read']>> | undefined;
@@ -443,7 +443,7 @@ export async function inspectRecovery(context: RestoreContext, backupDir: string
   steps.push({ id: 'remote-reconciliation', status: 'required', message: '切换前逐项查询原平台、身份和容器，核对旧运行、待发、已知远端对象与备份后动作。检查器没有发起外部请求或创建/重发对象。', evidence: reconciliationItems });
   steps.push({ id: 'credentials', status: 'required', message: '密钥和授权缓存未恢复；在隔离环境通过专门凭据机制重新配置并验证原身份，不能把环境引用名当授权通过。' });
   steps.push({ id: 'cutover', status: 'required', message: '当前仅完成隔离检查。保留原目录，停止现场 Host 后按指南人工切换；禁止删除隔离标记后直接自动恢复旧计划或 Outbox。' });
-  if (sha256Hex(await safeRead(backupDir, 'backup-manifest.json')) !== manifestHash) steps.push({ id: 'source-stability', status: 'failed', message: '检查期间备份清单发生变化，请重新校验。' });
+  if (hash(await safeRead(backupDir, 'backup-manifest.json')) !== manifestHash) steps.push({ id: 'source-stability', status: 'failed', message: '检查期间备份清单发生变化，请重新校验。' });
   const complete = !steps.some(step => ['failed', 'not_checked'].includes(step.status));
   const result = { backupDir, targetDir: target, manifestHash, complete, productionReady: false, steps,
     sourceVersion: { format: manifest.formatVersion, schema: manifest.schemaVersion, versions: manifest.versions ?? null },

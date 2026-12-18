@@ -660,24 +660,36 @@ window.__ModuleLoader__.load({
             h('div', { className: 'pa24-memory-revisions' }, h('div', null, h('strong', null, L('修改前', 'Before')), h('pre', null, row.before ? JSON.stringify(row.before, null, 2) : L('无正文', 'No content'))), h('div', null, h('strong', null, L('修改后', 'After')), h('pre', null, row.after ? JSON.stringify(row.after, null, 2) : L('无正文', 'No content')))))) : h('p', { className: 'pa24-meta' }, L('没有可证明的修订快照；当前 JSON 内容仍可查阅。', 'No proven revision snapshots; the current JSON remains available.')));
         }
 
+        function useWorkspaceList(binding, query, revision, read, workspaceChanged) {
+          const [view, setView] = React.useState({ status: 'loading', data: null, error: '' });
+          React.useEffect(() => {
+            const abort = new AbortController();
+            const preserve = (status, error = '') => setView(previous => ({ binding, query, status, error,
+              data: previous.binding === binding && previous.query === query ? previous.data : null }));
+            preserve('loading');
+            void read(abort.signal).then(data => {
+              if (abort.signal.aborted) return;
+              if (data.workspaceBinding === binding) setView({ binding, query, status: 'ready', data, error: '' });
+              else if (workspaceChanged) preserve('workspace-changed');
+            }).catch(error => { if (!abort.signal.aborted) preserve('error', error.message); });
+            return () => abort.abort();
+          }, [binding, query, revision]);
+          if (view.binding !== binding || view.query !== query) return { status: 'loading', data: null, error: '' };
+          return view.status === 'workspace-changed' ? { ...view, status: 'error', error: L(...workspaceChanged) } : view;
+        }
+
         function MemoryView({ workspace, binding, openRobot }) {
           const initial = { query: '', category: '', confirmation: '', lifecycle: '', freshness: '', project: '', sourceState: '', conflict: '' };
           const [filters, setFilters] = React.useState(initial), [draft, setDraft] = React.useState(''), [offset, setOffset] = React.useState(0), [tick, setTick] = React.useState(0);
-          const [view, setView] = React.useState({ key: '', status: 'loading', data: null, error: '' });
           const [historyId, setHistoryId] = React.useState(null), [maintenance, setMaintenance] = React.useState(null), [instruction, setInstruction] = React.useState(''), [note, setNote] = React.useState('');
-          const key = JSON.stringify([workspace.path, binding, filters, offset]);
-          React.useEffect(() => {
-            const abort = new AbortController();
-            setView(previous => ({ key, status: 'loading', data: previous.key === key ? previous.data : null, error: '' }));
-            void rpc('memory', { ...filters, offset, workspaceBinding: binding }, abort.signal).then(data => { if (data.workspaceBinding !== binding) throw new Error(L('工作区已变化，请刷新后重试。', 'Workspace changed; refresh and retry.')); if (!abort.signal.aborted) setView({ key, status: 'ready', data, error: '' }); })
-              .catch(error => { if (!abort.signal.aborted) setView(previous => ({ key, status: 'error', data: previous.key === key ? previous.data : null, error: error.message })); });
-            return () => abort.abort();
-          }, [key, tick]);
+          const view = useWorkspaceList(binding, JSON.stringify([workspace.path, filters, offset]), tick,
+            signal => rpc('memory', { ...filters, offset, workspaceBinding: binding }, signal),
+            ['工作区已变化，请刷新后重试。', 'Workspace changed; refresh and retry.']);
           const retry = () => setTick(value => value + 1);
           const update = (name, value) => { setFilters(previous => ({ ...previous, [name]: value })); setOffset(0); };
           const search = () => { update('query', draft.trim()); retry(); };
           const clear = () => { setFilters(initial); setDraft(''); setOffset(0); };
-          const data = view.key === key ? view.data : null;
+          const data = view.data;
           const categories = { preference: L('个人偏好', 'Preference'), fact: L('事实', 'Fact'), project: L('项目', 'Project'), decision: L('决定', 'Decision') };
           const lifeLabels = { active: L('使用中', 'Active'), inactive: L('已停用', 'Inactive'), recycled: L('已回收', 'Recycled') };
           const scopeLabels = { personal: L('个人', 'Personal'), company: L('公司', 'Company'), project: L('项目', 'Project') };
@@ -1545,6 +1557,21 @@ window.__ModuleLoader__.load({
             'vision-route': L('手写视觉路由', 'Handwriting vision route'), 'lark-cli': L('飞书 CLI', 'Feishu CLI'), 'calendar-sync': L('日历同步', 'Calendar sync'),
             'wecom-cli': L('企业微信 CLI', 'WeCom CLI'), tts: L('语音引擎', 'Voice engine'), 'extra-local-tools': L('本地工具扩展', 'Local tool extensions'), 'qwennote-channel': L('听记通道', 'Minutes channel'),
           }[id] || id);
+          const capabilityMessage = c => {
+            if (c.id !== 'wecom-cli') return technicalText(c.message);
+            const savedStatus = {
+              verified: 'The saved read-only WeCom check passed.',
+              fault: 'The saved WeCom check found a problem. Review the connection, then run the read-only check again.',
+              stale: 'The saved WeCom check is out of date. Run a read-only check for the current configuration and account.',
+              partial: 'Full WeCom access has yet to be confirmed. Review the available evidence before using this source.',
+              unverified: 'The saved WeCom check could not verify access.',
+              disabled: 'WeCom access was disabled when this check was recorded.',
+            }[c.detail?.state];
+            if (savedStatus) return L(c.message, savedStatus);
+            return c.state === 'info'
+              ? L(c.message, 'WeCom is configured. No access check result is available. To run a read-only check, use pa24_connection with action=wecom_check.')
+              : technicalText(c.message);
+          };
           const button = (name, label, onClick, props = {}) => h('button', { type: 'button', onClick, ...props }, icon(name), label);
           return h('section', null,
             sectionHead('pulse', title || L('健康与预算', 'Health & budget'), L('能力可用性、同步新鲜度与本 Host 的投入统计；凭据不进入诊断。', 'Capability availability, sync freshness, and this host’s usage; secrets never enter diagnostics.'),
@@ -1555,7 +1582,7 @@ window.__ModuleLoader__.load({
             view.status === 'ready' && h('div', { className: 'pa24-card' },
               h('div', { className: 'pa24-ready' }, (view.data.capabilities ?? []).map(c => h('div', { key: c.id, className: 'pa24-ready-item pa24-tone-' + (c.state === 'ok' ? 'blue' : c.state === 'warn' ? 'amber' : c.state === 'info' ? 'neutral' : 'danger') }, icon(c.state === 'ok' ? 'check' : c.state === 'info' ? 'info' : 'alert', { width: 17, height: 17 }), h('div', null,
                 h('div', { className: 'pa24-row pa24-between' }, h('strong', null, capName(c.id)), badgeOfCap(c)),
-                h('p', { className: 'pa24-meta' }, technicalText(c.message)),
+                h('p', { className: 'pa24-meta' }, capabilityMessage(c)),
                 (c.detail?.nextSteps ?? []).length > 0 && h('details', null, h('summary', null, L('处理建议', 'Next steps')), (c.detail.nextSteps).map((step, i) => h('p', { key: i, className: 'pa24-note pa24-meta' }, technicalText(step)))))))),
               view.data.usage && h('div', { style: { marginTop: 14 } }, fields([
                 [L('模型轮次', 'Model turns'), view.data.usage.modelTurns], [L('输入笔记页', 'Note pages in'), view.data.usage.notePagesInput], [L('生成裁片', 'Crops generated'), view.data.usage.noteCrops],
@@ -1849,21 +1876,13 @@ window.__ModuleLoader__.load({
         function BackupDetail({ state, config, button, openRobot }) {
           const binding = state.workspaceBinding, tz = tzOf(state);
           const [operation, setOperation] = React.useState('all'), [offset, setOffset] = React.useState(0), [tick, setTick] = React.useState(0), [selected, setSelected] = React.useState(null);
-          const [view, setView] = React.useState({ key: '', status: 'loading', data: null, error: '' });
           const [task, setTask] = React.useState('backup_create'), [backupDir, setBackupDir] = React.useState(''), [targetDir, setTargetDir] = React.useState(''), [instruction, setInstruction] = React.useState(''), [note, setNote] = React.useState('');
-          const key = JSON.stringify([binding, operation, offset]);
-          React.useEffect(() => {
-            const abort = new AbortController();
-            setView(previous => ({ key, status: 'loading', data: previous.key === key ? previous.data : null, error: '' }));
-            rpc('backups', { operation, offset, workspaceBinding: binding }, abort.signal).then(data => {
-              if (data.workspaceBinding !== binding) throw new Error(L('工作区已变化，请刷新。', 'Workspace changed; refresh.'));
-              if (!abort.signal.aborted) setView({ key, status: 'ready', data, error: '' });
-            }).catch(error => { if (!abort.signal.aborted) setView(previous => ({ key, status: 'error', data: previous.key === key ? previous.data : null, error: error.message })); });
-            return () => abort.abort();
-          }, [key, tick]);
+          const current = useWorkspaceList(binding, JSON.stringify([operation, offset]), tick,
+            signal => rpc('backups', { operation, offset, workspaceBinding: binding }, signal),
+            ['工作区已变化，请刷新。', 'Workspace changed; refresh.']);
           React.useEffect(() => { const timer = setInterval(() => setTick(value => value + 1), 5000); return () => clearInterval(timer); }, []);
           React.useEffect(() => { setSelected(null); setInstruction(''); setNote(''); }, [binding, operation]);
-          const current = view.key === key ? view : { status: 'loading', data: null, error: '' }, data = current.data;
+          const data = current.data;
           const prepare = () => {
             const requestId = 'backup-' + (globalThis.crypto?.randomUUID?.() || Date.now().toString(36));
             const text = task === 'backup_create' ? L(`请为当前工作区创建一次联合备份，targetDir=${JSON.stringify(targetDir)}，requestId=${requestId}。备份形成后展示记录和实际覆盖范围。`,
@@ -3382,30 +3401,50 @@ window.__ModuleLoader__.load({
                 diagnostic && h('div', { className: 'pa24-note' }, h('p', null, technicalText(diagnostic.message)), h('pre', { className: 'pa24-json' }, diagnostic.content), h('button', { type: 'button', onClick: () => saveDownload(diagnostic) }, L('确认下载这份诊断', 'Confirm diagnostic download'))))));
         }
 
-        function HistoryDrawer({ title, subtitle, onClose, tabs, children }) {
-          const [section, setSection] = React.useState(tabs?.[0]?.[0] || 'overview');
-          const dialog = React.useRef(null), closeButton = React.useRef(null), previousFocus = React.useRef(null), closeHandler = React.useRef(onClose);
-          closeHandler.current = onClose;
+        const drawerFocus = [];
+        const activeDrawer = () => drawerFocus.reduce((top, drawer) => top && drawer.node.contains(top.node) ? top : drawer, null);
+        function useDrawerFocus(onClose, initialSelector) {
+          const dialog = React.useRef(null), close = React.useRef(onClose);
+          close.current = onClose;
           React.useEffect(() => {
-            previousFocus.current = document.activeElement;
-            closeButton.current?.focus();
+            const node = dialog.current, active = activeDrawer();
+            const drawer = { node, previous: active && node.contains(active.node) ? active.previous : document.activeElement };
+            drawerFocus.push(drawer);
+            const initial = node.querySelector(initialSelector) || node;
+            if (activeDrawer() === drawer) initial.focus();
             const onKey = event => {
-              if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeHandler.current(); return; }
-              if (event.key !== 'Tab' || !dialog.current) return;
-              const focusable = [...dialog.current.querySelectorAll('button:not([disabled]),a[href],input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex="-1"])')]
-                .filter(node => !node.closest('[hidden]') && !(node.closest('details:not([open])') && node.tagName !== 'SUMMARY'));
-              if (!focusable.length) { event.preventDefault(); dialog.current.focus(); return; }
-              const first = focusable[0], last = focusable.at(-1), current = document.activeElement;
-              if (event.shiftKey && (current === first || !dialog.current.contains(current))) { event.preventDefault(); last.focus(); }
-              else if (!event.shiftKey && (current === last || !dialog.current.contains(current))) { event.preventDefault(); first.focus(); }
+              if (activeDrawer() !== drawer || event.isComposing) return;
+              if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close.current(); return; }
+              if (event.key !== 'Tab') return;
+              const items = [...node.querySelectorAll('button,input,select,textarea,a[href],summary,[tabindex]')].filter(item => {
+                if ((item.tabIndex < 0 && item.tagName !== 'SUMMARY') || item.matches(':disabled,[tabindex="-1"]') || item.closest('[hidden],[inert]')) return false;
+                const closedDetails = item.closest('details:not([open])');
+                return !closedDetails || (item === closedDetails.querySelector('summary') && !closedDetails.parentElement.closest('details:not([open])'));
+              });
+              const first = items[0] || node, last = items.at(-1) || node, current = document.activeElement;
+              if (current === node || !node.contains(current) || (event.shiftKey ? current === first || current === initial : current === last)) {
+                event.preventDefault();
+                (event.shiftKey ? last : first).focus();
+              }
             };
             document.addEventListener('keydown', onKey, true);
-            return () => { document.removeEventListener('keydown', onKey, true); if (previousFocus.current?.isConnected) previousFocus.current.focus(); };
-          }, []);
+            return () => {
+              const wasActive = activeDrawer() === drawer;
+              document.removeEventListener('keydown', onKey, true);
+              drawerFocus.splice(drawerFocus.indexOf(drawer), 1);
+              if (wasActive && drawer.previous?.isConnected) drawer.previous.focus();
+            };
+          }, [initialSelector]);
+          return dialog;
+        }
+
+        function HistoryDrawer({ title, subtitle, onClose, tabs, children }) {
+          const [section, setSection] = React.useState(tabs?.[0]?.[0] || 'overview');
+          const dialog = useDrawerFocus(onClose, '.pa24-drawer-close');
           const current = tabs?.find(([value]) => value === section);
           return h('div', { className: 'pa24-drawer-backdrop' }, h('section', { ref: dialog, className: 'pa24-drawer', role: 'dialog', 'aria-modal': true, 'aria-labelledby': 'pa24-history-drawer-title', tabIndex: -1 },
             h('header', { className: 'pa24-drawer-header' }, h('div', null, h('h2', { id: 'pa24-history-drawer-title' }, title), h('p', { className: 'pa24-meta' }, subtitle)),
-              h('button', { ref: closeButton, type: 'button', className: 'pa24-drawer-close', 'aria-label': L('关闭详情', 'Close details'), onClick: () => closeHandler.current() }, icon('close'))),
+              h('button', { type: 'button', className: 'pa24-drawer-close', 'aria-label': L('关闭详情', 'Close details'), onClick: onClose }, icon('close'))),
             tabs && h('nav', { className: 'pa24-drawer-tabs', role: 'tablist', 'aria-label': L('运行详情分区', 'Run detail sections') }, tabs.map(([value, label], index) => h('button', {
               key: value, id: 'pa24-history-drawer-tab-' + value, type: 'button', role: 'tab', 'aria-selected': section === value, 'aria-controls': 'pa24-history-drawer-panel', tabIndex: section === value ? 0 : -1,
               onClick: () => setSection(value), onKeyDown: event => { const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : null;
@@ -3937,29 +3976,20 @@ window.__ModuleLoader__.load({
         }
 
         function SkillsDetail({ binding, tz, initialSkill }) {
-          const [catalog, setCatalog] = React.useState({ status: 'loading' });
           const [selected, setSelected] = React.useState(initialSkill || null), [detail, setDetail] = React.useState({ status: 'idle' });
           const [query, setQuery] = React.useState(''), [source, setSource] = React.useState('all'), [page, setPage] = React.useState(0);
           const [tick, setTick] = React.useState(0), [downloading, setDownloading] = React.useState(false), [downloadError, setDownloadError] = React.useState('');
           const [editor, setEditor] = React.useState(null), [busy, setBusy] = React.useState(false), [feedback, setFeedback] = React.useState('');
           const [version, setVersion] = React.useState(''), [confirmed, setConfirmed] = React.useState(false), [tab, setTab] = React.useState('overview');
-          const mutation = React.useRef(null), catalogEpoch = React.useRef(0), detailEpoch = React.useRef(0);
+          const mutation = React.useRef(null), detailEpoch = React.useRef(0);
           const alive = React.useRef(true);
           const detailTitle = React.useRef(null), importInput = React.useRef(null);
           React.useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
           React.useEffect(() => { setSelected(null); setEditor(null); setFeedback(''); setVersion(''); setConfirmed(false); mutation.current = null; }, [binding]);
           React.useEffect(() => { setVersion(''); setConfirmed(false); }, [tick]);
           React.useEffect(() => { if (detail.status === 'ready' && detail.id === selected) detailTitle.current?.focus(); }, [detail, selected]);
-          React.useEffect(() => {
-            const abort = new AbortController(), epoch = ++catalogEpoch.current;
-            setCatalog(previous => ({ status: 'loading', data: previous.data?.workspaceBinding === binding ? previous.data : null })); setPage(0); setDownloadError('');
-            rpc('skills.catalog', { workspaceBinding: binding }, abort.signal).then(data => {
-              if (epoch === catalogEpoch.current && !abort.signal.aborted && data.workspaceBinding === binding) setCatalog({ status: 'ready', data });
-            }).catch(error => {
-              if (epoch === catalogEpoch.current && !abort.signal.aborted) setCatalog(previous => ({ status: 'error', error: error.message, data: previous.data?.workspaceBinding === binding ? previous.data : null }));
-            });
-            return () => abort.abort();
-          }, [binding, tick]);
+          const catalog = useWorkspaceList(binding, null, tick, signal => rpc('skills.catalog', { workspaceBinding: binding }, signal));
+          React.useEffect(() => { setPage(0); setDownloadError(''); }, [binding, tick]);
           React.useEffect(() => {
             const abort = new AbortController(), epoch = ++detailEpoch.current;
             setDownloadError('');
@@ -4549,25 +4579,9 @@ window.__ModuleLoader__.load({
         }
 
         function SourceSettingsDrawer({ helpers, domain, onClose, onApplied, onVerified }) {
-          const [dirty, setDirty] = React.useState(false), dialogRef = React.useRef(null), returnFocus = React.useRef(null);
-          const dirtyRef = React.useRef(dirty), closeRef = React.useRef(onClose); dirtyRef.current = dirty; closeRef.current = onClose;
-          const requestClose = () => { if (!dirtyRef.current || window.confirm(L('来源配置有未保存修改，确定放弃吗？', 'Discard unsaved source changes?'))) closeRef.current(); };
-          React.useEffect(() => {
-            const node = dialogRef.current; returnFocus.current = document.activeElement;
-            const focusable = () => [...node.querySelectorAll('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],[tabindex="0"]')];
-            node.querySelector('[data-drawer-title]')?.focus();
-            const keydown = event => {
-              if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); requestClose(); return; }
-              if (event.key !== 'Tab') return;
-              const items = focusable(), first = items[0], last = items.at(-1), active = document.activeElement;
-              if (!first) { event.preventDefault(); node.focus(); return; }
-              if (!node.contains(active)) { event.preventDefault(); (event.shiftKey ? last : first).focus(); return; }
-              if (event.shiftKey && (active === first || active === node || active.hasAttribute('data-drawer-title'))) { event.preventDefault(); last.focus(); }
-              else if (!event.shiftKey && active === last) { event.preventDefault(); first.focus(); }
-            };
-            document.addEventListener('keydown', keydown, true);
-            return () => { document.removeEventListener('keydown', keydown, true); if (returnFocus.current?.isConnected) returnFocus.current.focus(); };
-          }, []);
+          const [dirty, setDirty] = React.useState(false);
+          const requestClose = () => { if (!dirty || window.confirm(L('来源配置有未保存修改，确定放弃吗？', 'Discard unsaved source changes?'))) onClose(); };
+          const dialogRef = useDrawerFocus(requestClose, '[data-drawer-title]');
           const titleId = `pa24-${domain}-sources-title`;
           return h('div', { className: 'pa24-drawer-backdrop', onMouseDown: event => { if (event.target === event.currentTarget) requestClose(); } },
             h('section', { ref: dialogRef, className: 'pa24-source-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId, tabIndex: -1 },

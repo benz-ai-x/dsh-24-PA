@@ -255,7 +255,7 @@ export function apply(ctx: DshContext) {
       confirm: { type: 'boolean' },
     },
     ['action'],
-    (args, exec) => runtime.maintenanceTool({ ...args, requestId: args.requestId ?? (typeof exec.callId === 'string' ? `backup:${exec.agent!.id}:${exec.callId}` : undefined) }, exec.agent!),
+    (args, exec) => runtime.maintenance.tool({ ...args, requestId: args.requestId ?? (typeof exec.callId === 'string' ? `backup:${exec.agent!.id}:${exec.callId}` : undefined) }, exec.agent!),
   );
 
   const mentions = { type: 'array', items: { type: 'object', additionalProperties: false, required: ['text'],
@@ -331,7 +331,7 @@ export function apply(ctx: DshContext) {
       const snapshot = runtime.snapshot() as any;
       // F24: the vision-route verdict rides along on read so the chat the
       // owner already uses surfaces a text-only-model misroute immediately.
-      return { transport: snapshot.transport, diagnostics: snapshot.diagnostics, wecom: runtime.wecomDiagnosticsSnapshot(), visionRoute: runtime.visionRouteStatus() };
+      return { transport: snapshot.transport, diagnostics: snapshot.diagnostics, wecom: runtime.wecomDiagnosticsSnapshot(), visionRoute: runtime.maintenanceHealth.visionRoute() };
     },
   );
 }

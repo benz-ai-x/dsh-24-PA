@@ -146,14 +146,14 @@ describe('公开 runtime 执行归属与恢复', () => {
     vi.spyOn(f.ctx.subagents, 'sendMessage').mockRejectedValue(new Error('reply lost')); const interrupt = vi.spyOn(f.ctx.subagents, 'interrupt');
     await f.rt.getTransport().inject({ eventId: 'input', kind: 'message', appId: 'app', senderOpenId: 'owner', chatType: 'p2p', text: '补充', parentMessageId: 'original' });
     await vi.waitFor(async () => expect((await f.rt.repos.workItems.get(task.workId)).status).toBe('needs_reconciliation'));
-    expect((await f.rt.maintenanceArchiveCheck()).runningWork.some(row => row.id === task.workId)).toBe(true);
+    expect((await f.rt.maintenance.tool({ action: 'archive_check' }, local)).runningWork.some(row => row.id === task.workId)).toBe(true);
     await expect(f.rt.control({ action: 'continue', workId: task.workId }, local)).rejects.toThrow(/核对/);
     const start = vi.spyOn(f.ctx.subagents, 'startActivation');
     if (action === 'stop') await f.rt.control({ action: 'stop', workId: task.workId }, local);
     else {
       await f.rt.repos.workItems.insert({ ...row('queue-one', 'queued'), parent_session_id: local.id });
       await f.rt.repos.workItems.insert({ ...row('queue-two', 'queued'), parent_session_id: local.id });
-      await f.rt.maintenanceArchiveExecute({ confirmStop: true });
+      await f.rt.maintenance.tool({ action: 'archive_execute', confirmStop: true }, local);
       expect(start).not.toHaveBeenCalled();
       expect((await f.rt.repos.workItems.get('queue-one')).status).toBe('stopped');
       expect((await f.rt.repos.workItems.get('queue-two')).status).toBe('stopped');
@@ -218,7 +218,7 @@ describe('公开 runtime 执行归属与恢复', () => {
     const task = await f.rt.delegate({ worker: 'memo', title: '保存', instruction: '记下材料' }, local);
     await f.rt.repos.inbox.insert({ eventId: 'supplement', source: 'feishu', kind: 'message', payload: {} });
     await f.rt.repos.inbox.mark('supplement', { status: 'admitted', targetSession: task.workId });
-    await f.rt.maintenanceArchiveExecute({ confirmStop: true }); expect((await f.rt.repos.inbox.get('supplement')).status).toBe('rejected');
+    await f.rt.maintenance.tool({ action: 'archive_execute', confirmStop: true }, local); expect((await f.rt.repos.inbox.get('supplement')).status).toBe('rejected');
     await f.rt.bind(await f.workspace('b'));
   });
   it('Worker 使用扁平 activation；错误父会话不能中断原 Worker', async () => {
