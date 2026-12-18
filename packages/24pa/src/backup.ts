@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, lstat, readdir, readFile, writeFile, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { PaDb } from './db.js';
-import { sha256Hex } from './handwriting.js';
+import { hash } from './util.js';
 import { readLedgerOwner } from './repo/ledger.js';
 import { parseWorkspaceIdentity } from './ledger-identity.js';
 
@@ -48,7 +48,7 @@ export class WorkspaceBackup {
     const coverage: Coverage[] = [];
     const add = async (id: string, path: string, bytes: Buffer) => {
       await writeFile(join(dir, path), bytes);
-      parts.push({ id, path, bytes: bytes.length, sha256: sha256Hex(bytes) });
+      parts.push({ id, path, bytes: bytes.length, sha256: hash(bytes) });
     };
     const ledgerStartedAt = new Date().toISOString();
     for (const part of await this.db.backup()) await add(part.id, part.name, part.bytes);
@@ -86,7 +86,7 @@ export class WorkspaceBackup {
           if (info.size !== after.size || info.mtimeMs !== after.mtimeMs || !after.isFile() || after.isSymbolicLink()) changedFiles.push(posix);
           await mkdir(dirname(join(dir, id, rel)), { recursive: true });
           await writeFile(join(dir, id, rel), bytes);
-          files.push({ path: posix, bytes: bytes.length, sha256: sha256Hex(bytes) });
+          files.push({ path: posix, bytes: bytes.length, sha256: hash(bytes) });
         } else throw new Error(`备份源含非普通文件：${id}/${posix}`);
       };
       await walk('');
@@ -96,7 +96,7 @@ export class WorkspaceBackup {
         await writeFile(join(dir, id, RESTORE_ISOLATION_FILE), marker, { mode: 0o600 });
         const old = files.findIndex(file => file.path === RESTORE_ISOLATION_FILE);
         if (old >= 0) files.splice(old, 1);
-        files.push({ path: RESTORE_ISOLATION_FILE, bytes: marker.length, sha256: sha256Hex(marker) });
+        files.push({ path: RESTORE_ISOLATION_FILE, bytes: marker.length, sha256: hash(marker) });
       }
       await add(`${id}-manifest`, `${id}-manifest.json`, Buffer.from(JSON.stringify({ root, directories, files }, null, 2)));
       coverage.push({ id, required, state: 'copied', files: files.length, startedAt: collectionStartedAt, finishedAt: new Date().toISOString(), changedFiles });
@@ -138,7 +138,7 @@ export class WorkspaceBackup {
       let count: number | undefined;
       try {
         const bytes = await safeRead(dir, part.path);
-        if (sha256Hex(bytes) !== part.sha256 || bytes.length !== part.bytes) throw new Error('摘要或大小不符');
+        if (hash(bytes) !== part.sha256 || bytes.length !== part.bytes) throw new Error('摘要或大小不符');
         if (String(part.id).endsWith('-manifest')) {
           const id = String(part.id).replace(/-manifest$/, '');
           if (!COLLECTION_IDS.includes(id)) throw new Error('未知集合');
@@ -151,7 +151,7 @@ export class WorkspaceBackup {
             paths.add(file.path);
             if (CREDENTIAL_FILE.test(file.path)) throw new Error('集合含凭据或授权缓存文件');
             const data = await safeRead(join(dir, id), file.path);
-            if (data.length !== file.bytes || sha256Hex(data) !== file.sha256) throw new Error(`文件摘要不符：${file.path}`);
+            if (data.length !== file.bytes || hash(data) !== file.sha256) throw new Error(`文件摘要不符：${file.path}`);
           }
           for (const path of listing.directories) await safePath(join(dir, id), path, true);
           if (id === 'workspace' && (!paths.has('AGENTS.md') || !listing.directories.includes('.24pa'))) throw new Error('缺少 AGENTS.md 或 .24pa 工作区集合');
@@ -174,7 +174,7 @@ export class WorkspaceBackup {
       if (!c || c.state === 'unconfigured' || (id !== 'attachments' && c.state !== 'copied') || (c.state === 'copied' && !ids.has(`${id}-manifest`))) failures.push(`缺少集合覆盖：${id}`);
     }
     return { backupDir: dir, createdAt: manifest.createdAt, schemaVersion: manifest.schemaVersion,
-      manifestHash: sha256Hex(await safeRead(dir, 'backup-manifest.json')),
+      manifestHash: hash(await safeRead(dir, 'backup-manifest.json')),
       storage: manifest.storage,
       sourceVersion: { format: manifest.formatVersion, schema: manifest.schemaVersion, versions: manifest.versions ?? null },
       capturedAt: { startedAt: manifest.startedAt ?? null, ledgerStartedAt: manifest.ledgerStartedAt ?? null, ledgerFinishedAt: manifest.ledgerFinishedAt ?? null, finishedAt: manifest.createdAt, simultaneous: false },

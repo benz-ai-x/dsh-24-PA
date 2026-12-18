@@ -11,7 +11,7 @@ import type { WorkerRuns } from './worker-runs.js';
 // Read operations run inside the caller's workspace inspection. No mutation or recovery API here.
 interface TaskReads {
   config: PaConfig | null;
-  skillManagement: Pick<SkillManagement, 'list'>;
+  workspaceSkills: { management: Pick<SkillManagement, 'list'> };
   skillRuns: Pick<SkillRuns, 'list' | 'inspect'>;
   taskPlans: Pick<TaskPlanService, 'list' | 'summary' | 'inspect' | 'draft' | 'preview' | 'settingsPreview' | 'migrationPreview'>;
   planEngine: Pick<TaskPlanEngine, 'previewRun'>;
@@ -50,7 +50,7 @@ const E = TASK_ENDPOINTS;
 type Endpoint = typeof E[keyof typeof E];
 type Query = (services: TaskReads, payload: Record<string, unknown>) => Promise<unknown>;
 const queries: Record<Endpoint, Query> = {
-  [E.skillsCatalog]: (services, payload) => services.skillManagement.list(payload.workspaceBinding),
+  [E.skillsCatalog]: (services, payload) => services.workspaceSkills.management.list(payload.workspaceBinding),
   [E.skillsRuns]: (services, payload) => services.skillRuns.list(payload),
   [E.skillsRun]: (services, payload) => services.skillRuns.inspect(payload),
   [E.plans]: (services, payload) => services.taskPlans.list(payload),

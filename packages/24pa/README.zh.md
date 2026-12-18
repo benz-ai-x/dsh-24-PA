@@ -366,7 +366,7 @@ if (first) console.log(await read(first.target))
 
 - **宿主验证**——本版仅支持 0.3.0-rc.1。回归用 `DSH_BIN` 选择该运行时；作用域工具验证覆盖宿主内置 Agent Teams 组合，额外测试夹具才使用 `PA24_E2E_EXTRA_PLUGINS`。旧宿主继续使用各自已发布的插件版本。
 - **预设补丁为生成物**——`cordis.patch.yml` 由 `scripts/sync-preset.mjs` 对 devDependency 钉住的 `@deepseek-ai/dsh-web-app` 标准预设应用 delta 生成，勿手改；换新 dsh 基线时先改 pin 再跑 `npm run preset:sync`，`npm run preset:check` 与单测守护已提交副本不漂移。
-- **本地 harness 相邻性**——dev 类型检查经 `scripts/link-peer.mjs` 从相邻的 `deepseek-harness` checkout 链接 vendored peers；registry 安装不依赖该 checkout。
+- **本地 DSH 联调**——在 `packages/24pa` 运行 `npm ci`，即使仓库旁有 `deepseek-harness` 也按锁文件安装。需要联调时，先构建相邻的宿主，再在同一包目录运行 `PA24_LINK_DSH=1 npm run prepare`。脚本先核对全部九个包的名称、JavaScript 入口和类型声明，缺项时会报错并保留原依赖。去掉开关后再运行 `npm ci` 即可恢复锁定版本。从 npm 安装发布包无需本地宿主源码。
 - **锁文件**——`package-lock.json` 由 `npm --prefix packages/24pa install` 生成：该命令会记录 peer，干净克隆因此不依赖相邻 checkout 也能构建并运行单测；锁文件保持用同一命令生成，跳过 peer 的安装会留下不同的文件。
 
 </details>

@@ -261,31 +261,6 @@ export class DigestService {
     throw new Error('未知计划操作（pause/resume/stop/adjust/voice/skill）。');
   }
 
-  async digestList() {
-    const plans = await this.deps.repos().digests.listPlans();
-    const view = [];
-    for (const plan of plans) {
-      const occurrences = await this.deps.repos().digests.occurrencesOf(plan.id, 3);
-      const recentRun = await this.deps.repos().taskPlans.recentRun(plan.id);
-      view.push({
-        planId: plan.id,
-        managed: upgradedPlan(plan),
-        kind: plan.kind,
-        title: plan.title,
-        status: plan.status,
-        scheduleId: plan.schedule_id,
-        schedule: plan.schedule_spec,
-        pendingChange: plan.lifecycle ? { operation: plan.lifecycle.operation, phase: plan.lifecycle.phase, error: plan.lifecycle.error ?? null } : null,
-        lastWindow: plan.last_window,
-        voice: plan.voice,
-        recentRun,
-        skill: plan.skill,
-        recent: upgradedPlan(plan) ? (recentRun ? [recentRun] : []) : occurrences.map(o => ({ window: o.window_key, status: o.status, completedAt: isoDate(o.completed_at) })),
-      });
-    }
-    return { plans: view };
-  }
-
   /** Gather planning facts once: calendar (with freshness), tasks, waiting, review queue, preferences. */
   private async planningFacts(now: Date, context = digestPeriod('morning', this.deps.config().timeZone, now, 'manual')): Promise<DigestFacts> {
     checkExecution();

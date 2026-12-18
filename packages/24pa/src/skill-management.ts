@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { isSkillName } from '@deepseek-ai/dsh-skill';
 import { assertToolDeclaration } from './skills.js';
 import type { SkillDefinitionLike, SkillRegistryLike, SkillSummaryLike } from './skills.js';
 import { captureSkillDirectory, importSkillPackage, exportSkillPackage, parseSkillMarkdown, readSkillFile, skillPackageManifest, skillPackagePreview, type SkillPackage } from './skill-package.js';
@@ -27,7 +28,6 @@ interface SkillView extends Selection {
   definition: SkillDefinitionLike;
 }
 
-const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const message = (error: unknown) => error instanceof Error ? error.message : 'Skill 读取失败。';
 const identity = (def: SkillSummaryLike | SkillDefinitionLike, source: SelectionSource): string => source === 'builtin'
@@ -160,7 +160,7 @@ export class SkillManagement {
   private async read(id: unknown, context: ReturnType<SkillManagement['context']>): Promise<SkillView> {
     if (typeof id !== 'string') throw new Error('请选择目录中的 Skill。');
     const [source, name] = id.split(':');
-    if (!name || !NAME.test(name) || !['builtin', 'project-dsh'].includes(source ?? '')) throw new Error('Skill 来源或名称无效。');
+    if (!name || !isSkillName(name) || !['builtin', 'project-dsh'].includes(source ?? '')) throw new Error('Skill 来源或名称无效。');
     let definition: SkillDefinitionLike | undefined;
     if (source === 'builtin') definition = this.deps.builtins().find(def => def.name === name);
     else {

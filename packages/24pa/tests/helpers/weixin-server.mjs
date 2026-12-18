@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 export async function startWeixinServer() {
@@ -27,7 +28,8 @@ export async function startWeixinServer() {
     }
     res.statusCode = 404; res.end('{}');
   });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
   return { state, calls, sent, messages, url: `http://127.0.0.1:${server.address().port}`,
     input(text, extra = {}) {
       const row = { from_user_id: state.owner, to_user_id: state.bot, message_id: String(18446744073709550000n + BigInt(messages.length)),

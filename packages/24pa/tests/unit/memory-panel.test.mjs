@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { Window } from 'happy-dom';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
 let React, act, createRoot, win, root, container, requests, binding, failed, pending, poll;
+let language, notifyLocale;
 beforeAll(async () => {
   win = new Window({ url: 'http://localhost/' });
   for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLSelectElement', 'Event', 'MouseEvent', 'KeyboardEvent', 'localStorage']) vi.stubGlobal(key, key === 'window' ? win : win[key]);
@@ -16,6 +17,7 @@ const response = payload => {
   return { workspaceBinding: binding, revision: 12, total: rows.length, matched: matched.length, offset: payload.offset || 0, limit: 20, trackedRevision: 'tracked', counts: { facts: rows.length - 1, clues: 0, inactive: 0, recycled: 1, conflicts: 0, permanent: 2 }, records: matched.slice(payload.offset || 0, (payload.offset || 0) + 20) };
 };
 beforeEach(async () => {
+  language = 'zh'; notifyLocale = () => {};
   requests = []; binding = 'binding-a'; failed = false; pending = null; selectedSession = null; win.localStorage.clear();
   rows = Array.from({ length: 23 }, (_, index) => row('r' + index));
   rows[0] = row('r0', { lifecycle: 'recycled', sourceCheck: { state: 'unavailable', checkedAt: '2026-10-23T00:00:00Z', evidence: '只读检查返回 403' }, effective: { lifecycle: 'recycled', freshness: 'expired', confirmation: 'missing', conflict: 'none', useAs: 'excluded', relatedIds: [] } });
@@ -39,7 +41,7 @@ beforeEach(async () => {
   let module, Panel; win.__ModuleLoader__ = { load: value => { module = value; } };
   new Function('window', 'document', 'navigator', await readFile(new URL('../../client.js', import.meta.url), 'utf8'))(win, win.document, win.navigator);
   module.factory(name => { if (name !== 'react') throw Error(name); return React; }).apply({ effect: fn => fn(),
-    locale: { register: () => () => {}, bind: () => key => key, resolveText: ({ zh }) => zh, subscribe: () => () => {}, getSnapshot: () => 'zh' },
+    locale: { register: () => () => {}, bind: () => key => key, resolveText: translations => translations[language], subscribe: listener => { notifyLocale = listener; return () => {}; }, getSnapshot: () => language },
     slots: { inject: (_name, fn) => fn(), register: (spec, view) => { if (spec.name === 'main') Panel = view; } }, uiWorkspace: { openSession: id => { selectedSession = id; } } });
   container = win.document.createElement('div'); win.document.body.append(container); root = createRoot(container);
   await act(async () => root.render(React.createElement(Panel)));
@@ -87,4 +89,14 @@ it('工作区切换销毁旧维护草稿并忽略延迟查询；键盘可聚焦�
   await act(async () => container.querySelector('#pa24-tab-knowledge').click());
   await act(async () => [...container.querySelectorAll('button')].find(node => node.getAttribute('aria-label')?.endsWith('：结构化记忆')).click());
   expect(requests.filter(req => req.endpoint === 'memory' && Object.hasOwn(req.payload, 'query')).at(-1).payload.workspaceBinding).toBe('binding-b');
+});
+
+it('切换语言后旧工作区响应使用当前语言提示，仍保留原工作区的缓存', async () => {
+  let finish;
+  pending = new Promise(resolve => { finish = resolve; });
+  await act(async () => button('刷新记忆').click());
+  await act(async () => { language = 'en'; notifyLocale(); });
+  await act(async () => finish({ ok: true, json: async () => ({ ok: true, value: { workspaceBinding: 'another-workspace', total: 0, records: [] } }) }));
+  expect(container.querySelector('[role=alert]').textContent).toContain('Workspace changed; refresh and retry.');
+  expect(container.textContent).toContain('可阅读的完整正文 r0');
 });

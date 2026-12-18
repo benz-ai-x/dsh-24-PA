@@ -9,7 +9,7 @@ const bundle = { name: wecom, availability: 'profile', version: '0.3.0-rc.1', in
   rows: [{ entryId: 'apps:wecom', moduleName: wecom }] };
 const entry = { entryId: 'apps:wecom', moduleName: wecom, enabled: true, fiberPhase: 'active' };
 let f, rt, profile, bundles, entries, services;
-const read = () => rt.installation(rt.snapshot().workspaceBinding);
+const read = () => rt.installationStatus.read(rt.snapshot().workspaceBinding);
 
 beforeEach(async () => {
   f = await fixture({ larkCliBin: undefined, wecomCliBin: undefined });
@@ -63,7 +63,7 @@ it('同一进程从缺件、补装、等待加载到启用，预检和接入页�
   expect(services.pluginManager.installBundle).not.toHaveBeenCalled();
   await rt.startWorkspace(rt.snapshot().setupToken);
   const binding = rt.snapshot().workspaceBinding;
-  await expect(rt.installation(null)).rejects.toThrow(/切换/);
+  await expect(rt.installationStatus.read(null)).rejects.toThrow(/切换/);
   expect((await rt.applicationLinks(binding)).components).toEqual(loaded.components);
   await chmod(executable, 0o644);
   expect((await read()).components.wecom).toMatchObject({ state: 'broken', cli: 'missing' });

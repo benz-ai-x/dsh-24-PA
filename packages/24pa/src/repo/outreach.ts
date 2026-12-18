@@ -1,5 +1,6 @@
 // Split from repo.ts (round-3 review): one aggregate per file; the
 // Repos facade in index.ts is the unchanged seam every caller already uses.
+import { updateAssignments } from './update-assignments.js';
 import type { PaDb, PaQueryer } from '../db.js';
 
 export interface OutreachRow {
@@ -127,14 +128,7 @@ export class TaskTemplateRepo {
   }
 
   async update(id: string, patch: Partial<Pick<TaskTemplateRow, 'title' | 'schedule' | 'status' | 'next_due_at' | 'origin_expression'>>): Promise<TaskTemplateRow | null> {
-    const sets = ['updated_at = now()'];
-    const values: unknown[] = [id];
-    let n = 2;
-    for (const [key, value] of Object.entries(patch)) {
-      sets.push(`${key} = $${n}`);
-      values.push(key === 'schedule' ? JSON.stringify(value) : value ?? null);
-      n += 1;
-    }
+    const { sets, values } = updateAssignments(id, patch, { jsonColumn: 'schedule' });
     const result = await this.db.query<TaskTemplateRow>(`update pa24.task_template set ${sets.join(', ')} where id = $1 returning *`, values);
     return result.rows[0] ?? null;
   }
@@ -155,14 +149,7 @@ export class TaskTemplateRepo {
   }
 
   async updateInstance(id: string, patch: Partial<Pick<TaskTemplateInstanceRow, 'status' | 'task_id' | 'error'>>): Promise<void> {
-    const sets = ['updated_at = now()'];
-    const values: unknown[] = [id];
-    let n = 2;
-    for (const [key, value] of Object.entries(patch)) {
-      sets.push(`${key} = $${n}`);
-      values.push(value ?? null);
-      n += 1;
-    }
+    const { sets, values } = updateAssignments(id, patch);
     await this.db.query(`update pa24.task_template_instance set ${sets.join(', ')} where id = $1`, values);
   }
 

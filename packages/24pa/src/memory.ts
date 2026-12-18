@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readdir, readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write';
 import type { DshContext, FsTarget, FsWriteIntent } from './host.js';
 
 // The single editable memory authority is the workspace JSON file. Writes go
@@ -71,14 +72,6 @@ export class MemoryStore {
   }
 
   private get pendingAuditPath(): string { return join(this.dir, 'memory-audit-pending.json'); }
-
-  private async prepareAudit(intent: Record<string, unknown>): Promise<void> {
-    const temp = `${this.pendingAuditPath}.${randomUUID()}.tmp`;
-    try {
-      await writeFile(temp, JSON.stringify(intent) + '\n', { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-      await rename(temp, this.pendingAuditPath);
-    } finally { await rm(temp, { force: true }); }
-  }
 
   /** Repair derived audit only when the authority proves the outcome; never
    * replay a prepared memory mutation after a crash. */
@@ -229,7 +222,7 @@ export class MemoryStore {
       const cleaned: AppliedChangeset = { ...cs, reason: '相关条目已永久删除，修订理由已清除。', before: { ...cs.before }, after: { ...cs.after }, purgedIds: [...new Set([...cs.purgedIds ?? [], ...touched])] };
       for (const id of touched) { cleaned.before[id] = null; cleaned.after[id] = null; }
       cleaned.changes = cs.changes.map(change => touched.has(change.id ?? change.record?.id ?? '') ? { op: 'purge', id: change.id ?? change.record!.id, reason: '已永久删除' } : change);
-      if (canonical(cleaned) !== canonical(cs)) await this.replaceDerived(path, JSON.stringify(cleaned, null, 2) + '\n');
+      if (canonical(cleaned) !== canonical(cs)) await writeFileAtomic(path, JSON.stringify(cleaned, null, 2) + '\n', { mode: 0o600, dirMode: 0o700 });
     }
     const raw = await readFile(targets.log, 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error; });
     const cleaned = raw.split('\n').filter(Boolean).map(line => {
@@ -238,13 +231,7 @@ export class MemoryStore {
       if (!Array.isArray(event.changes) || !event.changes.some(change => ids.has(change.id ?? ''))) return line;
       return JSON.stringify({ mutationId: event.mutationId, revision: event.revision, actor: event.actor, changesetId: event.changesetId, at: event.at, changes: event.changes.map(change => ids.has(change.id ?? '') ? { id: change.id, op: 'purge', reason: '已永久删除' } : change) });
     }).join('\n') + (raw ? '\n' : '');
-    if (cleaned !== raw) await this.replaceDerived(targets.log, cleaned);
-  }
-
-  private async replaceDerived(path: string, content: string): Promise<void> {
-    const temporary = `${path}.${randomUUID()}.tmp`;
-    try { await writeFile(temporary, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' }); await rename(temporary, path); }
-    finally { await rm(temporary, { force: true }); }
+    if (cleaned !== raw) await writeFileAtomic(targets.log, cleaned, { mode: 0o600, dirMode: 0o700 });
   }
 
   private async applyChanges(changes: MemoryChange[], actor: string, expectedRevision: number, changesetReason?: string, guard?: (file: MemoryFile) => void | Promise<void>, previewToken?: string): Promise<MemoryCommit & { changeset?: AppliedChangeset }> {
@@ -285,7 +272,7 @@ export class MemoryStore {
         await writeFile(join(targets.changesets, `${changeset.id}.json`), JSON.stringify(changeset, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
       }
       const audit = { mutationId: next.lastMutationId, revision: next.revision, actor, changesetId: changeset?.id ?? null, changes: normalized.map(c => ({ op: c.op, id: c.id ?? c.record?.id, reason: purgedIds.includes(c.id ?? c.record?.id ?? '') ? '已永久删除' : c.reason })) };
-      await this.prepareAudit({ beforeHash: memoryHash(file), afterHash: memoryHash(next), audit });
+      await writeFileAtomic(this.pendingAuditPath, JSON.stringify({ beforeHash: memoryHash(file), afterHash: memoryHash(next), audit }) + '\n', { mode: 0o600, dirMode: 0o700 });
       try { await this.write(next, version, existed); }
       catch (error) {
         // A host exception is not proof that the authority stayed unchanged.

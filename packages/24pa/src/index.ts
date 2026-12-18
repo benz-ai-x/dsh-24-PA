@@ -60,7 +60,7 @@ export function apply(ctx: DshContext, config: any) {
   ctx.inject(['connectorAccounts'], scope => {
     scope.effect(() => registerAccessAccount(scope.connectorAccounts!, runtime));
   });
-  ctx.effect(() => runtime.skillPackages.register());
+  ctx.effect(() => runtime.workspaceSkills.packages.register());
   ctx.on('agent/created', async ({ agent }) => { await runtime.skillRuns.attach(agent); await runtime.workerRuns.attach(agent); });
   ctx.on('agent/pre-step', ({ agent, messages }, next) => runtime.planStep(agent, messages, next));
   ctx.on('session/event', (session, event) => runtime.onSessionEvent(session, event));

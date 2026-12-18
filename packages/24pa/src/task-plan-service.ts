@@ -22,6 +22,8 @@ interface TaskPlanServiceDeps {
   management: SkillManagement;
   lifecycle: PlanLifecycle;
   access: TaskPlanAccess;
+  engine: Pick<TaskPlanEngine, 'runNow' | 'invalidateRecovery'>;
+  lease<T>(work: () => Promise<T>): Promise<T>;
   gate<T>(key: string, work: () => Promise<T>): Promise<T>;
 }
 export function taskPlanForm(row: TaskPlanRow): Record<string, unknown> {
@@ -203,11 +205,13 @@ export class TaskPlanService {
     const context = this.context(input.workspaceBinding), row = await this.required(context, input.id);
     return this.migration.preview(context, row, input);
   }
-  async submit(input: Record<string, unknown>, engine: Pick<TaskPlanEngine, 'runNow' | 'invalidateRecovery'>) {
-    if (input.op === 'run') return engine.runNow(input);
-    const result = await this.change(input);
-    if (input.op === 'migrate') engine.invalidateRecovery();
-    return result;
+  submit(input: Record<string, unknown>) {
+    return this.deps.lease(async () => {
+      if (input.op === 'run') return this.deps.engine.runNow(input);
+      const result = await this.change(input);
+      if (input.op === 'migrate') this.deps.engine.invalidateRecovery();
+      return result;
+    });
   }
 
   async change(input: Record<string, unknown>) {

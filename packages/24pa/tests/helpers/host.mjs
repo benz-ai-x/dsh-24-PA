@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname, delimiter, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 import { redactString } from '../../scripts/secrets/redact.mjs';
 
 const pkgDir = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -23,7 +24,8 @@ const runSync = (bin, args, env, label) => {
   return result;
 };
 
-export async function bootHost({ env: extraEnv = {}, root: reuseRoot, bin: requestedBin, packageSpec: requestedPackage, extraPlugins, vendorClis = {}, beforeBoot, port = 0, reuseInstalled = false } = {}) {
+export async function bootHost({ env: extraEnv = {}, root: reuseRoot, bin: requestedBin, packageSpec: requestedPackage, extraPlugins, vendorClis = {}, beforeBoot, port = 0, reuseInstalled = false, signal } = {}) {
+  signal?.throwIfAborted();
   const root = reuseRoot ?? (await mkdtemp(join(tmpdir(), 'pa24-host-')));
   // F25 backend matrix: PA24_E2E_STORAGE=sqlite flips the workspace AGENTS.md
   // to the SQLite ledger before the host boots, so the same suite runs
@@ -127,6 +129,7 @@ export async function bootHost({ env: extraEnv = {}, root: reuseRoot, bin: reque
   if (layers.length) await writeFile(join(profile, 'cordis.patch.yml'), layers.join(''));
 
   // An upgrade walk reuses the previous loopback origin for browser-local preferences.
+  signal?.throwIfAborted();
   const child = spawn(process.execPath, [bin, '--profile', 'pa24-test', '--host', '127.0.0.1', '--port', String(port), '--no-open'], {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -139,41 +142,65 @@ export async function bootHost({ env: extraEnv = {}, root: reuseRoot, bin: reque
   child.stderr.on('data', chunk => {
     stderr += chunk;
   });
-  const exited = new Promise(resolveExit => child.on('exit', resolveExit));
+  let spawnError;
+  child.once('error', error => { spawnError = error; });
+  const exited = new Promise(resolveExit => child.once('close', resolveExit));
+  const hasExited = () => child.exitCode !== null || child.signalCode !== null || !!spawnError;
+  let stopped = false;
+  const stop = async ({ keepRoot = false } = {}) => {
+    if (stopped) return;
+    stopped = true;
+    if (!hasExited()) {
+      child.kill('SIGTERM');
+      const timer = setTimeout(() => { if (!hasExited()) child.kill('SIGKILL'); }, 10_000);
+      try { await exited; }
+      finally { clearTimeout(timer); }
+    } else {
+      await exited;
+    }
+    if (process.env.PA24_E2E_STORAGE === 'sqlite') {
+      const { closeE2eSqlite } = await import('./pg.mjs');
+      await closeE2eSqlite();
+    }
+    if (!keepRoot) await rm(root, { recursive: true, force: true }).catch(() => {});
+  };
 
-  const url = await new Promise((resolveUrl, rejectUrl) => {
-    const started = Date.now();
-    const timer = setInterval(() => {
-      const match = stdout.match(/dsh web: (https?:\/\/\S+)/);
-      if (match) {
-        clearInterval(timer);
-        resolveUrl(match[1]);
-      } else if (Date.now() - started > 90_000) {
-        clearInterval(timer);
-        rejectUrl(new Error(`Host 启动超时。stdout:\n${stdout}\nstderr:\n${stderr}`));
-      } else if (child.exitCode !== null) {
-        clearInterval(timer);
-        rejectUrl(new Error(`Host 提前退出（${child.exitCode}）。stdout:\n${stdout}\nstderr:\n${stderr}`));
-      }
-    }, 250);
-  });
+  let url, authResponse;
+  try {
+    const startupDeadline = Date.now() + 90_000;
+    for (;;) {
+      if (spawnError) throw spawnError;
+      if (hasExited()) throw new Error(`Host 提前退出（${child.exitCode ?? child.signalCode}）。stdout:\n${redactString(stdout)}\nstderr:\n${redactString(stderr)}`);
+      if (Date.now() > startupDeadline) throw new Error(`Host 启动超时。stdout:\n${redactString(stdout)}\nstderr:\n${redactString(stderr)}`);
+      url = stdout.match(/dsh web: (https?:\/\/\S+)/)?.[1];
+      if (url) break;
+      await delay(250, undefined, { signal });
+    }
 
-  // Exchange the one-time launch token for a session cookie (the same flow
-  // the browser and dsh's own web-auth e2e use). The launch line can reach the
-  // log a moment before the port takes connections — a host started again on
-  // the home it had does — so a connection that is refused is tried again
-  // while the process is still there.
-  let authResponse;
-  for (const deadline = Date.now() + 30_000; authResponse === undefined; await new Promise(resolve => setTimeout(resolve, 250))) {
-    try { authResponse = await fetch(url, { redirect: 'manual' }); }
-    catch (error) {
-      if (child.exitCode !== null || child.signalCode !== null || Date.now() > deadline) {
-        throw new Error(`启动地址连不上（${error.cause?.message ?? error.message}；进程 ${child.exitCode ?? child.signalCode ?? '仍在'}）。stdout:\n${redactString(stdout)}\nstderr:\n${redactString(stderr)}`);
+    // The host can log its launch URL before the address accepts connections.
+    const authTimeout = AbortSignal.timeout(30_000);
+    const authSignal = signal ? AbortSignal.any([signal, authTimeout]) : authTimeout;
+    for (;;) {
+      try {
+        authResponse = await fetch(url, { redirect: 'manual', signal: authSignal });
+        break;
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (hasExited() || authTimeout.aborted) {
+          throw new Error(`启动地址连不上（${error.cause?.message ?? error.message}；进程 ${child.exitCode ?? child.signalCode ?? '仍在'}）。stdout:\n${redactString(stdout)}\nstderr:\n${redactString(stderr)}`);
+        }
+        await delay(250, undefined, { signal });
       }
     }
+    await delay(250, undefined, { signal });
+    if (!authResponse.headers.has('set-cookie')) {
+      throw new Error(`启动地址未返回会话 cookie：HTTP ${authResponse.status}\n${redactString(stdout)}`);
+    }
+  } catch (error) {
+    await stop({ keepRoot: !!reuseRoot });
+    throw error;
   }
   const setCookie = authResponse.headers.get('set-cookie');
-  if (!setCookie) throw new Error(`启动地址未返回会话 cookie：HTTP ${authResponse.status}\n${redactString(stdout)}`);
   const cookie = setCookie.split(';')[0];
   const origin = new URL(url).origin;
 
@@ -182,6 +209,7 @@ export async function bootHost({ env: extraEnv = {}, root: reuseRoot, bin: reque
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie },
       body: JSON.stringify({ endpoint, payload }),
+      signal,
     });
     if (!response.ok) throw new Error(`panel HTTP ${response.status}`);
     const result = await response.json();
@@ -209,11 +237,10 @@ export async function bootHost({ env: extraEnv = {}, root: reuseRoot, bin: reque
       const snapshot = await api('snapshot');
       if (predicate(snapshot)) return snapshot;
       if (Date.now() - started > timeoutMs) throw new Error(`等待${label}超时（已等待 ${Math.round((Date.now() - started) / 1000)} 秒）；最后状态：${JSON.stringify(snapshot).slice(0, 3000)}\n宿主输出末尾：${JSON.stringify({ stderr: redactString(stderr).slice(-4000), stdout: redactString(stdout).slice(-1000) })}`);
-      await new Promise(r => setTimeout(r, intervalMs));
+      await delay(intervalMs, undefined, { signal });
     }
   };
 
-  let stopped = false;
   return {
     root,
     url,
@@ -229,20 +256,6 @@ export async function bootHost({ env: extraEnv = {}, root: reuseRoot, bin: reque
     // Startup stdout carries the one-time launch token; redact before the
     // captured logs can be written into evidence files (#228).
     logs: () => ({ stdout: redactString(stdout), stderr: redactString(stderr) }),
-    async stop({ keepRoot = false } = {}) {
-      if (stopped) return;
-      stopped = true;
-      child.kill('SIGTERM');
-      await Promise.race([exited, new Promise(r => setTimeout(r, 10_000))]);
-      if (child.exitCode === null) {
-        child.kill('SIGKILL');
-        await exited;
-      }
-      if (process.env.PA24_E2E_STORAGE === 'sqlite') {
-        const { closeE2eSqlite } = await import('./pg.mjs');
-        await closeE2eSqlite();
-      }
-      if (!keepRoot) await rm(root, { recursive: true, force: true }).catch(() => {});
-    },
+    stop,
   };
 }

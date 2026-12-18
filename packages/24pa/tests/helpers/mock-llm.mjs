@@ -17,6 +17,7 @@
 //        `{ tool, input }`); then its `reply`
 //      the Lead, asked about a message holding `leadReplyWhen.includes` ->
 //        `leadReplyWhen.text` (a message handed back to it, not a new request)
+import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
@@ -260,9 +261,8 @@ export async function startMockLlm({ scriptPath, logPath, recordInputs = false, 
     send({ type: 'message_stop' });
     res.end();
   });
-  await new Promise(resolveListening => {
-    server.listen({ host: '127.0.0.1', port: 0, exclusive: true }, resolveListening);
-  });
+  server.listen({ host: '127.0.0.1', port: 0, exclusive: true });
+  await once(server, 'listening');
   const { port } = server.address();
   return {
     url: `http://127.0.0.1:${port}`,

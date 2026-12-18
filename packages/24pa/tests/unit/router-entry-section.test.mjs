@@ -66,7 +66,7 @@ describe('路由提示段里的可分派执行方', () => {
       expect(listed()).toBe('\n可分派的执行方（按当前配置）：\n- 专业 Worker：tasks（待办管理）');
       // A Skill the owner disables leaves what the Lead is shown.
       await f.rt.updateWorkspaceConfig({ enabledWorkers: ['tasks', 'skill'], extraBusinessSkills: [allowed.entry.name] });
-      await f.rt.changeSkill({ requestId: randomUUID(), workspaceBinding: f.rt.workspaceBinding, op: 'disable', id: `managed:${allowed.entry.id}`, expectedRevision: allowed.entry.revision });
+      await f.rt.workspaceSkills.change({ requestId: randomUUID(), workspaceBinding: f.rt.workspaceBinding, op: 'disable', id: `managed:${allowed.entry.id}`, expectedRevision: allowed.entry.revision });
       expect(f.rt.routerEntrySection()).not.toContain(allowed.entry.name);
     } finally { await f.cleanup(); }
   });

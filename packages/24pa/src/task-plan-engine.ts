@@ -105,6 +105,18 @@ export class TaskPlanEngine {
     this.context(context.binding);
     return this.admit({ plan, source: 'manual', generation, occurrence: requestId, triggeredAt: new Date(), sessionId: context.sessionId, requestHash }, check);
   }
+  async preStep(messages: RunInput[], sessionId: string, next: () => Promise<{ kind: 'reject' } | { kind: 'enter'; messages: RunInput[] }>) {
+    const replacements = await this.consume(messages, sessionId);
+    if (!replacements.size) return next();
+    const filter = (values: RunInput[]) => values.flatMap(message => {
+      const replacement = replacements.has(message.id) ? replacements.get(message.id) : message;
+      return replacement ? [replacement] : [];
+    });
+    if (!filter(messages).some(message => message.source?.kind !== 'agent-instructions')) return { kind: 'reject' as const };
+    const decision = await next();
+    return decision.kind === 'enter' ? { ...decision, messages: filter(decision.messages) } : decision;
+  }
+
   /** Return replacements for only owned plan envelopes and native completion
    * notices. Other input in the same step retains its original identity. */
   async consume(messages: RunInput[], sessionId: string, canceled = new Set<string>()): Promise<Map<string, RunInput | null>> {

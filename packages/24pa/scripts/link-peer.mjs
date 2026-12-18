@@ -1,39 +1,63 @@
-// Dev-only peer links: the local harness checkout provides schemastery
-// (vendored) and dsh-schedule for tsc and local unit tests. These links live
-// in our own node_modules — which npm never packs — so directory installs of
-// the plugin never drag harness paths into consumer profiles (that leak once
-// broke runtime imports under dsh 0.2.0-rc.2; registry installs were immune
-// because devDependencies do not ship).
-import { symlink, rm, mkdir, stat } from 'node:fs/promises';
-import { relative, dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+// Opt in for local development only. npm ci normally keeps the locked peers,
+// even when a sibling harness is built. No checkout paths enter the package.
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
 
-const pkgDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const harness = resolve(pkgDir, '../../../deepseek-harness');
+const pkgDir = resolve(import.meta.dirname, '..');
 const linkDir = resolve(pkgDir, 'node_modules/@deepseek-ai');
+const targets = {
+  cordis: 'vendor/cordis',
+  schemastery: 'vendor/schemastery',
+  'dsh-schedule': 'packages/schedule/schedule',
+  'dsh-tools': 'packages/core/tools',
+  'dsh-tool-registry-native': 'packages/core/tool-registry-native',
+  'dsh-system-prompt': 'packages/core/system-prompt',
+  'dsh-session-data-persisted': 'packages/session/session-data-persisted',
+  'dsh-session-projection': 'packages/session/session-projection',
+  'dsh-util-file-operations': 'packages/util/file-operations',
+};
 
-const targets = [
-  ['cordis', resolve(harness, 'vendor/cordis'), 'lib/index.js'],
-  ['schemastery', resolve(harness, 'vendor/schemastery'), 'lib/types/index.d.ts'],
-  ['dsh-schedule', resolve(harness, 'packages/schedule/schedule'), 'lib/types/index.d.ts'],
-  ['dsh-tools', resolve(harness, 'packages/core/tools'), 'lib/index.js'],
-  ['dsh-tool-registry-native', resolve(harness, 'packages/core/tool-registry-native'), 'lib/index.js'],
-  ['dsh-system-prompt', resolve(harness, 'packages/core/system-prompt'), 'lib/index.js'],
-  ['dsh-session-data-persisted', resolve(harness, 'packages/session/session-data-persisted'), 'lib/index.js'],
-  ['dsh-session-projection', resolve(harness, 'packages/session/session-projection'), 'lib/index.js'],
-  ['dsh-util-file-operations', resolve(harness, 'packages/util/file-operations'), 'lib/index.js'],
-];
-
-await mkdir(linkDir, { recursive: true });
-for (const [name, target, probe] of targets) {
-  const link = resolve(linkDir, name);
+function checkTarget([name, path]) {
+  const target = resolve(pkgDir, '../../../deepseek-harness', path);
   try {
-    await stat(resolve(target, probe));
-  } catch {
-    console.error(`[pa24] 未找到本地 ${name}（${target}）；类型检查将缺少该依赖。`);
-    continue;
+    const pkg = JSON.parse(readFileSync(resolve(target, 'package.json'), 'utf8'));
+    if (pkg.name !== '@deepseek-ai/' + name) throw new Error('包名不匹配');
+    const entry = pkg.exports?.['.'];
+    for (const file of new Set([entry?.types, entry?.import ?? entry?.default, entry?.require ?? entry?.default])) {
+      if (!file || !statSync(resolve(target, file)).isFile()) throw new Error(`缺少构建入口 ${file}`);
+    }
+  } catch (error) {
+    throw new Error(`[pa24] 本地 ${name} 不可用（${target}），已保留原依赖。`, { cause: error });
   }
-  await rm(link, { recursive: true, force: true });
-  await symlink(relative(linkDir, target), link, 'dir');
-  console.log(`[pa24] linked @deepseek-ai/${name} -> ${relative(linkDir, target)}`);
+  return { name, target };
 }
+
+function linkPeers(peers) {
+  mkdirSync(linkDir, { recursive: true });
+  const backup = mkdtempSync(resolve(linkDir, '.pa24-peers-'));
+  const undo = [];
+  try {
+    for (const { name, target } of peers) {
+      const link = resolve(linkDir, name);
+      const original = resolve(backup, name);
+      if (lstatSync(link, { throwIfNoEntry: false })) {
+        renameSync(link, original);
+        undo.push(() => renameSync(original, link));
+      }
+      symlinkSync(relative(linkDir, target), link, 'dir');
+      undo.push(() => unlinkSync(link));
+    }
+  } catch (error) {
+    const failures = [];
+    for (const restore of undo.reverse()) {
+      try { restore(); } catch (failure) { failures.push(failure); }
+    }
+    if (failures.length) throw new AggregateError([error, ...failures], `[pa24] 回滚未完成，原依赖保留在 ${backup}`);
+    rmSync(backup, { recursive: true });
+    throw error;
+  }
+  rmSync(backup, { recursive: true });
+  console.log(`[pa24] 已链接本地 DSH 的 ${peers.length} 个开发依赖。`);
+}
+
+if (process.env.PA24_LINK_DSH === '1') linkPeers(Object.entries(targets).map(checkTarget));

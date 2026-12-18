@@ -6,8 +6,7 @@ import type { WorkOwnerInput } from './work-owner-input.js';
 import type { SourceIdentity } from './source-registry.js';
 import { effectiveSources, sourceConfigurationFingerprint } from './source-config.js';
 import { jsonFingerprint } from './util.js';
-import { serviceKind } from './plan-conversation.js';
-import type { TaskPlanRow } from './repo/task-plan.js';
+import { listMorningPlans } from './task-plan.js';
 
 type Platform = 'feishu' | 'wecom';
 type Request =
@@ -214,8 +213,7 @@ export class SetupConversation {
   }
 
   private async morning(request: Extract<Request, { goal: 'morning' }>): Promise<Preparation> {
-    const rows = await this.host.repos!.digests.listPlans() as TaskPlanRow[];
-    const existing = rows.filter(row => !row.recycled_at && serviceKind(row) === 'morning');
+    const existing = await listMorningPlans(this.host.repos!.digests);
     if (existing.length) return { view: { state: 'existing', plans: existing.map(row => ({ planId: row.id, title: row.title,
       status: row.status, skill: row.skill, timing: row.schedule_spec ?? null })), nextStep: '已有晨报，请到定时任务核对原计划，或请本人指定原编号调整或恢复，未新建。' } };
     const config = this.host.config!, time = request.time, channel = request.channel ?? config.preferences?.notify ?? config.notifyChannel;

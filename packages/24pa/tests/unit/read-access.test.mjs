@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { action } from '../../lib/panel.js';
+import { action, registerPanel } from '../../lib/panel.js';
 import { readAccess } from '../../lib/read-access.js';
 import { appEvidence } from '../../lib/application-links.js';
 import { fixture } from '../helpers/runtime.mjs';
@@ -18,12 +18,18 @@ it('体验模式下，已选来源和只读授权与工作角色分开，查看�
   const { workspaceBinding, workspace } = rt.snapshot();
   await action(rt, { type: 'application.check', scope: 'wecom.calendar', workspaceBinding, configVersion: workspace.configVersion });
   run.mockClear();
-  const report = await rt.checkHealth({ workspaceBinding, scopes: ['wecom'] });
+  const report = await rt.maintenanceHealth.check({ workspaceBinding, scopes: ['wecom'] });
   expect(report.evidence[0]).toMatchObject({ state: 'partial', message: expect.stringContaining('已选择企微来源') });
   const { access } = await rt.applicationLinks(workspaceBinding);
   expect(access.find(row => row.domain === 'calendar' && row.platform === 'wecom')).toMatchObject({
     sourceId: 'legacy-calendar-wecom', roleEnabled: false, reason: 'demo', service: { state: 'verified' } });
-  expect((await rt.healthSnapshot(workspaceBinding)).access).toEqual(access);
+  const previous = await rt.repos.health.latest();
+  let route;
+  registerPanel({ effect: setup => setup(), connection: { fetch: { register: entry => { route = entry; } } } }, rt);
+  const response = await route.fetch(new Request('http://localhost/api/24pa', { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ endpoint: 'health.snapshot', payload: { workspaceBinding } }) }));
+  expect(await response.json()).toMatchObject({ ok: true, value: { access } });
+  expect(await rt.repos.health.latest()).toEqual(previous);
   expect(run).not.toHaveBeenCalled();
 });
 

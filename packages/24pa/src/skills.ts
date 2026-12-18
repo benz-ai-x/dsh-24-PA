@@ -6,6 +6,7 @@
 // 执行轨（spec 2.11）：metadata.track＝'template'（确定性组装，不过模型）或
 // 'agent'（任务指令进模型回合，F41 交付）；缺省按 agent。
 
+import type { SkillRegistration } from '@deepseek-ai/dsh-skill';
 import { WORK_METHOD_SKILLS } from './work-methods.js';
 export type SkillTrack = 'template' | 'agent';
 
@@ -49,14 +50,7 @@ export interface SkillRegistryLike {
     list(options: { cwd?: string; signal?: AbortSignal }): Promise<readonly (SkillSummaryLike & { rank: number; locator: unknown })[]>;
     get(candidate: SkillSummaryLike & { locator: unknown }, options: { cwd?: string; signal?: AbortSignal }): Promise<SkillDefinitionLike | undefined>;
   }): () => void;
-  register(skill: {
-    name: string;
-    description: string;
-    whenToUse?: string;
-    content: string;
-    source?: string;
-    metadata?: Record<string, unknown>;
-  }): () => void;
+  register(skill: SkillRegistration): () => void;
   list(options?: { cwd?: string }): Promise<readonly SkillSummaryLike[]>;
   snapshot?(options?: { cwd?: string }): Promise<{ skills: readonly SkillSummaryLike[]; complete: boolean }>;
   get(name: string, options?: { cwd?: string }): Promise<SkillDefinitionLike | undefined>;
@@ -338,6 +332,8 @@ export function assertToolDeclaration(metadata: Record<string, unknown> | undefi
   }
 }
 
+type BuiltinSkill = Required<Pick<SkillRegistration, 'name' | 'description' | 'whenToUse' | 'content' | 'metadata'>> & { source: 'runtime' };
+
 /** 经 DigestService/DigestPlanRow 绑定的计划 skill 目录访问面。 */
 export class SkillCatalog {
   constructor(
@@ -350,29 +346,15 @@ export class SkillCatalog {
   ) {}
 
   /** 全量内置件（任务件＋向导件；向导件仅在指南可读时出现）。 */
-  builtinAll(): { name: string; description: string; whenToUse: string; content: string; source: 'runtime'; metadata: Record<string, unknown> }[] {
-    return [
-      ...WORK_METHOD_SKILLS.map(s => ({ ...s, source: 'runtime' as const })),
-      ...BUILTIN_TASK_SKILLS.map(s => ({ name: s.name, description: s.description, whenToUse: s.whenToUse, content: s.content, source: 'runtime' as const, metadata: { ...s.metadata } })),
-      ...WORKER_PERSONA_SKILLS.map(s => ({ name: s.name, description: s.description, whenToUse: s.whenToUse, content: s.content, source: 'runtime' as const, metadata: { ...s.metadata } })),
-      ...setupGuideSkills(this.readGuide).map(s => ({ ...s, source: 'runtime' as const })),
-    ];
+  builtinAll(): BuiltinSkill[] {
+    return [...WORK_METHOD_SKILLS, ...BUILTIN_TASK_SKILLS, ...WORKER_PERSONA_SKILLS, ...setupGuideSkills(this.readGuide)]
+      .map(({ name, description, whenToUse, content, metadata }) => ({ name, description, whenToUse, content, source: 'runtime', metadata: { ...metadata } }));
   }
 
   /** 内置件注册进宿主目录（runtime provider）；宿主未挂载时安全跳过。 */
   registerBuiltins(): void {
     if (!this.registry) return;
-    for (const skill of this.builtinAll()) {
-      this.registry.register({
-        name: skill.name,
-        description: skill.description,
-        whenToUse: skill.whenToUse,
-        content: skill.content,
-        // registry 装载校验要求 source 为字符串（SkillSummary 必填位）。
-        source: 'runtime',
-        metadata: { ...skill.metadata },
-      });
-    }
+    for (const skill of this.builtinAll()) this.registry.register(skill);
   }
 
   private toTaskSkill(entry: { name: string; description: string; metadata?: Record<string, unknown>; provider?: string; source?: string }): TaskSkill {

@@ -23,7 +23,7 @@ const stubs = [
 ];
 const source = (id, domain, platform) => ({ id, domain, platform, name: `${platform} ${domain}`, purpose: 'personal', ownerId: platform === 'feishu' ? 'owner' : '',
   resourceKind: platform === 'feishu' ? (domain === 'calendar' ? 'calendar' : 'tasklist') : 'authorized_scope', resourceId: platform === 'feishu' ? (domain === 'calendar' ? 'personal-cal' : 'personal-list') : 'authorized', filter: 'all', access: 'readwrite', enabled: true });
-const readinessItem = (rt, id) => rt.readiness().items.find(row => row.id === id);
+const readinessItem = (rt, id) => rt.maintenanceHealth.readiness().items.find(row => row.id === id);
 
 /** A host line that ships the official connectors; `connect` says whether their packages are installed, `config` the workspace. */
 async function connectorLine({ connect = true, config = {} } = {}) {

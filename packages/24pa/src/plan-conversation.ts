@@ -7,7 +7,7 @@ import type { WorkOwnerInput } from './work-owner-input.js';
 import type { TaskPlanAuthorization } from './task-plan.js';
 import type { GuidedMorning } from './setup-conversation.js';
 import { taskPlanFingerprint, planAuthorizationScope } from './task-plan-access.js';
-import { taskPlanTimeZone } from './task-plan.js';
+import { serviceKind, taskPlanTimeZone } from './task-plan.js';
 
 export class WeixinPlanRefusal extends Error {}
 
@@ -16,11 +16,6 @@ interface Preview {
   id: string; binding: string; authority: string; parent: string; source: WorkOwnerInput; expires: number;
   input: Record<string, unknown>; value: { fingerprint: string; firstAt?: string; revision?: number; authorization?: TaskPlanAuthorization | null }; create: boolean;
   created?: TaskPlanRow; command?: Record<string, unknown>; result?: unknown; guidedSubmitted?: boolean;
-}
-export function serviceKind(row: TaskPlanRow) {
-  if (row.schedule_spec?.at && ['morning', 'evening', 'weekly', 'once'].includes(row.kind)) return 'once';
-  if (!row.task_config) return row.kind;
-  return ({ 'daily-planning': 'morning', 'digest-morning': 'morning', 'daily-review': 'evening', 'digest-evening': 'evening', 'digest-weekly': 'weekly' })[row.skill];
 }
 const COMMON_SKILLS = ['daily-planning', 'daily-review', 'digest-morning', 'digest-evening', 'digest-weekly'];
 export function weixinPlanAllowed(row: TaskPlanRow): boolean {

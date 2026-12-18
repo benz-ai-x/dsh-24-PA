@@ -5,7 +5,6 @@ import type { DshContext } from './host.js';
 import type { PaRuntime } from './runtime.js';
 import { TASK_ENDPOINTS, taskQuery } from './task-center.js';
 import type { Repos, WorkItemRow } from './repo.js';
-import { DIGEST_UNCONFIRMED_GRACE_MS } from './digest-service.js';
 import { ConfigError, CONFIG_FIELDS } from './config.js';
 import { FakeFeishuTransport } from './feishu.js';
 import type { InboundEvent } from './feishu.js';
@@ -137,24 +136,24 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
             if (query) return respond({ ok: true, value: await query(runtime, payload) });
             if (endpoint === E.weixin) return respond({ ok: true, value: await runtime.weixinDesktop(payload) });
             if (endpoint === E.applicationSample) return respond({ ok: true, value: await runtime.applicationSample(payload, request.signal) });
-            if (endpoint === E.installation) return respond({ ok: true, value: await runtime.installation(payload.workspaceBinding) });
+            if (endpoint === E.installation) return respond({ ok: true, value: await runtime.installationStatus.read(payload.workspaceBinding) });
             if (endpoint === E.applications) return respond({ ok: true, value: await runtime.applicationLinks(payload.workspaceBinding) });
-            if (endpoint === E.healthSnapshot) return respond({ ok: true, value: await runtime.healthSnapshot(payload.workspaceBinding) });
+            if (endpoint === E.healthSnapshot) return respond({ ok: true, value: await runtime.maintenanceHealth.snapshot(payload.workspaceBinding) });
             if (endpoint === E.healthTestPreview) return respond({ ok: true, value: await runtime.connectionTest(payload, 'preview') });
             if (endpoint === E.configEvidence) return respond({ ok: true, value: await runtime.configurationEvidence(payload.workspaceBinding) });
             if (endpoint === E.configImpact) return respond({ ok: true, value: await runtime.configurationImpact((payload.config ?? {}) as Record<string, unknown>, (payload.secretKeys ?? []) as string[], requiredBinding(payload)) });
             if (endpoint === E.appCompose) return respond({ ok: true, value: await runtime.applications.compose(payload) });
             if (endpoint === E.appPreview) return respond({ ok: true, value: await runtime.applications.preview(payload) });
-            if (endpoint === E.skillsInspect) return respond({ ok: true, value: await runtime.skillManagement.inspect(payload.id, payload.workspaceBinding) });
-            if (endpoint === E.skillsExport) return respond({ ok: true, value: await runtime.skillManagement.exportMarkdown(payload.id, payload.fingerprint, payload.workspaceBinding, typeof payload.versionId === 'string' ? payload.versionId : undefined) });
+            if (endpoint === E.skillsInspect) return respond({ ok: true, value: await runtime.workspaceSkills.management.inspect(payload.id, payload.workspaceBinding) });
+            if (endpoint === E.skillsExport) return respond({ ok: true, value: await runtime.workspaceSkills.management.exportMarkdown(payload.id, payload.fingerprint, payload.workspaceBinding, typeof payload.versionId === 'string' ? payload.versionId : undefined) });
             if (endpoint === E.skillsPackage) return respond({ ok: true, value: typeof payload.id === 'string' && payload.id.startsWith('managed:')
-              ? await runtime.skillPackages.download(payload.id, String(payload.versionId ?? ''), payload.workspaceBinding)
-              : await runtime.skillManagement.downloadPackage(payload.id, payload.fingerprint, payload.workspaceBinding) });
-            if (endpoint === E.skillsPackageContent) return respond({ ok: true, value: await runtime.skillManagement.packageContent(payload) });
-            if (endpoint === E.skillsVersion) return respond({ ok: true, value: await runtime.skillPackages.inspect(payload.id, payload.workspaceBinding, String(payload.versionId ?? '')) });
+              ? await runtime.workspaceSkills.packages.download(payload.id, String(payload.versionId ?? ''), payload.workspaceBinding)
+              : await runtime.workspaceSkills.management.downloadPackage(payload.id, payload.fingerprint, payload.workspaceBinding) });
+            if (endpoint === E.skillsPackageContent) return respond({ ok: true, value: await runtime.workspaceSkills.management.packageContent(payload) });
+            if (endpoint === E.skillsVersion) return respond({ ok: true, value: await runtime.workspaceSkills.packages.inspect(payload.id, payload.workspaceBinding, String(payload.versionId ?? '')) });
             if (endpoint === E.skillsPreview) return respond({ ok: true, value: await runtime.skillRuns.preview(payload) });
-            if (endpoint === E.backups) return respond({ ok: true, value: await runtime.backups.list(payload) });
-            if (endpoint === E.backupDetail) return respond({ ok: true, value: await runtime.backups.detail(payload) });
+            if (endpoint === E.backups) return respond({ ok: true, value: await runtime.maintenance.backups.list(payload) });
+            if (endpoint === E.backupDetail) return respond({ ok: true, value: await runtime.maintenance.backups.detail(payload) });
             if (endpoint === E.projectMeetings) return respond({ ok: true, value: await runtime.meetingWorkspace({ action: 'list', workspaceBinding: payload.workspaceBinding }) });
             if (endpoint === E.sources) return respond({ ok: true, value: await runtime.sourcesSnapshot(payload) });
             if (endpoint === E.home) return respond({ ok: true, value: await runtime.homeSnapshot(payload) });
@@ -165,7 +164,7 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
             if (endpoint === E.memory) return respond({ ok: true, value: await runtime.memorySnapshot(payload) });
             if (endpoint === E.budget) return respond({ ok: true, value: await runtime.modelBudgets.snapshot(payload) });
             if (endpoint === E.health) {
-              return respond({ ok: true, value: await runtime.maintenanceHealth() });
+              return respond({ ok: true, value: await runtime.maintenanceHealth.report() });
             }
             if (endpoint === E.notesQueue) {
               return respond({ ok: true, value: await runtime.reviewQueue() });
@@ -179,7 +178,7 @@ export function registerPanel(ctx: DshContext, runtime: PaRuntime): void {
               return respond({ ok: true, value: runtime.reminders ? await runtime.reminders.list() : { rules: [], occurrences: [] } });
             }
             if (endpoint === E.digests) {
-              return respond({ ok: true, value: await runtime.digestPlans(payload.workspaceBinding) });
+              return respond({ ok: true, value: await runtime.digestCatalog.list(payload.workspaceBinding) });
             }
             throw new Error('未知管理接口。');
           });
@@ -259,13 +258,13 @@ const ACTION_HANDLERS: Readonly<Record<string, PanelActionHandler>> = {
   [PANEL_RPC.actions.ontologyCatalog]: (runtime, payload) => runtime.ontologyDesktop(payload),
   [PANEL_RPC.actions.materialChange]: (runtime, payload) => runtime.changeMaterial(payload),
   [PANEL_RPC.actions.applicationCheck]: (runtime, payload) => runtime.checkAppAccess(payload),
-  [PANEL_RPC.actions.healthCheck]: (runtime, payload) => runtime.checkHealth(payload),
+  [PANEL_RPC.actions.healthCheck]: (runtime, payload) => runtime.maintenanceHealth.check(payload),
   [PANEL_RPC.actions.healthTest]: (runtime, payload) => runtime.connectionTest(payload, 'execute'),
   [PANEL_RPC.actions.healthTestCleanup]: (runtime, payload) => runtime.connectionTest(payload, 'cleanup'),
   [PANEL_RPC.actions.healthIdentityAccept]: (runtime, payload) => runtime.acceptWecomIdentity(payload),
-  [PANEL_RPC.actions.skillChange]: (runtime, payload) => runtime.changeSkill(payload),
+  [PANEL_RPC.actions.skillChange]: (runtime, payload) => runtime.workspaceSkills.change(payload),
   [PANEL_RPC.actions.appChange]: (runtime, payload) => runtime.applications.change(payload),
-  [PANEL_RPC.actions.skillRun]: (runtime, payload) => runtime.runSkill(payload),
+  [PANEL_RPC.actions.skillRun]: (runtime, payload) => runtime.skillRuns.command(payload),
   [PANEL_RPC.actions.sourceCheck]: (runtime, payload) => runtime.checkSource(payload),
   [PANEL_RPC.actions.calendarVerify]: (runtime, payload) => runtime.verifyCalendar(payload),
   [PANEL_RPC.actions.todosVerify]: (runtime, payload) => runtime.verifyTodos(payload),
@@ -296,16 +295,13 @@ const ACTION_HANDLERS: Readonly<Record<string, PanelActionHandler>> = {
   [PANEL_RPC.actions.connectionWecomCheck]: runtime => runtime.wecomCheck(),
   [PANEL_RPC.actions.notesPoll]: async runtime => ({ verified: await runtime.pollPendingNotes() }),
   [PANEL_RPC.actions.notesRemindPoll]: async runtime => ({ sent: await runtime.dispatchReviewReminders() }),
-  [PANEL_RPC.actions.digestSupervise]: (runtime, payload) => {
-    const graceMs = Number(payload.graceMs);
-    return runtime.superviseDigests(Number.isFinite(graceMs) && graceMs >= 0 ? graceMs : DIGEST_UNCONFIRMED_GRACE_MS);
-  },
-  [PANEL_RPC.actions.planChange]: (runtime, payload) => runtime.changeTaskPlan(payload),
-  [PANEL_RPC.actions.planDelivery]: (runtime, payload) => runtime.changePlanDelivery(payload),
-  [PANEL_RPC.actions.digestReschedule]: (runtime, payload) => runtime.digestReschedule(payload, requiredBinding(payload)),
-  [PANEL_RPC.actions.digestSetSkill]: (runtime, payload) => runtime.digestSetSkill(payload, requiredBinding(payload)),
-  [PANEL_RPC.actions.digestSetVoice]: (runtime, payload) => runtime.digestSetVoice(payload, requiredBinding(payload)),
-  [PANEL_RPC.actions.digestRunNow]: (runtime, payload) => runtime.digestRunNow(String(payload.planId ?? ''), requiredBinding(payload)),
+  [PANEL_RPC.actions.digestSupervise]: (runtime, payload) => runtime.digestCommands.supervise(Number(payload.graceMs)),
+  [PANEL_RPC.actions.planChange]: (runtime, payload) => runtime.taskPlans.submit(payload),
+  [PANEL_RPC.actions.planDelivery]: (runtime, payload) => runtime.planResults.change(payload),
+  [PANEL_RPC.actions.digestReschedule]: (runtime, payload) => runtime.digestCommands.change('adjust', payload, requiredBinding(payload)),
+  [PANEL_RPC.actions.digestSetSkill]: (runtime, payload) => runtime.digestCommands.change('skill', payload, requiredBinding(payload)),
+  [PANEL_RPC.actions.digestSetVoice]: (runtime, payload) => runtime.digestCommands.change('voice', payload, requiredBinding(payload)),
+  [PANEL_RPC.actions.digestRunNow]: (runtime, payload) => runtime.digestCommands.change('run', payload, requiredBinding(payload)),
   [PANEL_RPC.actions.ttsProbe]: runtime => runtime.ttsProbe(),
   [PANEL_RPC.actions.ttsTest]: runtime => runtime.ttsTestSend(),
   [PANEL_RPC.actions.robotOpen]: async (runtime, payload) => ({ sessionId: await runtime.openLocalSession(typeof payload.workspaceBinding === 'string' ? payload.workspaceBinding : null) }),

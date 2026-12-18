@@ -71,7 +71,7 @@ it('PC-01/03 实际公共工具新建晨报与面板同默认，预览无写入�
   expect(one.plan).toMatchObject({ voice: true, skill: 'daily-planning', owner_enabled: true, status: 'active' });
   let row = (await f.rt.taskPlans.inspect({ id: one.plan.id, workspaceBinding: f.rt.workspaceBinding })).plan;
   const edit = command('settings', row, { settings: { time: '10:00:00', voice: false } });
-  const check = await f.rt.taskPlans.settingsPreview(edit); row = (await f.rt.changeTaskPlan({ ...edit, fingerprint: check.fingerprint, confirm: true })).plan;
+  const check = await f.rt.taskPlans.settingsPreview(edit); row = (await f.rt.taskPlans.submit({ ...edit, fingerprint: check.fingerprint, confirm: true })).plan;
   const listed = await run(accepted.child, { action: 'digest_list', query: row.id });
   expect(listed.plans[0]).toMatchObject({ id: one.plan.id, voice: false, skill: 'daily-planning', schedule_spec: { daily: { time: '10:00:00' } }, history: { kind: 'runs', planId: row.id } });
   expect(typeof listed.plans[0].created_at).toBe('string'); // Actual ToolRuntime rejects Date objects.
@@ -88,9 +88,9 @@ it('PC-01 明确固定模板不会被智能默认改写，未放行智能能力�
 
 it('PC-02 面板创建的语音计划可从对话调整、暂停和恢复，同一身份与历史保留', async () => {
   const draft = await f.rt.taskPlans.draft({ preset: 'morning', skillId: 'builtin:digest-morning', workspaceBinding: f.rt.workspaceBinding });
-  let row = (await f.rt.changeTaskPlan(command('save', null, { ...draft.form, delivery: { channel: 'feishu', voice: true } }))).plan;
+  let row = (await f.rt.taskPlans.submit(command('save', null, { ...draft.form, delivery: { channel: 'feishu', voice: true } }))).plan;
   const before = await f.rt.taskPlans.preview({ id: row.id, workspaceBinding: f.rt.workspaceBinding });
-  row = (await f.rt.changeTaskPlan(command('enable', row, { confirm: true, fingerprint: before.fingerprint }))).plan;
+  row = (await f.rt.taskPlans.submit(command('enable', row, { confirm: true, fingerprint: before.fingerprint }))).plan;
   const nativeId = row.schedule_id, child = await delegate('把面板里的这个晨报改为十点，语音继续。');
   const preview = await run(child, { action: 'digest_control', planId: row.id, op: 'adjust', time: '10:00:00' });
   const accepted = await confirm(preview); const edited = await run(accepted.child, accepted.input);
@@ -108,7 +108,7 @@ it('PC-02 面板创建的语音计划可从对话调整、暂停和恢复，同�
 it('PC-06 同类与同名计划明确选择，预览后另入口已创建则不能重复创建', async () => {
   const child = await delegate('新建晨报。'), preview = await run(child, { action: 'digest_enable', kind: 'morning' });
   const draft = await f.rt.taskPlans.draft({ preset: 'morning', workspaceBinding: f.rt.workspaceBinding });
-  for (let i = 0; i < 2; i++) await f.rt.changeTaskPlan(command('save', null, { ...draft.form, title: '我的晨报' }));
+  for (let i = 0; i < 2; i++) await f.rt.taskPlans.submit(command('save', null, { ...draft.form, title: '我的晨报' }));
   const conflict = await confirm(preview); expect((await execute(conflict.child, conflict.input)).isError).toBe(true);
   const selection = await run(child, { action: 'digest_control', op: 'resume', query: '我的晨报' });
   expect(selection.selectionRequired).toBe(true); expect(selection.candidates).toHaveLength(2);

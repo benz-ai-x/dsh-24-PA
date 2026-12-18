@@ -122,6 +122,12 @@ export interface LegacySourceConfiguration {
   todoChannel: SourcePlatform;
 }
 
+/** Legacy routing selectors still use the CLI even when no default source is pinned. */
+export function usesWecomCli(config: LegacySourceConfiguration & { notifyChannel: string }): boolean {
+  return effectiveSources(config).entries.some(row => row.enabled && row.platform === 'wecom')
+    || [config.calendarChannel, config.todoChannel, config.notifyChannel].includes('wecom');
+}
+
 function legacyLabel(domain: SourceDomain, platform: SourcePlatform) {
   return (platform === 'feishu' ? '飞书' : '企微') + (domain === 'calendar' ? '原日历来源' : '原待办来源');
 }

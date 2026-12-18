@@ -119,7 +119,7 @@ it('分页重名按对象选择，目录删除阻止保存，失效目录可替�
   const result = await api('confirm',confirmation(preview, current));
   expect(result).toMatchObject({ saved:'save', mode:'demo' });
   expect(runtime.config).toMatchObject({folderToken:'folder1',wikiNodeToken:'wiki',calendarId:'primary',tasklistId:''});
-  expect((await runtime.healthSnapshot(binding)).evidence.find(row=>row.scope==='feishu.resource:folder')).toMatchObject({state:'verified'});
+  expect((await runtime.maintenanceHealth.snapshot(binding)).evidence.find(row=>row.scope==='feishu.resource:folder')).toMatchObject({state:'verified'});
 });
 
 it('个人主日历复用原默认来源，删除、未授权、空页与不完整分页有区别', async () => {
@@ -267,7 +267,7 @@ it('先确认的企业约束首条入站及后续来源核验，冲突或缺失�
     expect((await runtime.repos.inbox.get(eventId)).status).toBe('rejected');
   }
   expect(await runtime.repos.bindings.tenantsFor(event.appId, event.senderOpenId)).toEqual([]);
-  const health = await runtime.healthSnapshot(binding);
+  const health = await runtime.maintenanceHealth.snapshot(binding);
   expect(health.evidence.find(row => row.scope === 'feishu.receive').state).toBe('no_activity');
   const id = runtime.config.sources.defaults.calendar;
   for (const change of [{ tenantKey: 'foreign' }, { tenantKey: '' }, { appId: 'other' }]) {
@@ -462,7 +462,7 @@ it('试点完整私聊已送达，退回默认入口后缺企业重投不再次�
   const event = { ...await startInbound(), tenantKey: 'first', messageId: 'native' };
   await runtime.handleInbound({ ...event, eventId: 'original' });
   await waitForReceipt('original', { status: 'delivered' });
-  const { evidence } = await runtime.healthSnapshot(binding);
+  const { evidence } = await runtime.maintenanceHealth.snapshot(binding);
   for (const scope of ['feishu.inbound-enterprise', 'feishu.receive']) {
     expect(evidence).toContainEqual(expect.objectContaining({ scope, state: 'verified' }));
   }
@@ -484,7 +484,7 @@ it('默认入口缺企业只保留首次占位，空白企业不能成为绑定'
   await runtime.db.query("update pa24.binding set lark_profile='previous', status='revoked'");
   for (const tenantKey of ['', 'unknown', ' ']) {
     await runtime.handleInbound({ ...event, eventId: 'event-' + tenantKey, messageId: 'message-' + tenantKey, tenantKey });
-    const { evidence } = await runtime.healthSnapshot(binding);
+    const { evidence } = await runtime.maintenanceHealth.snapshot(binding);
     expect(evidence).not.toContainEqual(expect.objectContaining({ scope: 'feishu.inbound-enterprise', state: 'verified' }));
     expect(evidence).toContainEqual(expect.objectContaining({ scope: 'feishu.receive', state: 'no_activity' }));
   }
