@@ -4,7 +4,6 @@ import type { TaskPlanAuthorization, TaskPlanBlock, TaskPlanConfiguration } from
 import type { DigestPlanRow } from './digest.js';
 import { lockPlanSkill, type SkillEntryRow } from './skill.js';
 import { SkillRunRepo, type SkillRunRow } from './skill-run.js';
-import { digestWindowKey } from '../digest-period.js';
 import { jsonFingerprint } from '../util.js';
 import { legacyDeliveryStatus, legacyExecutionStatus } from './legacy-plan-history.js';
 
@@ -130,10 +129,11 @@ export class TaskPlanRepo {
     });
   }
   /** Old date/week windows are evidence of prior execution, never new Runs. */
-  async legacyTriggerHandled(id: string, scheduleId: string | undefined, at: Date, tx: PaQueryer = this.db): Promise<boolean> {
+  async legacyTriggerHandled(id: string, scheduleId: string | undefined, at: Date,
+    windowOf: (kind: string, timeZone: string, at: Date) => string, tx: PaQueryer): Promise<boolean> {
     const migration = await this.migration(id, tx);
     if (!migration || migration.original.schedule_id !== scheduleId || at.getTime() > new Date(migration.migrated_at).getTime()) return false;
-    const window = digestWindowKey(migration.original.kind, migration.time_zone, at);
+    const window = windowOf(migration.original.kind, migration.time_zone, at);
     return !!(await tx.query('select id from pa24.digest_occurrence where plan_id = $1 and window_key = $2', [id, window])).rowCount;
   }
   /** Captures only the already checked scope. A draft or copy cannot enable

@@ -12,6 +12,7 @@ import { TASK_ENDPOINTS, taskReadHandlers } from '../../lib/task-center.js';
 import { RunHistory, historyFilter } from '../../lib/run-history.js';
 import { STAND_IN_ROWS_SQL } from '../../lib/repo/run-history.js';
 import { planTriggerId } from '../../lib/task-plan-access.js';
+import { isMorningTestDelivery } from '../../lib/plan-occurrence-evidence.js';
 import { firstSend, MORNING_APPLICATION } from '../../lib/skill-app-draft.js';
 import { initializeRunControl } from '../../lib/repo/run-control.js';
 import { beginRunAttempt, failRunAttempt } from '../../lib/run-control.js';
@@ -44,7 +45,7 @@ describeStorage(`全局运行档案 (%s)`, backend => {
     await db.query("insert into pa24.task_plan_delivery (outbox_id, notice_id, run_id, component, override_quiet) values ($1,'notice','r2','audio',false)", [out.row.id]);
     await db.query("update pa24.skill_run set delivery_status = 'partial' where id = 'r2'");
     const context = () => ({ binding: 'binding', timeZone: 'Asia/Shanghai', repos });
-    history = new RunHistory({ context, skills: {}, secretValues: () => ['secret-credentials-123'] });
+    history = new RunHistory({ context, skills: {}, isMorningTestDelivery, secretValues: () => ['secret-credentials-123'] });
   });
   const list = extra => history.list({ workspaceBinding: 'binding', ...extra });
   it('任务中心能只用历史查询服务筛选应用，不依赖运行时或写入能力', async () => {

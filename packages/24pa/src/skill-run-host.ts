@@ -4,15 +4,14 @@ import { dirname, join } from 'node:path';
 import type { DshAgent, DshContext, DshSession, ContentBlock, RunInput } from './host.js';
 import type { SkillRegistryLike } from './skills.js';
 import type { SkillRunRow } from './repo/skill-run.js';
-import { readSkillFile, skillHash, validateSkillPackage } from './skill-package.js';
+import { hash } from './util.js';
 import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { submitResumePrompt, admittedInputs, agentRelayBody, canceledInputIds, consumedTurn, hostContext, isDelegatedInputSource, readHostSession } from './host-turn.js';
 import { assertActiveSubagentTree, assertDirectChild, assertSubagentAccess, directChild } from './subagent-access.js';
 import type { DispatchBasis } from './dispatch-basis.js';
-import { dispatchedSkillRunHead, routeNoteLine } from './prompts.js';
+import { applicationScope, dispatchedSkillRunHead, routeNoteLine } from './prompts.js';
 import { recoverInputId, recoverInputMarker } from './work-completion.js';
-import { applicationScope } from './skill-app-draft.js';
 
 export type { RunInput } from './host.js';
 interface RunAgent extends DshAgent {
@@ -77,7 +76,7 @@ export class SkillRunHost {
   private readonly resources = new Map<string, string>();
   private readonly resumeInputs = new Map<string, Map<string, ContentBlock[]>>();
   private readonly waitingTurns = new Map<string, Set<number>>();
-  constructor(readonly ctx: DshContext) {}
+  constructor(readonly ctx: DshContext, private readonly openPackage?: (pkg: SkillRunRow['snapshot']['package']) => (path: string) => Buffer) {}
 
   markWaiting(runId: string, turn?: number): void {
     turn ??= this.live.get(runId)?.session.ownEvents().filter(event => event.type === 'turn/start').at(-1)?.data.turn;
@@ -233,7 +232,8 @@ export class SkillRunHost {
   }
 
   private async materialize(run: SkillRunRow): Promise<string> {
-    validateSkillPackage(run.snapshot.package);
+    const readFile = this.openPackage?.(run.snapshot.package);
+    if (!readFile) throw new Error('本次 Skill 固定资源不可用。');
     const workspace = await realpath(run.workspace_path);
     if (workspace !== run.workspace_path) throw new Error('原工作区路径已变更。');
     const cache = join(workspace, '.24pa', 'skill-runs');
@@ -243,7 +243,7 @@ export class SkillRunHost {
     for (const file of run.snapshot.package.files) {
       const path = join(root, file.path);
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-      await writeFile(path, readSkillFile(run.snapshot.package, file.path), { flag: 'wx', mode: 0o400 });
+      await writeFile(path, readFile(file.path), { flag: 'wx', mode: 0o400 });
     }
     this.resources.set(run.id, root);
     return root;
@@ -258,7 +258,7 @@ export class SkillRunHost {
       const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
       try {
         const info = await handle.stat();
-        if (!info.isFile() || info.size !== file.bytes || skillHash(await handle.readFile()) !== file.hash) throw new Error(`Skill 固定资源被修改：${file.path}`);
+        if (!info.isFile() || info.size !== file.bytes || hash(await handle.readFile()) !== file.hash) throw new Error(`Skill 固定资源被修改：${file.path}`);
       } finally { await handle.close(); }
     }
   }

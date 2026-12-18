@@ -2,35 +2,9 @@ import {
   createAtScheduleRecord, createEveryScheduleRecord, createDailyScheduleRecord,
   createWeeklyScheduleRecord, createCronScheduleRecord, isRecurringScheduleRecord,
   resolveRecurringOccurrence, ScheduleId,
-  type AtInput, type DailyInput, type WeeklyInput, type CronInput,
-  type ScheduleRecord, type ScheduleTiming,
+  type ScheduleRecord,
 } from '@deepseek-ai/dsh-schedule';
-
-/** 内部时间规则仍是按键选择（计划草稿、冻结与存储共用）；与宿主请求的
- * 转换集中在 runtime 的原生 Schedule 适配层（0.2.1 键控 / 0.2.2 timing 联合）。 */
-const selectors = ['at', 'every_seconds', 'daily', 'weekly', 'cron'] as const;
-type KeyedTiming = Partial<Record<typeof selectors[number], unknown>>;
-
-/** The native rule is shared by preview, creation, edits and receipt recovery. */
-export function planTimingRequest(spec: Record<string, unknown>): KeyedTiming {
-  const keys = selectors.filter(key => spec[key] != null);
-  if (keys.length !== 1) throw new Error('计划须且只能选择一种时间规则。');
-  return { [keys[0]!]: spec[keys[0]!] };
-}
-
-/** 0.2.2 宿主请求的 timing 判别联合；0.2.1 的 timing 编辑（change）同为该形状。
- * 计划草稿的键控值在此收口为宿主输入类型，校验由宿主的 create* 构造器承担。 */
-export function nativeTiming(spec: Record<string, unknown>): ScheduleTiming {
-  const timing = planTimingRequest(spec);
-  if (timing.at != null) return { kind: 'at', at: timing.at as AtInput };
-  if (timing.every_seconds != null) return { kind: 'every', every_seconds: timing.every_seconds as number };
-  if (timing.daily != null) return { kind: 'daily', daily: timing.daily as DailyInput };
-  if (timing.weekly != null) return { kind: 'weekly', weekly: timing.weekly as WeeklyInput };
-  return { kind: 'cron', cron: timing.cron as CronInput };
-}
-
-/** 兼容旧调用名：计划调整传递的 timing 编辑载荷与 nativeTiming 同形。 */
-export const planTimingChange = nativeTiming;
+import { nativeSelectors, nativeTiming, planTimingRequest } from './schedule-bridge.js';
 
 function build(spec: Record<string, unknown>, now: number): ScheduleRecord {
   const timing = nativeTiming(spec), id = ScheduleId('pa24-time-validation');
@@ -46,7 +20,7 @@ function build(spec: Record<string, unknown>, now: number): ScheduleRecord {
 export function freezePlanTiming(spec: Record<string, unknown>, now = Date.now()): Record<string, unknown> {
   const normalized = structuredClone(spec);
   if (normalized.after_seconds != null) {
-    if (selectors.some(key => normalized[key] != null)) throw new Error('相对时间不能与其他时间规则同时指定。');
+    if (nativeSelectors.some(key => normalized[key] != null)) throw new Error('相对时间不能与其他时间规则同时指定。');
     const delay = normalized.after_seconds;
     if (typeof delay !== 'number' || !Number.isFinite(delay) || delay <= 0) throw new Error('相对时间须为正数秒。');
     const at = now + delay * 1000;

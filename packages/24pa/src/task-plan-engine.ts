@@ -8,6 +8,7 @@ import type { RunInput } from './skill-run-host.js';
 import type { TaskPlanAuthorization } from './task-plan.js';
 import { manualPlanTriggerId, planAuthorizationScope, planTriggerId, TaskPlanAccess, taskPlanFingerprint } from './task-plan-access.js';
 import { scheduleGeneration } from './digest-trigger.js';
+import { digestWindowKey } from './digest-period.js';
 import { scheduleReminders, remainingScheduleMessage, type NativeReminder } from './schedule-message.js';
 import { canceledInputIds } from './host-turn.js';
 
@@ -184,7 +185,7 @@ export class TaskPlanEngine {
     for (const batch of selected) {
       for (const { reminder, plan } of batch.owned) {
         const future = Date.parse(reminder.occurrence_at) > Date.now() + 1000;
-        await this.admit({ plan, source: 'schedule', generation: scheduleGeneration(reminder.reminder_prompt) ?? 'unverified',
+        await this.admit({ plan, source: 'schedule', legacyWindow: digestWindowKey, generation: scheduleGeneration(reminder.reminder_prompt) ?? 'unverified',
           occurrence: reminder.occurrence_at, triggeredAt: new Date(reminder.occurrence_at), sessionId,
           scheduleId: reminder.schedule_id, messageId: batch.message.id, nativeMessage: batch.message,
           rejectionCode: canceled.has(batch.message.id) ? 'cancelled' : future ? 'future' : undefined,

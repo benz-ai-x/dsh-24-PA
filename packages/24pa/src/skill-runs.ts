@@ -9,7 +9,7 @@ import type { TaskPlanRow } from './repo/task-plan.js';
 import type { SkillPackages } from './skill-packages.js';
 import type { SkillManagement } from './skill-management.js';
 import type { SkillDefinitionLike } from './skills.js';
-import { skillContract, skillHash, skillParameters } from './skill-package.js';
+import { readSkillFile, skillContract, skillHash, skillParameters, validateSkillPackage } from './skill-package.js';
 import { captureRunSkill, templateRunParameters } from './skill-selection.js';
 import type { TaskPlanConfiguration, TaskPlanAuthorization } from './task-plan.js';
 import { SkillRunHost, type RunToolCall, type RunToolResult } from './skill-run-host.js';
@@ -50,6 +50,7 @@ interface SkillRunsDeps {
   maxWorkers?(): number;
   checkBusiness(name: string, actions: string[]): void;
   dispatchBasis?(repos: Repos, work: WorkItemRow): Promise<DispatchBasis | null>;
+  skillResult?(repos: Repos<'planResults'>, runId: string): ReturnType<Repos['planResults']['skillResult']>;
   startBusiness(run: SkillRunRow, content: ContentBlock[]): Promise<string | void>;
   /** Queues, in the transaction that ends the run, what the owner is told of it (#350). */
   resultDelivery?(run: SkillRunRow, status: 'completed' | 'failed' | 'stopped', text: string, tx: PaQueryer): Promise<NewOutbox | NewOutbox[] | null | void>;
@@ -84,7 +85,11 @@ export class SkillRuns {
   private readonly resuming = new Set<string>();
   private recovering = false;
   constructor(private readonly deps: SkillRunsDeps) {
-    this.host = new SkillRunHost(deps.host); this.native = new SkillRunNative(this.host);
+    this.host = new SkillRunHost(deps.host, pkg => {
+      validateSkillPackage(pkg);
+      return path => readSkillFile(pkg, path);
+    });
+    this.native = new SkillRunNative(this.host);
     this.clock = new SkillRunClock(id => this.deps.control(() => this.expire(id)));
     this.templates = new SkillRunTemplates(deps.template, work => deps.control(work), (id, phase, error) => this.diagnostic(id, phase, error));
   }
@@ -166,7 +171,7 @@ export class SkillRuns {
       return [row.session_id, history ? new Set(history.ownEvents().filter(event => event.type === 'user/message').map(event => event.data.id)) : null] as const;
     })));
     const deliveries = run.plan_id ? await context.repos.planResults.inspect(run.id)
-      : run.mode === 'business' ? await context.repos.planResults.skillResult(run.id) : [];
+      : run.mode === 'business' ? await (this.deps.skillResult?.(context.repos, run.id) ?? context.repos.planResults.skillResult(run.id)) : [];
     const deliveryStatus = run.plan_id ? run.delivery_status : deliveries[0]?.deliveryStatus ?? run.delivery_status;
     const plan = await this.deps.planView?.(context, run);
     const view = { ...this.view(run), delivery_status: deliveryStatus };

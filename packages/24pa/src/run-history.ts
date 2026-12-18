@@ -3,7 +3,7 @@ import { Temporal } from '@js-temporal/polyfill';
 import type { Repos, WorkItemRow } from './repo.js';
 import type { OutboxRow } from './repo/outbox.js';
 import type { SkillRuns } from './skill-runs.js';
-import type { HistoryFilter, HistoryKind, WorkReadBoundary } from './repo/run-history.js';
+import type { HistoryFilter, HistoryKind, HistoryManualTrigger, WorkReadBoundary } from './repo/run-history.js';
 import { projectWorkspaceWork, workVisibility } from './work-visibility.js';
 import { isUnsettled, operationTarget, type OperationReceipts } from './operation-receipts.js';
 
@@ -74,7 +74,9 @@ export function historyFilter(input: Record<string, unknown>, timeZone: string, 
  * Package bytes, credentials, raw model requests and full host paths stay out. */
 export class RunHistory {
   private cleaned: { binding: string; days: number; at: number } | null = null;
-  constructor(private readonly deps: { context(): HistoryContext | null; skills: Pick<SkillRuns, 'inspect'>; receipts?: Pick<OperationReceipts, 'scope'>; secretValues?(): string[]; readBoundary?(): Promise<WorkReadBoundary> }) {}
+  constructor(private readonly deps: { context(): HistoryContext | null; skills: Pick<SkillRuns, 'inspect'>; receipts?: Pick<OperationReceipts, 'scope'>;
+    secretValues?(): string[]; readBoundary?(): Promise<WorkReadBoundary>;
+    isMorningTestDelivery?(trigger: HistoryManualTrigger, skillId: unknown): boolean }) {}
   private context(binding: unknown): HistoryContext {
     const context = this.deps.context();
     if (!context || binding !== context.binding) throw new Error('工作区已切换或未就绪，请刷新运行记录。');
@@ -90,9 +92,20 @@ export class RunHistory {
   async projectPanel(repos: HistoryContext['repos'], work: WorkItemRow[], outbox: OutboxRow[] = []) {
     return projectWorkspaceWork(repos, work, outbox, await this.deps.readBoundary?.());
   }
+  private async read(context: HistoryContext, filter: HistoryFilter, boundary?: WorkReadBoundary) {
+    const { rows, manualTriggers, ...page } = await context.repos.runHistory.list(filter, boundary);
+    if (manualTriggers.size) for (const row of rows) {
+      const trigger = manualTriggers.get(row.id);
+      if (trigger && this.deps.isMorningTestDelivery?.(trigger, trigger.skillId)) {
+        row.test_delivery = true;
+        row.trigger_id = trigger.id;
+      }
+    }
+    return { ...page, rows };
+  }
   async list(input: Record<string, unknown>) {
     const context = this.context(input.workspaceBinding), filter = historyFilter(input, context.timeZone);
-    return { ...await context.repos.runHistory.list(filter, await this.deps.readBoundary?.()), filter, timeZone: context.timeZone, workspaceBinding: context.binding };
+    return { ...await this.read(context, filter, await this.deps.readBoundary?.()), filter, timeZone: context.timeZone, workspaceBinding: context.binding };
   }
   async summary(input: Record<string, unknown>) {
     const context = this.context(input.workspaceBinding);
@@ -102,7 +115,7 @@ export class RunHistory {
     const context = this.context(input.workspaceBinding), work = await context.repos.workItems.get(String(input.workId));
     if (!work) throw new Error('助理交办不存在。');
     const boundary = await this.deps.readBoundary?.();
-    const runs = await context.repos.runHistory.list(historyFilter({ kind: 'runs', range: 'all', workId: work.id, offset: input.offset }, context.timeZone), boundary);
+    const runs = await this.read(context, historyFilter({ kind: 'runs', range: 'all', workId: work.id, offset: input.offset }, context.timeZone), boundary);
     const restriction = await workVisibility(context.repos, work, boundary);
     if (restriction && restriction.kind !== 'revoked') return { work: restriction.project(work), runs,
       decisions: [], mandate: null, unsettled: [], changes: [], refusals: [], workspaceBinding: context.binding };
@@ -141,7 +154,7 @@ export class RunHistory {
   }
   async export(input: Record<string, unknown>) {
     const context = this.context(input.workspaceBinding), filter = historyFilter(input, context.timeZone);
-    const all = await context.repos.runHistory.list({ ...filter, offset: 0, limit: 2147483647 }, await this.deps.readBoundary?.());
+    const all = await this.read(context, { ...filter, offset: 0, limit: 2147483647 }, await this.deps.readBoundary?.());
     return { filename: `24pa-${filter.kind}-${new Date().toISOString().slice(0, 10)}.json`,
       content: this.redact({ kind: filter.kind, filter, timeZone: context.timeZone, observedAt: new Date().toISOString(), total: all.rows.length, rows: all.rows }),
       total: all.rows.length, workspaceBinding: context.binding };

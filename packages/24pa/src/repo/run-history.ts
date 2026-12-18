@@ -2,7 +2,6 @@ import { planRead } from './work-mandate.js';
 import { calendarResultFor } from './outbox.js';
 import { SKILL_RESULT_MATCH, SKILL_RESULT_STATUS } from './plan-result.js';
 import type { PaDb } from '../db.js';
-import { isMorningTestDelivery } from '../plan-occurrence-evidence.js';
 import { legacyDeliveryStatus, legacyExecutionStatus } from './legacy-plan-history.js';
 
 export const PLAN_READ_TITLE = '核对采纳计划';
@@ -57,6 +56,9 @@ function restrictedWork(workId: 'r.id' | 'r.work_item_id', boundary?: string) {
 }
 
 export type HistoryKind = 'runs' | 'work' | 'events' | 'legacy';
+export interface HistoryManualTrigger {
+  id: unknown; plan_id: unknown; generation: unknown; occurrence: unknown; skillId: unknown;
+}
 export interface HistoryFilter {
   kind: HistoryKind; from: Date | null; to: Date | null; includeUnresolved: boolean;
   attention?: 'waiting' | 'unresolved';
@@ -206,15 +208,13 @@ export class RunHistoryRepo {
     } else if (this.db.kind === 'sqlite' && filter.kind === 'events') {
       fields += ", r.id as trigger_id, r.generation as trigger_generation, r.occurrence as trigger_occurrence, r.snapshot->'configuration'->>'skillId' as trigger_skill";
     }
+    const manualTriggers = new Map<unknown, HistoryManualTrigger>();
     const rows = (await this.db.query<Record<string, unknown>>(`select ${fields} from ${table} ${where}
       order by r.created_at desc, r.id limit ${bind(filter.limit)} offset ${bind(filter.offset)}`, values)).rows
-      .map(({ protected_title, trigger_id, trigger_generation, trigger_occurrence, trigger_skill, ...row }) => {
-        if (row.source === 'manual' && isMorningTestDelivery({
-          id: trigger_id, plan_id: row.plan_id, generation: trigger_generation, occurrence: trigger_occurrence,
-        }, trigger_skill ?? row.skill_id)) {
-          row.test_delivery = true;
-          row.trigger_id = trigger_id;
-        }
+      .map<Record<string, unknown>>(({ protected_title, trigger_id, trigger_generation, trigger_occurrence, trigger_skill, ...row }) => {
+        if (row.source === 'manual' && trigger_id) manualTriggers.set(row.id, {
+          id: trigger_id, plan_id: row.plan_id, generation: trigger_generation, occurrence: trigger_occurrence, skillId: trigger_skill ?? row.skill_id,
+        });
         if (protected_title) {
           row.title = protected_title;
           row.restriction = restrictionKind[protected_title as WorkRestriction];
@@ -228,7 +228,8 @@ export class RunHistoryRepo {
           ...(typeof row.progress_detail === 'string' ? { progress_detail: JSON.parse(row.progress_detail) } : {}),
           ...(row.acceptance_required === 1 ? { acceptance_required: true } : row.acceptance_required === 0 ? { acceptance_required: false } : {}) };
       });
-    return { kind: filter.kind, rows: filter.kind === 'runs' ? await this.withStandIns(rows) : rows, total, empty, offset: filter.offset, limit: filter.limit };
+    return { kind: filter.kind, rows: filter.kind === 'runs' ? await this.withStandIns(rows) : rows, manualTriggers,
+      total, empty, offset: filter.offset, limit: filter.limit };
   }
   /** #315: the run list says which runs were delivered by Feishu rows standing in for WeChat, and only once
    * every stand-in of the run was sent: a failed or held one says the result is not (wholly) there yet. It

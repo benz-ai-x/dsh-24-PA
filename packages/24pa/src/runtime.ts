@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { WorkspaceStorage } from './workspace-storage.js';
 import { legacySourcePolicies, WorkspaceSources } from './workspace-sources.js';
-import { planRunView, skillRunListView } from './plan-occurrence-evidence.js';
+import { isMorningTestDelivery, planRunView, skillRunListView } from './plan-occurrence-evidence.js';
 import { MaterialActions, memoAcknowledged } from './material-actions.js';
 import { MinutesActions } from './minutes-actions.js';
 import { KeyedQueue } from './keyed-queue.js';
@@ -737,6 +737,7 @@ export class PaRuntime {
     this.skillRuns = new SkillRuns({
       planView: planRunView, listView: skillRunListView,
       dispatchBasis, openPlanContinuation,
+      skillResult: (repos, runId) => this.planResults.skillResult(repos, runId),
       budget: this.modelBudgets, host: ctx, packages: this.workspaceSkills.packages, management: this.workspaceSkills.management,
       maxWorkers: () => this.config?.maxWorkers ?? 2,
       context: () => this.workspace && this.workspaceBinding && this.repos
@@ -852,7 +853,7 @@ export class PaRuntime {
       // #315: a stand-in row goes to the configured Feishu owner, the recipient `ownerNotification` uses;
       // the row's own pre-send check resolves the live identity.
       fallbackTarget: async () => this.config?.ownerOpenId ?? null });
-    this.runHistory = new RunHistory({ context: planContext, skills: this.skillRuns, receipts: this.operationReceipts, readBoundary: async () => {
+    this.runHistory = new RunHistory({ context: planContext, skills: this.skillRuns, receipts: this.operationReceipts, isMorningTestDelivery, readBoundary: async () => {
         const [visible, hiddenMaterials] = await Promise.all([this.workspaceSources.registry.visible(),
           this.dbRef.kind === 'sqlite' ? this.repos?.notes.hiddenMaterials(source => this.mayReadMaterial(source)) : undefined]);
         return { visible, hiddenMaterials };

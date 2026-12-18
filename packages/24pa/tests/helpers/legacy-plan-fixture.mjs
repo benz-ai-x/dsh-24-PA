@@ -7,7 +7,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { PaDatabase } from '../../lib/pg.js';
 import { createRepos } from '../../lib/repo.js';
-import { freezePlanTiming, planTimingRequest } from '../../lib/plan-time.js';
+import { freezePlanTiming } from '../../lib/plan-time.js';
+import { planTimingRequest } from '../../lib/schedule-bridge.js';
 import { digestWakePrompt } from '../../lib/prompts.js';
 
 export async function seedLegacyPlan(host, dsn, input = {}) {
