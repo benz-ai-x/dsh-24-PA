@@ -1,5 +1,6 @@
 // Split from repo.ts (round-3 review): one aggregate per file; the
 // Repos facade in index.ts is the unchanged seam every caller already uses.
+import { updateAssignments } from './update-assignments.js';
 import type { PaDb, PaQueryer } from '../db.js';
 import { enqueueOutbox, type NewOutbox, type OutboxStatus } from './outbox.js';
 
@@ -50,14 +51,7 @@ export class ReminderRepo {
   }
 
   async updateRule(id: string, patch: Partial<Pick<ReminderRuleRow, 'status' | 'next_due_at' | 'record'>>): Promise<ReminderRuleRow | null> {
-    const sets = ['updated_at = now()'];
-    const values: unknown[] = [id];
-    let n = 2;
-    for (const [key, value] of Object.entries(patch)) {
-      sets.push(`${key} = $${n}`);
-      values.push(key === 'record' ? JSON.stringify(value) : value ?? null);
-      n += 1;
-    }
+    const { sets, values } = updateAssignments(id, patch, { jsonColumn: 'record' });
     const result = await this.db.query<ReminderRuleRow>(`update pa24.reminder_rule set ${sets.join(', ')} where id = $1 returning *`, values);
     return result.rows[0] ?? null;
   }
@@ -198,18 +192,11 @@ export class ReminderRepo {
     patch: Partial<Pick<ReminderOccurrenceRow, 'status' | 'deferred_until' | 'outbox_dedup_key' | 'last_error'>>,
     fromStatus?: string,
   ): Promise<void> {
-    const sets: string[] = ['updated_at = now()'];
-    const values: unknown[] = [id];
-    let n = 2;
-    for (const [key, value] of Object.entries(patch)) {
-      sets.push(`${key} = $${n}`);
-      values.push(value ?? null);
-      n += 1;
-    }
+    const { sets, values } = updateAssignments(id, patch);
     if (fromStatus) {
       values.push(fromStatus);
       await this.db.query(
-        `update pa24.reminder_occurrence set ${sets.join(', ')} where id = $1 and status = $${n}::text`,
+        `update pa24.reminder_occurrence set ${sets.join(', ')} where id = $1 and status = $${values.length}::text`,
         values,
       );
       return;

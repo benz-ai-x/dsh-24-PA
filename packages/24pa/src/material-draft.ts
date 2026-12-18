@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { sha256Hex, type RecognizedNote, type NoteCandidate } from './handwriting.js';
 import type { DshSession } from './host.js';
+import { jsonFingerprint } from './util.js';
 
 interface Original {
   title: string;
@@ -54,9 +55,7 @@ const strings = (value: unknown, max = 50): string[] => {
   if (!Array.isArray(value) || value.length > max) throw new Error(`列表最多 ${max} 项。`);
   return value.map(v => bounded(v, 1000, '列表项'));
 };
-const stable = (value: any): any => Array.isArray(value) ? value.map(stable) : value && typeof value === 'object'
-  ? Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])])) : value;
-export const materialFingerprint = (value: unknown): string => sha256Hex(JSON.stringify(stable(value)));
+export const materialFingerprint = jsonFingerprint;
 export function candidateParameters(candidate: NoteCandidate): Record<string, unknown> {
   return Object.fromEntries(['summary', 'due', 'start', 'end', 'sourceId', 'company', 'project', 'assigneeIds'].filter(key => (candidate as any)[key] !== undefined).map(key => [key, (candidate as any)[key]]));
 }

@@ -1,5 +1,6 @@
 // Split from repo.ts (round-3 review): one aggregate per file; the
 // Repos facade in index.ts is the unchanged seam every caller already uses.
+import { updateAssignments } from './update-assignments.js';
 import type { PaDb, PaQueryer } from '../db.js';
 import type { ActionOperationRow } from './work.js';
 import { matchPostgresPublication, matchSqlitePublication, type PublicationRequest } from '../note-publication.js';
@@ -326,14 +327,7 @@ export class NoteRepo {
   /** In the transaction it is given where it has one — the acceptance of the work the note is linked to is written
    *  with it there. Otherwise execute the update directly on the database. */
   async updateNote(id: string, patch: Partial<Pick<NoteRow, 'status' | 'title' | 'work_item_id'>>, tx?: PaQueryer): Promise<NoteRow | null> {
-    const sets: string[] = ['updated_at = now()'];
-    const values: unknown[] = [id];
-    let n = 2;
-    for (const [key, value] of Object.entries(patch)) {
-      sets.push(`${key} = $${n}`);
-      values.push(value ?? null);
-      n += 1;
-    }
+    const { sets, values } = updateAssignments(id, patch);
     const result = await (tx ?? this.db).query<NoteRow>(`update pa24.note set ${sets.join(', ')} where id = $1 returning *`, values);
     return result.rows[0] ?? null;
   }
@@ -474,14 +468,7 @@ export class NoteRepo {
   }
 
   async updateVersion(id: string, patch: Partial<Pick<NoteVersionRow, 'status' | 'decided_at' | 'doc_revision' | 'verified_at' | 'verify_result' | 'verify_fingerprint'>>): Promise<NoteVersionRow | null> {
-    const sets: string[] = [];
-    const values: unknown[] = [id];
-    let n = 2;
-    for (const [key, value] of Object.entries(patch)) {
-      sets.push(`${key} = $${n}`);
-      values.push(value ?? null);
-      n += 1;
-    }
+    const { sets, values } = updateAssignments(id, patch, { touch: false });
     if (sets.length === 0) return this.getVersion(id);
     const result = await this.db.query<NoteVersionRow>(`update pa24.note_version set ${sets.join(', ')} where id = $1 returning *`, values);
     return result.rows[0] ?? null;
@@ -683,14 +670,7 @@ export class ReviewReminderRepo {
   }
 
   async update(id: string, patch: Partial<Pick<ReviewReminderRow, 'status' | 'remind_at' | 'sent_count' | 'last_sent_at'>>): Promise<ReviewReminderRow | null> {
-    const sets = ['updated_at = now()'];
-    const values: unknown[] = [id];
-    let n = 2;
-    for (const [key, value] of Object.entries(patch)) {
-      sets.push(`${key} = $${n}`);
-      values.push(value ?? null);
-      n += 1;
-    }
+    const { sets, values } = updateAssignments(id, patch);
     const result = await this.db.query<ReviewReminderRow>(`update pa24.review_reminder set ${sets.join(', ')} where id = $1 returning *`, values);
     return result.rows[0] ?? null;
   }
