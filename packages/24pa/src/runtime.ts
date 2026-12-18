@@ -1,3 +1,4 @@
+import { WorkspaceStorage } from './workspace-storage.js';
 import { WorkspaceSources } from './workspace-sources.js';
 import { visibleSources } from './ontology-sources.js';
 import { planRunView, skillRunListView } from './plan-occurrence-evidence.js';
@@ -41,9 +42,7 @@ import { PlanResults } from './plan-results.js';
 import type { TaskPlanAuthorization } from './task-plan.js';
 import type { RunInput } from './skill-run-host.js';
 import { randomUUID } from 'node:crypto';
-import { assertLiveWorkspace } from './backup.js';
 import { WorkspaceMaintenance } from './maintenance.js';
-import { parseWorkspaceIdentity } from './ledger-identity.js';
 import { ConnectionHealth } from './connection-health.js';
 import { ConnectionTests } from './connection-tests.js';
 import { redactDiagnostic } from './diagnostic-redaction.js';
@@ -55,10 +54,10 @@ const feishuSwitchedOn = (config: PaConfig | null | undefined): boolean => confi
 
 /** F42：角色注册占位（≥10 字过校验）；真实 persona 在 Worker 启动时自 skill 目录装载。 */
 const SKILL_SOURCED_PERSONA_PLACEHOLDER = '职责、完成标准与边界经任务 skill（worker-persona-*）在会话启动时装载；此处仅注册占位。';
-import { createRuntimeJson, replaceRuntimeJson } from './runtime-json.js';
+import { replaceRuntimeJson } from './runtime-json.js';
 import { resolveVersions } from './readiness.js';
-import { lstat, mkdir, mkdtemp, readdir, realpath, rmdir, stat, readFile, rm } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { mkdir, realpath, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { DshContext, DshAgent, DshSession, ContentBlock, WorkspaceInfo, ContinuableStartSpec, SessionTitleService, AgentRegistry, ProfileContextService, UserQuestions } from './host.js';
 import { quietUntil } from './preferences.js';
 import { ApplicationAccess } from './application-access.js';
@@ -67,10 +66,7 @@ import { ConnectionDiagnostics, MaintenanceHealth } from './maintenance-health.j
 import { VendorClis, CliUnavailableError, hasOfficialConnectors, unusableCli, type CliLocation, type PackageResolver, type VendorCli } from './cli-source.js';
 import type { ChannelCli } from './channel-deps.js';
 import { feishuAccessReport, wecomAccessReport, type AccessAccount } from './connector-account.js';
-import { PaDatabase, resolveDsn } from './pg.js';
-import { SqliteDb } from './sqlite.js';
 import type { PaDb, PaQueryer } from './db.js';
-import { workspaceLedgerIdentity } from './ledger-identity.js';
 import { InboxLifecycle, INTERRUPTED } from './inbox-lifecycle.js';
 import { WeixinAccess } from './weixin-access.js';
 import { matchesWeixinInput, weixinIdentity } from './repo/weixin.js';
@@ -100,7 +96,7 @@ import { acceptedEvidence, assertRoutedEntry, checkEntry, evidenceTools, knownTe
 import { choiceSnapshot, pickItem, pickWorkNumber, sameNames, type AttachCandidate, type AttachReason } from './work-attach.js';
 import { IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
 import { acquireHostLock, type HostLock } from './lock.js';
-import { template, ConfigError, VOLC_TTS_VOICES, type PaConfig } from './config.js';
+import { ConfigError, VOLC_TTS_VOICES, type PaConfig } from './config.js';
 import { FeishuSetup, feishuBindingConflict } from './feishu-setup.js';
 import { isWeixinConnectionQuestion, messageProof, weixinConnectionAnswer } from './message-proof.js';
 import { runLarkCli, sendLarkAudioMessage } from './lark.js';
@@ -247,6 +243,7 @@ function hasQueuedWorkerInput(history: DshSession): boolean {
 
 export class PaRuntime {
   private readonly ctx: DshContext;
+  private readonly workspaceStorage: WorkspaceStorage;
   readonly options: RuntimeOptions;
   private readonly env: Record<string, string | undefined>;
   /** How each vendor CLI is supplied (#306, see cli-source.ts); what it says reaches callers through `located` and readiness. */
@@ -555,7 +552,7 @@ export class PaRuntime {
   readonly installationStatus = new InstallationStatus({
     host: () => this.ctx, read: work => this.executions.read(work),
     selection: () => ({ workspaceBinding: this.workspaceBinding, setupState: this.setupState }),
-    savedWorkspace: () => this.readSavedWorkspace(),
+    savedWorkspace: () => this.workspaceStorage.readRecord(),
     ledger: () => this.db?.kind === 'sqlite' ? this.repos : null,
     findCli: id => this.findCli(id),
   });
@@ -912,6 +909,7 @@ export class PaRuntime {
         ...Object.entries(this.secretEnv()).filter(([key, value]) => /SECRET|TOKEN|PASSWORD|API_KEY|DSN/i.test(key) && typeof value === 'string').map(([, value]) => value!),
       ] });
     this.env = options.env ?? process.env;
+    this.workspaceStorage = new WorkspaceStorage(options.stateDirectory, () => this.ctx.fs, this.env);
     this.registerBuiltInRoles();
     this.builtInRoles = this.roles.list();
   }
@@ -1183,7 +1181,7 @@ export class PaRuntime {
       return;
     }
     const explicit = this.options.workspacePath;
-    const saved = await this.readSavedWorkspace().catch(error => {
+    const saved = await this.workspaceStorage.readRecord().catch(error => {
       this.configError = `读取工作区记录失败，请核对原目录：${(error as Error).message}`;
       return undefined;
     });
@@ -1199,9 +1197,9 @@ export class PaRuntime {
       await this.bind(explicit, true);
     } else if (saved !== undefined) {
       try {
-        if (saved) await this.switchWorkspace(() => this.recoverWorkspace(saved.path, saved.preparing));
+        if (saved) await this.switchWorkspace(() => this.workspaceStorage.recover(saved.path, saved.preparing));
         else {
-          this.firstSetup = { directory: dirname(resolve(this.options.stateDirectory)), token: randomUUID() };
+          this.firstSetup = { directory: this.workspaceStorage.parent, token: randomUUID() };
           this.configError = '尚未选择24私助工作区目录；请在「24私助工作区」面板绑定。';
         }
       } catch (error) {
@@ -1252,51 +1250,6 @@ export class PaRuntime {
     if (this.closed || this.startupError || !this.startedAt) return 'unavailable';
     if (this.workspace) return 'ready';
     return this.firstSetup ? 'new' : 'recovery';
-  }
-
-  private async readSavedWorkspace(): Promise<{ path: string; preparing?: string } | null> {
-    const file = join(this.options.stateDirectory, 'workspace.json');
-    // A dangling link or an unreadable record is a recovery case, never a fresh start.
-    const entry = await lstat(file).catch(error => {
-      if (error.code === 'ENOENT') return null;
-      throw error;
-    });
-    if (!entry) return null;
-    const saved = JSON.parse(await readFile(file, 'utf8'));
-    if (typeof saved?.path !== 'string' || !isAbsolute(saved.path)) throw new Error('工作区发现记录无效。');
-    if (saved.preparing !== undefined && typeof saved.preparing !== 'string') throw new Error('工作区准备记录无效。');
-    return saved;
-  }
-
-  private async setupDirectoryId(path: string): Promise<string> {
-    const info = await lstat(path, { bigint: true });
-    if (!info.isDirectory() || dirname(path) !== dirname(resolve(this.options.stateDirectory)) || !/^24pa-workspace-[a-zA-Z0-9]{6}$/.test(basename(path))) {
-      throw new Error('无法确认首次创建的文件夹，请核对工作区。');
-    }
-    return `${info.dev}:${info.ino}:${info.birthtimeNs}`;
-  }
-
-  private async recoverWorkspace(path: string, preparing?: string): Promise<{ path: string; initialize: false }> {
-    if (preparing !== undefined) {
-      // Only the same, owner-confirmed directory can resume an interrupted setup.
-      // Never recreate a missing directory or put a template over existing data.
-      if (await this.setupDirectoryId(path) !== preparing) throw new Error('首次创建的文件夹已变更，请核对工作区。');
-      if (!(await readdir(path)).length) await this.createWorkspaceTemplate(path);
-    } else {
-      if (!isAbsolute(path) || !(await stat(join(path, 'AGENTS.md')).catch(() => null))?.isFile()) {
-        throw new Error('找不到原工作区的设置文件，请先恢复原文件夹或选择正确的文件夹。');
-      }
-      // Normal SQLite open and identity lookup may create missing files. Do not
-      // invoke them during recovery unless both pieces of the old ledger exist.
-      const { config } = await readWorkspaceConfiguration(path);
-      if (config.storage === 'sqlite') {
-        const db = await stat(join(path, 'data', 'pa24.db')).catch(() => null);
-        const identity = await readFile(join(path, '.24pa', 'ledger-identity.json'), 'utf8').catch(() => '');
-        if (!db?.isFile() || db.size === 0 || !identity) throw new Error('找不到原账本或身份记录，请从同一份备份恢复完整的工作区。');
-        parseWorkspaceIdentity(identity);
-      }
-    }
-    return { path, initialize: false };
   }
 
   async stop(): Promise<void> {
@@ -1397,8 +1350,8 @@ export class PaRuntime {
       }
       // A stale registry entry must never manufacture a replacement for lost data.
       if (this.setupState === 'recovery') {
-        const saved = await this.readSavedWorkspace().catch(() => null);
-        return this.recoverWorkspace(path, saved?.path === path ? saved.preparing : undefined);
+        const saved = await this.workspaceStorage.readRecord().catch(() => null);
+        return this.workspaceStorage.recover(path, saved?.path === path ? saved.preparing : undefined);
       }
       return { path, initialize };
     });
@@ -1410,43 +1363,16 @@ export class PaRuntime {
       if (this.setupState !== 'new' || !setup || setup.token !== token) throw new Error('新建工作区的确认已失效，请刷新后查看当前工作区。');
       this.firstSetup = null;
       this.configError = '工作区记录已变化，请核对原目录后重新绑定。';
-      if (await this.readSavedWorkspace()) throw new Error(this.configError);
+      if (await this.workspaceStorage.readRecord()) throw new Error(this.configError);
 
-      const path = await this.prepareFirstWorkspace(setup);
+      const path = await this.workspaceStorage.createFirst(setup.directory, created => {
+        this.configError = `工作区初始化未完成，请核对已创建的目录：${created}`;
+      }, () => {
+        this.firstSetup = { ...setup, token: randomUUID() };
+        this.configError = '尚未创建工作区，请刷新后重试。';
+      });
       return { path, initialize: false };
     });
-  }
-
-  private async prepareFirstWorkspace(setup: NonNullable<PaRuntime['firstSetup']>): Promise<string> {
-    const record = join(this.options.stateDirectory, 'workspace.json');
-    let path: string | undefined;
-    let reserved = false;
-    try {
-      // The state directory is backed up in full. Reserve its new sibling
-      // before writing any data, so even an incomplete workspace is findable.
-      path = await mkdtemp(join(setup.directory, '24pa-workspace-'));
-      this.configError = `工作区初始化未完成，请核对已创建的目录：${path}`;
-      await createRuntimeJson(record, { path, preparing: await this.setupDirectoryId(path) });
-      reserved = true;
-      await this.createWorkspaceTemplate(path);
-      return path;
-    } catch (error) {
-      // rmdir can only remove our empty directory. Keep all partial data and
-      // any other discovery record. Only offer retry after checking the disk.
-      if (!path || await rmdir(path).then(() => true, () => false)) {
-        if (reserved && (await this.readSavedWorkspace())?.path === path) await rm(record);
-        if (!await this.readSavedWorkspace()) {
-          this.firstSetup = { ...setup, token: randomUUID() };
-          this.configError = '尚未创建工作区，请刷新后重试。';
-        }
-      }
-      throw error;
-    }
-  }
-
-  private async createWorkspaceTemplate(path: string): Promise<void> {
-    const target = await this.ctx.fs.resolve(join(path, 'AGENTS.md'));
-    await this.ctx.fs.writeText(target, template(), { kind: 'createIfAbsent' }, undefined, { mode: 'workspace-write', workspaceRoot: path });
   }
 
   private async switchWorkspace(select: () => Promise<{ path: string; initialize: boolean }>): Promise<void> {
@@ -1475,25 +1401,19 @@ export class PaRuntime {
   }
 
   private async activateWorkspace(path: string, initialize: boolean, resume: Array<() => Promise<void>>): Promise<void> {
-    if (!isAbsolute(path)) throw new Error('工作区必须是服务器上的绝对目录。');
-    const real = await realpath(await (initialize ? mkdir(path, { recursive: true }).then(() => path) : path));
-    if (!(await stat(real)).isDirectory()) throw new Error('请选择目录。');
+    const real = await this.workspaceStorage.directory(path, initialize);
     // Switching the bound workspace while work is in flight would orphan the
     // running ledger; require the operator to finish or stop first.
     if (this.workspace && (await this.hasActiveWork())) {
       throw new Error('有进行中的事项；请先完成或停止，再切换工作区。');
     }
 
-    await assertLiveWorkspace(real);
-    const agentsMd = join(real, 'AGENTS.md');
-    if (initialize && !(await stat(agentsMd).catch(() => null))) {
-      await this.createWorkspaceTemplate(real);
-    }
+    await this.workspaceStorage.prepareDirectory(real, initialize);
     // Prepare with target-owned configuration and credentials. Nothing active
     // is stopped or replaced until all fallible preparation has succeeded.
     const candidate = await readWorkspaceConfiguration(real);
     const candidateRoles = await this.prepareRoles(real);
-    const { db, postgresDsn } = await this.openDatabaseFor(real, candidate);
+    const { db, postgresDsn } = await this.workspaceStorage.open(real, candidate);
     const repos = createRepos(db, this.workspaceSources.registry);
     // Keep notices and interrupted inputs on the target ledger, even before the target is active.
     const recoverInterrupted = (retained?: ReadonlySet<string>) => InboxLifecycle.recover(repos.inbox, row => this.turnTookWork(row, db, repos), async (row, taken) => {
@@ -1514,7 +1434,7 @@ export class PaRuntime {
       await repos.waiting.retireLegacyNotifications();
       await repos.sources.synchronize(effectiveSources(candidate.config));
       const saved = await repos.workspaceState.get(real);
-      backupWorkspaceId = parseWorkspaceIdentity(await readFile(join(real, '.24pa/ledger-identity.json'), 'utf8'));
+      backupWorkspaceId = await this.workspaceStorage.workspaceId(real);
       next = {
         routing: !!this.routingMode(backupWorkspaceId, db.kind),
         workspace: { ...await this.ctx.workspaceRegistry.create(real, '24私助'), statePath: real },
@@ -1541,7 +1461,7 @@ export class PaRuntime {
       if (this.closed) throw new Error('24私助已停止。');
       await this.retireWorkers();
       await this.weixin.stop();
-      await replaceRuntimeJson(join(this.options.stateDirectory, 'workspace.json'), { path: real });
+      await this.workspaceStorage.remember(real);
     } catch (error) {
       connection?.cancel();
       await connection?.transport?.close().catch(() => { });
@@ -1613,31 +1533,6 @@ export class PaRuntime {
     }
   }
 
-  private async openDatabaseFor(workspacePath: string, candidate: WorkspaceConfiguration): Promise<{ db: PaDb; postgresDsn: string | null }> {
-    await assertLiveWorkspace(workspacePath);
-    const probe = candidate.config;
-    // F25: default ledger is a SQLite file in the workspace; PostgreSQL runs
-    // only by explicit workspace choice. No silent fallback either way.
-    let db: PaDb;
-    let postgresDsn: string | null = null;
-    if (probe.storage === 'postgres') {
-      postgresDsn = resolveDsn(probe.pgDsnEnv, secretEnvironment(probe, this.env, candidate.secrets));
-      db = new PaDatabase(postgresDsn);
-    } else {
-      const dataDir = join(workspacePath, 'data');
-      await mkdir(dataDir, { recursive: true });
-      db = new SqliteDb(join(dataDir, 'pa24.db'));
-    }
-    try {
-      await db.check();
-      await db.migrate(await workspaceLedgerIdentity(workspacePath, probe.ownerOpenId));
-    } catch (error) {
-      await db.close().catch(() => { });
-      throw error;
-    }
-    return { db, postgresDsn };
-  }
-
   async loadConfig(): Promise<PaConfig> {
     return this.transition(() => this.loadWorkspaceConfig());
   }
@@ -1648,7 +1543,7 @@ export class PaRuntime {
     const reconnect = this.transportIdentity(this.config, this.secretStore) !== this.transportIdentity(parsed.config, parsed.secrets);
     const connection = reconnect ? await this.prepareTransport(parsed.config, parsed.secrets) : null;
     try {
-      await this.dbRef.migrate(await workspaceLedgerIdentity(this.workspace!.statePath, parsed.config.ownerOpenId));
+      await this.workspaceStorage.migrate(this.dbRef, this.workspace!.statePath, parsed.config.ownerOpenId);
       await this.repos!.sources.synchronize(effectiveSources(parsed.config));
     } catch (error) {
       connection?.cancel();
