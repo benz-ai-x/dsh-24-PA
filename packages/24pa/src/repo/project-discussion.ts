@@ -1,8 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { PaDb, PaQueryer } from '../db.js';
-import { versionReview } from '../note-derivation.js';
-import { matchesMaterialRevision } from '../note-trust.js';
-import { readQuote } from '../project-material.js';
 import { readLedgerOwner } from './ledger.js';
 import { NoteRepo } from './notes.js';
 
@@ -18,6 +15,8 @@ export interface DiscussionDecision {
 }
 
 type DecisionInput = Omit<DiscussionDecision, 'confirmedAt'>;
+export type CheckDiscussionEvidence = (value: DecisionInput,
+  notes: Pick<NoteRepo, 'latestVersion' | 'material' | 'getNote' | 'decisionsOf'>) => Promise<void>;
 interface DiscussionRow {
   project_id: string; note_id: string; version_id: string; fingerprint: string; discussed_at: Date;
   participants: DiscussionQuote[]; commitments: DiscussionQuote[]; revision: number; revoked: boolean;
@@ -59,23 +58,6 @@ function fromRow(row: DiscussionRow): DiscussionDecision {
     selection: { projectId: row.project_id, noteId: row.note_id, versionId: row.version_id, fingerprint: row.fingerprint,
       discussedAt: row.discussed_at.toISOString(), participants: row.participants, commitments: row.commitments },
   }), confirmedAt: row.confirmed_at.toISOString() };
-}
-
-// The SQLite transaction also covers these native repo reads. Reject a new
-// publication, edit or changed approval between the preview and the append.
-async function checkEvidence(notes: NoteRepo, value: DecisionInput) {
-  const { noteId, versionId, fingerprint, participants, commitments } = value.selection;
-  const latest = await notes.latestVersion(noteId);
-  const material = await notes.material(noteId);
-  const changed = '资料版本或本人审核依据已变化，请重新核对。';
-  if (latest?.id !== versionId || latest.fingerprint !== fingerprint || latest.status !== 'approved'
-    || (latest.verify_result != null && (latest.verify_result !== 'matches' || latest.verify_fingerprint !== fingerprint))
-    || (await notes.getNote(noteId))?.status !== 'approved'
-    || material?.source.meeting?.workspaceId !== value.workspaceId || material.published_revision !== material.revision
-    || !matchesMaterialRevision(latest, material)) throw new Error(changed);
-  const review = versionReview(latest, value.owner, await notes.decisionsOf(noteId));
-  if (!review.approved || review.scope === 'unknown' || !participants.length) throw new Error(changed);
-  for (const quote of [...participants, ...commitments]) readQuote(material.draft.transcript, quote);
 }
 
 const current = 'project_id = $1 and note_id = $2 order by revision desc limit 1';
@@ -126,7 +108,7 @@ export class ProjectDiscussionRepo {
     return (await this.read('request_id = $1', [requestId]))[0] ?? null;
   }
 
-  async save(input: DecisionInput): Promise<DiscussionDecision> {
+  async save(input: DecisionInput, checkEvidence: CheckDiscussionEvidence): Promise<DiscussionDecision> {
     const value = decision(input);
     const { projectId, noteId, versionId, fingerprint, discussedAt, participants, commitments } = value.selection;
     return this.scoped(async (tx, check) => {
@@ -146,7 +128,7 @@ export class ProjectDiscussionRepo {
       if (!(await tx.query('select id from pa24.project where id = $1', [projectId])).rowCount) throw new Error('项目不存在。');
       if (value.revoked) {
         if (!prior || prior.revoked || !isDeepStrictEqual(value.selection, prior.selection)) throw new Error('只能撤销当前确认的项目讨论。');
-      } else await checkEvidence(new NoteRepo(this.db), value);
+      } else await checkEvidence(value, new NoteRepo(this.db));
 
       const saved = (await tx.query<DiscussionRow>(`insert into pa24.project_discussion
         (project_id, note_id, revision, version_id, fingerprint, discussed_at, participants, commitments, revoked,
