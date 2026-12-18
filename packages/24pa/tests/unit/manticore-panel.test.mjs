@@ -4,7 +4,7 @@ import { Window } from 'happy-dom';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
 import { taskPlanDraft, taskPlanPreset } from '../../lib/task-plan.js';
 import { planSettingsForm } from '../../lib/task-plan-settings.js';
-let React, act, createRoot, win, root, container, binding, requests, plan, run, fault, delayed, savedBlob, intervals, work, emptyHistory, language, weixin, authorizationDelivery;
+let React, act, createRoot, win, root, container, binding, requests, plan, run, fault, delayed, savedBlob, intervals, work, emptyHistory, language, weixin, authorizationDelivery, wecomHealth;
 const source = await readFile(new URL('../../client.js', import.meta.url), 'utf8');
 const form = () => ({ title: '项目晨报', skillId: 'builtin:digest-morning', parameters: { title: '项目晨报正文' }, timeZone: 'Asia/Shanghai', timing: { type: 'daily', time: '09:00:00' }, executionLimitMs: 900000, selectors: {}, delivery: { channel: 'none', mode: 'always', voice: false, overrideQuiet: false } });
 const auth = () => ({ skill: { id: 'builtin:digest-morning', name: 'digest-morning', versionId: 'builtin-v1', tools: [], resources: [] }, targets: [], delivery: authorizationDelivery });
@@ -26,6 +26,7 @@ beforeEach(async () => {
   language = 'zh'; binding = 'binding-a'; requests = []; fault = null; delayed = null; savedBlob = null; intervals = []; emptyHistory = false; win.localStorage.clear();
   weixin = { phase: 'unbound', binding: null };
   authorizationDelivery = null;
+  wecomHealth = { id: 'wecom-cli', state: 'info', message: '企微来源或渠道已启用，但尚未执行接入检查（用 pa24_connection action=wecom_check 发起只读检查）' };
   const draft = taskPlanDraft(form(), 'Asia/Shanghai');
   plan = { id: 'plan-a', kind: 'daily', title: '项目晨报', revision: 1, skill: 'digest-morning', status: 'paused', owner_enabled: false, task_config: draft.configuration, task_authorization: auth(), schedule_spec: draft.scheduleSpec, schedule_id: null, recycled_at: null, blocks: [], nextTimes: draft.nextTimes };
   work = { id: 'work-a', title: '原交办目标', instruction: '原请求', status: 'completed', origin: 'local', delivery: 'local', result: '原交付物', progress_detail: { stage: '等待主人确认', completed: '原资料已核对', next: '交付结果和出处' }, revision: 1, execution_mode: 'worker', acceptance_required: true, acceptance_status: 'pending', completion_criteria: '核对交付物' };
@@ -84,8 +85,7 @@ beforeEach(async () => {
         } else if (p.type === 'work.change') { expect(p.expectedRevision).toBe(work.revision); work.revision++; if (p.op === 'accept') work.acceptance_status = 'accepted'; value = { work: structuredClone(work) }; } else if (p.type === 'plan.delivery') value = { deliveries: run.deliveries };
         else throw Error('unexpected action ' + p.type);
       } else if (endpoint === 'digests') value = { plans: [], skills: [] };
-      else if (endpoint === 'health') value = { capabilities: [{ id: 'wecom-cli', state: 'info',
-        message: '企微来源或渠道已启用，但尚未执行接入检查（用 pa24_connection action=wecom_check 发起只读检查）' }] };
+      else if (endpoint === 'health') value = { capabilities: [wecomHealth] };
       else if (endpoint === 'memory') value = { items: [], total: 0, matched: 0 };
       else value = {};
       return { ok: true, json: async () => ({ ok: true, value: { ...value, workspaceBinding: binding } }) };
@@ -708,4 +708,20 @@ it('英文健康报告显示企微尚未检查及只读指引，不误报故障'
   expect(wecom?.textContent).toContain('No check has run');
   expect(wecom?.textContent).toContain('action=wecom_check');
   expect(wecom?.textContent).not.toContain('operation could not be completed');
+});
+
+it.each([
+  ['fault', 'error', 'The saved WeCom check found a problem'],
+  ['stale', 'warn', 'The saved WeCom check is out of date'],
+  ['verified', 'ok', 'The saved read-only WeCom check passed'],
+])('英文健康报告保留重开后的企微证据状态 %s', async (state, capabilityState, message) => {
+  language = 'en';
+  wecomHealth = { id: 'wecom-cli', state: capabilityState, message: '企微只读检查已有保存结果', detail: { state } };
+  await click(container.querySelector('#pa24-tab-ops'));
+  await click([...container.querySelectorAll('button')].find(node => node.getAttribute('aria-label')?.endsWith('Full-app health check')));
+  const wecomCard = () => [...container.querySelectorAll('.pa24-ready-item')].find(node => node.querySelector('strong')?.textContent === 'WeCom CLI');
+  await click([...wecomCard().closest('section').querySelectorAll('button')].find(node => node.textContent === 'Refresh'));
+  const wecom = wecomCard();
+  expect(wecom?.textContent).toContain(message);
+  expect(wecom?.textContent).not.toContain('No check has run');
 });

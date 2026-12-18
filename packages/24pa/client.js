@@ -1557,6 +1557,21 @@ window.__ModuleLoader__.load({
             'vision-route': L('手写视觉路由', 'Handwriting vision route'), 'lark-cli': L('飞书 CLI', 'Feishu CLI'), 'calendar-sync': L('日历同步', 'Calendar sync'),
             'wecom-cli': L('企业微信 CLI', 'WeCom CLI'), tts: L('语音引擎', 'Voice engine'), 'extra-local-tools': L('本地工具扩展', 'Local tool extensions'), 'qwennote-channel': L('听记通道', 'Minutes channel'),
           }[id] || id);
+          const capabilityMessage = c => {
+            if (c.id !== 'wecom-cli') return technicalText(c.message);
+            const savedStatus = {
+              verified: 'The saved read-only WeCom check passed.',
+              fault: 'The saved WeCom check found a problem. Review the connection, then run the read-only check again.',
+              stale: 'The saved WeCom check is out of date. Run a read-only check for the current configuration and account.',
+              partial: 'The saved WeCom check verified only part of the configured access.',
+              unverified: 'The saved WeCom check could not verify access.',
+              disabled: 'WeCom access was disabled when this check was recorded.',
+            }[c.detail?.state];
+            if (savedStatus) return L(c.message, savedStatus);
+            return c.state === 'info'
+              ? L(c.message, 'WeCom is configured. No check has run. To check access without changing it, use pa24_connection with action=wecom_check.')
+              : technicalText(c.message);
+          };
           const button = (name, label, onClick, props = {}) => h('button', { type: 'button', onClick, ...props }, icon(name), label);
           return h('section', null,
             sectionHead('pulse', title || L('健康与预算', 'Health & budget'), L('能力可用性、同步新鲜度与本 Host 的投入统计；凭据不进入诊断。', 'Capability availability, sync freshness, and this host’s usage; secrets never enter diagnostics.'),
@@ -1567,9 +1582,7 @@ window.__ModuleLoader__.load({
             view.status === 'ready' && h('div', { className: 'pa24-card' },
               h('div', { className: 'pa24-ready' }, (view.data.capabilities ?? []).map(c => h('div', { key: c.id, className: 'pa24-ready-item pa24-tone-' + (c.state === 'ok' ? 'blue' : c.state === 'warn' ? 'amber' : c.state === 'info' ? 'neutral' : 'danger') }, icon(c.state === 'ok' ? 'check' : c.state === 'info' ? 'info' : 'alert', { width: 17, height: 17 }), h('div', null,
                 h('div', { className: 'pa24-row pa24-between' }, h('strong', null, capName(c.id)), badgeOfCap(c)),
-                h('p', { className: 'pa24-meta' }, c.id === 'wecom-cli' && c.state === 'info'
-                  ? L(c.message, 'WeCom is configured. No check has run. To check access without changing it, use pa24_connection with action=wecom_check.')
-                  : technicalText(c.message)),
+                h('p', { className: 'pa24-meta' }, capabilityMessage(c)),
                 (c.detail?.nextSteps ?? []).length > 0 && h('details', null, h('summary', null, L('处理建议', 'Next steps')), (c.detail.nextSteps).map((step, i) => h('p', { key: i, className: 'pa24-note pa24-meta' }, technicalText(step)))))))),
               view.data.usage && h('div', { style: { marginTop: 14 } }, fields([
                 [L('模型轮次', 'Model turns'), view.data.usage.modelTurns], [L('输入笔记页', 'Note pages in'), view.data.usage.notePagesInput], [L('生成裁片', 'Crops generated'), view.data.usage.noteCrops],

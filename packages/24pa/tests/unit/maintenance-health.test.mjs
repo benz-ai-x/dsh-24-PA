@@ -1,5 +1,5 @@
 import { describeStorage } from '../helpers/storage-suites.mjs';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { fixture } from '../helpers/runtime.mjs';
 import { startPgCluster } from '../helpers/pg.mjs';
 
@@ -28,19 +28,52 @@ describeStorage('维护健康工具的公开回执 / %s', storage => {
   });
 });
 
+const independentWecomSources = { version: 1, meetingDurationMinutes: null, defaults: { todo: null, calendar: null }, mappings: [], entries: [{
+  id: 'wecom-calendar', domain: 'calendar', platform: 'wecom', name: '企微日程', resourceKind: 'authorized_scope',
+  resourceId: 'authorized', purpose: 'personal', ownerId: 'owner', filter: 'all', access: 'read', enabled: true,
+}] };
+
 it('只启用独立企微来源也在维护报告显示企微检查入口，读取不会留下证据或投递', async () => {
   const f = await fixture();
   try {
-    const sources = { version: 1, meetingDurationMinutes: null, defaults: { todo: null, calendar: null }, mappings: [], entries: [{
-      id: 'wecom-calendar', domain: 'calendar', platform: 'wecom', name: '企微日程', resourceKind: 'authorized_scope',
-      resourceId: 'authorized', purpose: 'personal', ownerId: 'owner', filter: 'all', access: 'read', enabled: true,
-    }] };
-    await f.rt.bind(await f.workspace('independent-wecom', { storage: 'sqlite', sources }));
+    await f.rt.bind(await f.workspace('independent-wecom', { storage: 'sqlite', sources: independentWecomSources }));
     const local = f.agents.get(await f.rt.openLocalSession());
     const before = await f.rt.repos.health.latest();
     const result = await f.rt.maintenance.tool({ action: 'health' }, local);
     expect(result.capabilities).toContainEqual(expect.objectContaining({ id: 'wecom-cli', state: 'info', message: expect.stringContaining('尚未执行接入检查') }));
     expect(await f.rt.repos.health.latest()).toEqual(before);
     expect(await f.rt.repos.outbox.recent()).toEqual([]);
+  } finally { await f.cleanup(); }
+});
+
+it('重启后能力报告复用原企微故障证据，配置变化后标记旧证据且读取无探测和写入', async () => {
+  const f = await fixture({ wecomCliBin: '/not-installed/pa24-test-wecom-cli' });
+  try {
+    const workspace = await f.workspace('independent-wecom-restart', { storage: 'sqlite', mode: 'feishu',
+      ownerOpenId: 'owner', sources: independentWecomSources });
+    await f.rt.bind(workspace);
+    const original = await f.rt.wecomCheck();
+    expect(original.cli.state).toBe('error');
+    const saved = (await f.rt.repos.health.latest()).find(row => row.scope === 'wecom');
+    expect(saved).toMatchObject({ state: 'fault', checkedAt: expect.any(String) });
+    await f.rt.stop();
+
+    const restarted = f.make();
+    await restarted.bind(workspace);
+    const local = f.agents.get(await restarted.openLocalSession());
+    const cli = vi.spyOn(restarted.wecomChannels, 'wecomRun');
+    const report = await restarted.maintenance.tool({ action: 'health' }, local);
+    expect(report.connectionEvidence.evidence.find(row => row.scope === 'wecom')).toEqual(saved);
+    expect(report.capabilities).toContainEqual(expect.objectContaining({ id: 'wecom-cli', state: 'error',
+      detail: expect.objectContaining({ state: 'fault', checkedAt: saved.checkedAt, nextSteps: saved.nextSteps }) }));
+
+    await restarted.updateWorkspaceConfig({ timeZone: 'Etc/UTC' }, restarted.snapshot().workspaceBinding);
+    const stale = await restarted.maintenance.tool({ action: 'health' }, local);
+    expect(stale.connectionEvidence.evidence.find(row => row.scope === 'wecom')).toMatchObject({ state: 'stale', previousState: 'fault' });
+    expect(stale.capabilities).toContainEqual(expect.objectContaining({ id: 'wecom-cli', state: 'warn',
+      message: expect.stringContaining('证据已过期'), detail: expect.objectContaining({ state: 'stale', checkedAt: saved.checkedAt }) }));
+    expect(cli).not.toHaveBeenCalled();
+    expect((await restarted.repos.health.latest()).find(row => row.scope === 'wecom')).toEqual(saved);
+    expect(await restarted.repos.outbox.recent()).toEqual([]);
   } finally { await f.cleanup(); }
 });

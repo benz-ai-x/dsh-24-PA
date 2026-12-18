@@ -96,7 +96,7 @@ export class WorkspaceMaintenance {
   }
 
   private async prepareArchive(repos: ArchiveStores, args: Record<string, unknown>) {
-    if (args.confirmStop !== true) return { changed: false, message: '未执行任何变更。归档前的停止需要明确确认（confirmStop:true）。' };
+    if (args.confirmStop !== true) return { changed: false, message: '未执行任何变更。归档前的停止需要明确确认（confirmStop:true）。用户取消不产生副作用。' };
     const running = await runningWork(repos);
     const failures: string[] = [];
     let nativeDisposed = 0, rulesStopped = 0;

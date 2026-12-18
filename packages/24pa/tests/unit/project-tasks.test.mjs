@@ -43,7 +43,7 @@ async function setup() {
   return { ...f, ...context, path, projectId, work, create, change, delegate, calls, entries: rt.config.sources.entries,
     read: () => readProjectTasks(context, projectId), progress: () => work({ action: 'project_progress', projectId }),
     page: (refresh = false, args = {}) => rt.sourceTodo.query({ projectId, ...args }, refresh),
-    report: () => rt.digest.manualTemplate(rt.skillCatalog.builtinAll().find(s => s.metadata?.kind === 'morning' && s.metadata.track === 'template'), {}),
+    report: () => rt.digest.manualTemplate(rt.workspaceSkills.catalog.builtinAll().find(s => s.metadata?.kind === 'morning' && s.metadata.track === 'template'), {}),
   };
 }
 

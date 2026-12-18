@@ -114,6 +114,7 @@ export class MaintenanceHealth {
       const { config, repos, diagnostics, wecomDiagnostics, voice, extraTools, usage, startedAt } = this.deps.context();
       if (!repos) throw new Error('业务账本未就绪。');
       const ready = this.readiness();
+      const connectionEvidence = await this.deps.connection.snapshot();
       const capabilities: ReadinessItem[] = [this.visionRoute()];
       // CLI presence + authorization verdict from the last access inspection
       // (on-demand only; no platform calls happen for this report).
@@ -140,10 +141,12 @@ export class MaintenanceHealth {
             : calendarState?.message ?? '尚未执行日历投影同步；请在日程卡核验已登记来源',
         detail: calendarState ? { from: calendarState.from, to: calendarState.to, sources: calendarState.sources } : undefined,
       });
-      // F16: wecom channel health mirrors the lark-cli pattern — verdict comes
-      // from the last on-demand wecom_check; no platform calls happen here.
       if (config && usesWecomCli(config)) {
-        capabilities.push({
+        const evidence = connectionEvidence.evidence.find(row => row.scope === 'wecom' && row.checkedAt && row.state !== 'unchecked' && row.state !== 'no_activity');
+        capabilities.push(evidence ? {
+          id: 'wecom-cli', state: evidence.state === 'verified' ? 'ok' : evidence.state === 'fault' ? 'error' : 'warn',
+          message: evidence.message, detail: { state: evidence.state, checkedAt: evidence.checkedAt, nextSteps: evidence.nextSteps },
+        } : {
           id: 'wecom-cli',
           state: wecomDiagnostics ? (wecomDiagnostics.cli.state === 'ok' && wecomDiagnostics.identity.state === 'ok' ? 'ok' : 'warn') : 'info',
           message: wecomDiagnostics
@@ -205,7 +208,7 @@ export class MaintenanceHealth {
       // Match the public JSON report: database timestamps must be ISO strings
       // before the host validates and persists the tool result.
       return JSON.parse(JSON.stringify({
-        connectionEvidence: await this.deps.connection.snapshot(),
+        connectionEvidence,
         readiness: ready,
         capabilities,
         usage: {
