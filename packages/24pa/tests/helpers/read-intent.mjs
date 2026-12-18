@@ -52,6 +52,14 @@ const changeMeeting = '改到后天下午四点';
 record(changeMeeting + '，再' + invoice, calendarWrite(changeMeeting), todoWrite(invoice));
 const vagueMeeting = '把明天下午的产品会议改到周五上午', vagueReminder = '提醒我提前准备材料';
 record(vagueMeeting + '，另外' + vagueReminder, calendarWrite(vagueMeeting), todoWrite(vagueReminder));
+export const meetingPreparation = {
+  initial: '明天下午三点安排产品会议，提前半小时提醒',
+  move: '把产品会议改到2099-07-03上午十点',
+  prep: '2099-07-02下午三点安排准备材料，提前十分钟提醒',
+};
+record(`${meetingPreparation.move}，另外${meetingPreparation.prep}`,
+  { ...calendarWrite(meetingPreparation.move), write:{ action:'calendar_update', target:'产品会议', time:'2099-07-03上午十点' } },
+  calendarWrite(meetingPreparation.prep));
 record('查一下纪要，再' + invoice, other('查一下纪要'), todoWrite(invoice));
 record(createEvent + '，再列出今天到期的待办', calendarWrite(createEvent), todoRead('列出今天到期的待办'));
 record(createEvent + '，再' + invoice, calendarWrite(createEvent), todoWrite(invoice));
@@ -162,7 +170,7 @@ export const todoWriteFixture = quote => {
 
 export function attachWriteFixtures(parts, writeForPart = item => item.kind === 'calendar_write' ? calendarWriteFixture(item.quote) : todoWriteFixture(item.quote)) {
   return { items: parts.items.map(item => {
-    const write = item.kind.endsWith('_write') && writeForPart(item);
+    const write = item.kind.endsWith('_write') && (item.write ?? writeForPart(item));
     return write ? { ...item, write } : item;
   }) };
 }

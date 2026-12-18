@@ -5,6 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { deliveryFingerprint } from '../../lib/repo/plan-result.js';
 import { DAY, SOURCES, launchObserver, routingBoot, textOf, toolAnswers } from '../helpers/routing-e2e.mjs';
 import { invalidFeishuIdentities, sdkReceiver } from '../helpers/feishu-sdk.mjs';
+import { meetingPreparation } from '../helpers/read-intent.mjs';
 import { until } from '../helpers/until.mjs';
 
 const cleanup = [];
@@ -294,6 +295,85 @@ it('引用改期已接单后中断，退出试点仍沿原引用和授权修改�
 async function calendarCalls(opened) {
   return (await opened.larkCalls()).filter(row => row.args[0] === 'calendar' && row.args[1] === 'events');
 }
+
+it('引用原会议并给出两个明确时刻，改期和准备材料的原生提醒分别写入并读回', async () => {
+  const { initial, move, prep } = meetingPreparation;
+  const text = `${move}，另外${prep}`;
+  const titles = ['产品会议', '准备材料'];
+  const batch = [[move, 'calendar_update'], [prep, 'calendar_create']];
+  const initialRoute = route(initial, 'calendar_create');
+  initialRoute.input.items[0].title = titles[0];
+  const followup = { name:'pa24_route', input:{
+    items:batch.map(([quote], index) => ({ quote, role:'calendar', title:titles[index] })),
+    decisions:batch.map(([quote, action]) => ({ quote, line:quote, writes:[{ domain:'calendar', quote, action }] })),
+  } };
+  const opened = await boot({ entry:false, text:initial, config:{ timeZone:'Asia/Shanghai', sources:{ ...SOURCES, meetingDurationMinutes:45 } },
+    beforeReply:fromReceipt, script:{ mode:'dispatch', leadRequestText:initial, leadReply:'已收到。', leadTool:initialRoute,
+      leadTools:[{ includes:'[交回重评', tool:followup }],
+      workerScripts:[
+        { includes:`[本人补充] ${text}`, steps:[{ tool:'pa24_run', input:{ action:'handback', reason:'按原回执核对改期，另核对材料准备的新授权。' } }], reply:'已交回。' },
+        ...[[initial, 'calendar_create'], ...batch].map(([quote, action]) =>
+          ({ includes:`本项原文依据：「${quote}」`, steps:[{ action }], reply:'按平台回读回答' })),
+      ],
+    } });
+  const { workspaceId } = await opened.host.api('action', { type:'ontology.catalog', workspaceBinding:opened.binding });
+  const restart = async () => {
+    await opened.host.stop({ keepRoot:true });
+    await opened.relaunch({ PA24_ROUTER_WORKSPACES:workspaceId });
+  };
+  const { rows, count } = opened;
+  const notice = key => until(() => rows("select * from pa24_outbox where dedup_key like ? and status='sent'", key)[0], key, opened.host);
+  await restart();
+  await opened.inject('prep-original', { messageId:'owner-prep-original' });
+  const originalReceipt = await notice('reply:prep-original:%');
+  const [original] = rows('select id from pa24_work_item');
+  await notice(`workitem:${original.id}:result:%`);
+  const [originalEvent] = await opened.platformEvents();
+  expect(originalEvent).toMatchObject({ summary:titles[0], reminders:[{ minutes:30 }] });
+  const submit = eventId => opened.say(eventId, text, { messageId:'owner-prep-confirmed', parentMessageId:originalReceipt.message_id });
+  await submit('prep-confirmed');
+  const accepted = await notice('reply:prep-confirmed:%');
+  const work = rows('select id, title from pa24_work_item where id<>? order by title', original.id);
+  expect(work.map(row => row.title)).toEqual(titles);
+  for (const row of work) expect(textOf(accepted)).toContain(row.id);
+  const [meetingResult, prepResult] = await Promise.all(work.map(row => notice(`workitem:${row.id}:result:%`)));
+  const events = (await opened.platformEvents()).sort((a, b) => a.summary < b.summary ? -1 : 1);
+  expect(events).toMatchObject([
+    { event_id:originalEvent.event_id, calendar_id:'cal_personal', summary:titles[0], start:'2099-07-03T02:00:00.000Z', reminders:[{ minutes:30 }] },
+    { calendar_id:'cal_personal', summary:titles[1], start:'2099-07-02T07:00:00.000Z', reminders:[{ minutes:10 }] },
+  ]);
+  expect(events[1].event_id).not.toBe(originalEvent.event_id);
+  expect(textOf(meetingResult)).toContain(`${titles[0]}（${events[0].event_id}）已核对，开始于 ${events[0].start}`);
+  expect(textOf(prepResult)).toContain(`${titles[1]}（${events[1].event_id}）已核对，开始于 ${events[1].start}，提前 10 分钟提醒。设备触达未测。`);
+  const modelCalls = () => opened.llm.requests.filter(row => row.readIntent && JSON.parse(row.lastUserText).message === text);
+  expect(modelCalls()).toMatchObject([{ tools:[], lastUserText:JSON.stringify({ message:text }) }]);
+  expect(opened.llm.requests.filter(row => row.todoAssignments)).toHaveLength(0);
+  const calls = await calendarCalls(opened);
+  const [originalCreate, ...followupWrites] = calls.filter(row => ['create', 'patch'].includes(row.args[2]));
+  expect(originalCreate.args[2]).toBe('create');
+  expect(followupWrites.map(row => row.args[2]).sort()).toEqual(['create', 'patch']);
+  const operations = rows("select id, action, work_item_id, params, receipt from pa24_action_operation where status='succeeded'");
+  expect(operations).toHaveLength(3);
+  const [originalOperation, moved, prepared] = [original, ...work].map(row => operations.find(op => op.work_item_id === row.id));
+  expect(JSON.parse(moved.params).previousOperationId).toBe(originalOperation.id);
+  for (const [operation, event] of [[moved, events[0]], [prepared, events[1]]]) {
+    expect(JSON.parse(operation.receipt)).toMatchObject({ platformAccepted:true,
+      observation:{ eventId:event.event_id, start:event.start, version:expect.stringMatching(/^[a-f0-9]{64}$/),
+        reminderMinutes:event.reminders.map(row => row.minutes) } });
+  }
+  await restart();
+  await submit('prep-redelivered');
+  expect(modelCalls()).toHaveLength(1);
+  expect(opened.llm.requests.filter(row => row.todoAssignments)).toHaveLength(0);
+  expect(await calendarCalls(opened)).toEqual(calls);
+  expect(count('work_item')).toBe(3);
+  expect(count('action_operation')).toBe(3);
+  console.log('飞书原会议改期和材料准备提醒', JSON.stringify({
+    originalReceipt:originalReceipt.message_id, accepted:accepted.message_id,
+    operations:[originalOperation.id, moved.id, prepared.id], nativeEvents:events.map(({ event_id, start, reminders }) => ({ event_id, start, reminders })),
+    interpretationCalls:modelCalls().length, followupWrites:followupWrites.length, deviceDelivery:'未测',
+  }));
+});
 
 it('创建接单后、占用名额前进程退出，重启后引用创建结果改期，不重复执行', async () => {
   const { opened, first, quote, notice, event } = await scenario({ crash: true });
