@@ -55,3 +55,9 @@
 - `run-history`、`panel-rpc`、`panel-inventory`、`home-panel`、`accepted-plan-history` 五文件共 174 项通过、19 项按条件跳过，覆盖空／加载／错误、切区迟到响应、重放、导出和旧绑定拒绝。
 - T20 证明范围限定为 44 页、288 张视口截图及键盘焦点；异常与非空受限投影使用上述定向单测和真实 Loader 证据，不再归因于该脚本本身。
 - `superagent-plan-evidence.e2e.mjs` 两项通过：真实 Loader 对照非空 `snapshot` 与 `work.list` 的受限投影，撤权后拒绝读取，历史重放不重复，未授权原文与收件信息不返回。
+
+## 最终回归与双轴复审
+
+- 最终全量命令：`npm run test:sqlite -- --fileParallelism --minWorkers=1 --maxWorkers=2 --testTimeout=900000`。295 个文件通过、4 个按条件跳过；4,855 项通过、595 项按条件跳过，总耗时 1,525.12 秒。`f13` 以 3.45 秒通过，S61 以 37.17 秒通过。
+- 最终 T20 报告头为 `e345a330feb59a50cabe93b74f4215dd17f4706c`，中英文各 22 页、288 张视口截图，键盘焦点和既有深链通过；报告及截图位于 `docs/research/evidence/2026-12-19-477-desktop/`。
+- Standards 与 Spec 复审均通过，无生产缺陷、范围扩张或剩余验收缺口；结论回写 PR #481。
