@@ -12,6 +12,7 @@ import { skillContract } from '../../lib/skill-package.js';
 import { readLedgerObject } from '../../lib/ontology-records.js';
 import { readObject } from '../../lib/ontology.js';
 import { planEvidence } from '../../lib/plan-occurrence-evidence.js';
+import { planResultBusiness } from '../../lib/plan-results.js';
 import { LEDGER, managedSkill } from '../helpers/superagent-dispatch.mjs';
 
 let dir, db, repos, engine, prepared, plan, access, binding;
@@ -82,7 +83,7 @@ it('两份原生消息、同批两条计划及跨日重投只按各自原窗口�
     await repos.skillRuns.transition(row.run_id, 'completed', '完成', 'private-result');
   }
   expect((await planEvidence(repos, trigger)).missing).toEqual(['尚无可核对的结果回执。']);
-  await Promise.all([repos.planResults.reconcile(), repos.planResults.reconcile()]);
+  await Promise.all([repos.planResults.reconcile(planResultBusiness), repos.planResults.reconcile(planResultBusiness)]);
   const [notice] = await repos.planResults.inspect(trigger.run_id), [{ outbox_id: delivery }] = notice.deliveries;
   await repos.outbox.mark(delivery, { status: 'sent', messageId: 'platform-receipt' });
   const run = await repos.skillRuns.get(trigger.run_id);
@@ -171,7 +172,7 @@ it('微信明确失败的回退行可沿原通知核对，不把回退当成已�
   await engine.consume([message(reminder())], session);
   const [row] = await events(); await repos.skillRuns.claimLaunch(row.run_id, '执行');
   await repos.skillRuns.transition(row.run_id, 'completed', '完成', '原结果');
-  await repos.planResults.reconcile();
+  await repos.planResults.reconcile(planResultBusiness);
   const [notice] = await repos.planResults.inspect(row.run_id), id = notice.deliveries[0].outbox_id;
   await repos.outbox.mark(id, { status: 'limited' });
   await repos.planResults.redirect({ target: 'feishu-owner' });

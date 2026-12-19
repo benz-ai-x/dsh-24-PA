@@ -1,13 +1,14 @@
 import { describeStorage } from '../helpers/storage-suites.mjs';
-import { beforeAll, beforeEach, afterAll, it, expect } from 'vitest';
+import { beforeAll, beforeEach, afterEach, afterAll, it, expect, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { PaDatabase } from '../../lib/pg.js';
 import { createRepos } from '../../lib/repo.js';
 import { makeSkillPackage, parseSkillMarkdown } from '../../lib/skill-package.js';
 import { taskPlanDraft } from '../../lib/task-plan.js';
-import { PlanResults } from '../../lib/plan-results.js';
+import { PlanResults, planResultBusiness } from '../../lib/plan-results.js';
 import { OutboxDelivery } from '../../lib/outbox-delivery.js';
+import { jsonFingerprint } from '../../lib/util.js';
 import { startPgCluster } from '../helpers/pg.mjs';
 
 describeStorage(`计划结果与投递 (%s)`, backend => {
@@ -18,6 +19,7 @@ describeStorage(`计划结果与投递 (%s)`, backend => {
     await db.migrate(); repos = createRepos(db);
   });
   afterAll(async () => { await db?.close(); await cluster?.stop(); });
+  afterEach(() => { vi.restoreAllMocks(); });
   beforeEach(async () => {
     for (const table of ['task_plan_delivery_change', 'task_plan_delivery', 'task_plan_notice', 'task_plan_run_outcome', 'plan_trigger', 'task_plan_change', 'task_plan_block',
       'skill_run_call', 'skill_run_native', 'skill_run_review', 'skill_run_session', 'skill_run_control', 'skill_run_resume', 'skill_run', 'work_item', 'digest_plan', 'outbox']) await db.query(`delete from pa24.${table}`);
@@ -53,10 +55,41 @@ describeStorage(`计划结果与投递 (%s)`, backend => {
     await Promise.all([results.reconcile(), results.reconcile()]);
     expect((await repos.skillRuns.get(run.id)).result).toBe('结果正文');
     const [notice] = await notices(run); expect(notice.deliveryStatus).toBe('pending');
+    const expectedId = `plan-result-${jsonFingerprint([run.id, 'result', null])}`;
+    expect(notice.id).toBe(expectedId);
     expect(notice.deliveries.map(row => row.component).sort()).toEqual(['audio', 'text']);
+    expect(notice.deliveries.map(row => row.outbox.dedup_key).sort()).toEqual([`${expectedId}:audio`, `${expectedId}:text`].sort());
     expect(notice.deliveries.every(row => row.outbox.target === 'owner-a')).toBe(true);
+    expect(notice.deliveries.find(row => row.component === 'text').outbox.content.text)
+      .toBe(`24私助 · 日报\n执行结果\n结果正文\n\nSkill 版本：${run.version_id}\n运行：${run.id}`);
+    expect(notice.deliveries.find(row => row.component === 'audio').outbox.content.text).toBe('结果正文');
     expect((await repos.taskPlans.get(plan.id)).last_success_hash).toBeTruthy();
     expect((await db.query('select * from pa24.task_plan_run_outcome')).rows).toHaveLength(1);
+  });
+  it('通知写入失败时结算与通知整体回滚，恢复后沿原运行结算一次', async () => {
+    const run = await finish('failed');
+    const transact = db.withTransaction.bind(db), injected = vi.spyOn(db, 'withTransaction').mockImplementation(async work => transact(async tx => {
+      const query = tx.query.bind(tx), injectedQuery = vi.spyOn(tx, 'query').mockImplementation(async (sql, params) => {
+        if (String(sql).includes('insert into pa24.task_plan_notice')) throw new Error('NOTICE_WRITE_FAILED');
+        return query(sql, params);
+      });
+      try { return await work(tx); } finally { injectedQuery.mockRestore(); }
+    }));
+    await expect(results.reconcile()).rejects.toThrow('NOTICE_WRITE_FAILED');
+    expect((await db.query('select * from pa24.task_plan_run_outcome')).rows).toHaveLength(0);
+    expect((await repos.taskPlans.get(plan.id)).failure_count).toBe(0);
+    expect((await db.query('select * from pa24.task_plan_notice')).rows).toHaveLength(0);
+    expect(await repos.outbox.recent()).toEqual([]);
+    injected.mockRestore();
+    await results.reconcile();
+    expect((await repos.taskPlans.get(plan.id)).failure_count).toBe(1);
+    expect((await db.query('select * from pa24.task_plan_run_outcome')).rows).toHaveLength(1);
+    expect((await db.query('select * from pa24.task_plan_notice')).rows).toHaveLength(1);
+    expect(await repos.outbox.recent()).toHaveLength(1);
+    await results.reconcile();
+    expect((await db.query('select * from pa24.task_plan_run_outcome')).rows).toHaveLength(1);
+    expect(await repos.outbox.recent()).toHaveLength(1);
+    expect((await repos.skillRuns.get(run.id)).status).toBe('failed');
   });
   it('仅变化按成功正文比较，通知过期不回退基准；正文时间戳变化也通知', async () => {
     config.delivery.mode = 'changed';
@@ -84,7 +117,7 @@ describeStorage(`计划结果与投递 (%s)`, backend => {
   });
   it('第三次失败在新触发准入前结算，不依赖后台轮询先后', async () => {
     for (let i = 0; i < 3; i++) await finish('failed');
-    const result = await repos.planTriggers.admit({ plan, source: 'manual', generation: 'manual', occurrence: randomUUID(), triggeredAt: new Date(), sessionId: 'parent' });
+    const result = await repos.planTriggers.admit({ plan, source: 'manual', generation: 'manual', occurrence: randomUUID(), triggeredAt: new Date(), sessionId: 'parent' }, planResultBusiness);
     expect(result.trigger.status).toBe('rejected'); expect(result.run).toBeNull();
     expect((await repos.taskPlans.get(plan.id)).failure_count).toBe(3);
     expect((await repos.taskPlans.blocks(plan.id)).map(row => row.key)).toEqual(['failures']);
