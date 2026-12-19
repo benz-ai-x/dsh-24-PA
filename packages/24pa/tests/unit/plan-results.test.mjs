@@ -1,5 +1,5 @@
 import { describeStorage } from '../helpers/storage-suites.mjs';
-import { beforeAll, beforeEach, afterAll, it, expect, vi } from 'vitest';
+import { beforeAll, beforeEach, afterEach, afterAll, it, expect, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { SqliteDb } from '../../lib/sqlite.js';
 import { PaDatabase } from '../../lib/pg.js';
@@ -19,6 +19,7 @@ describeStorage(`计划结果与投递 (%s)`, backend => {
     await db.migrate(); repos = createRepos(db);
   });
   afterAll(async () => { await db?.close(); await cluster?.stop(); });
+  afterEach(() => { vi.restoreAllMocks(); });
   beforeEach(async () => {
     for (const table of ['task_plan_delivery_change', 'task_plan_delivery', 'task_plan_notice', 'task_plan_run_outcome', 'plan_trigger', 'task_plan_change', 'task_plan_block',
       'skill_run_call', 'skill_run_native', 'skill_run_review', 'skill_run_session', 'skill_run_control', 'skill_run_resume', 'skill_run', 'work_item', 'digest_plan', 'outbox']) await db.query(`delete from pa24.${table}`);

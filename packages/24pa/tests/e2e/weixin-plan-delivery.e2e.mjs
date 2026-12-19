@@ -119,6 +119,9 @@ it('WX-18 受限首段连同后段一并回退到飞书，只有第一段带注�
     const notice = stoodIn.deliveries[0], originals = notice.deliveries.filter(item => !item.fallback_for_outbox_id), standIns = notice.deliveries.filter(item => item.fallback_for_outbox_id);
     expect(notice).toMatchObject({ deliveryStatus: 'sent', fallback: true }); expect(notice.destination.channel).toBe('weixin');
     expect(originals.map(item => item.outbox.status)).toEqual(['redirected', 'redirected', 'redirected']);
+    expect(originals.map(item => item.outbox.dedup_key)).toEqual([
+      `${notice.id}:text:segment:0`, `${notice.id}:text:segment:1`, `${notice.id}:text:segment:2`,
+    ]);
     expect(originals.every(item => item.outbox.channel === 'weixin' && item.outbox.target === 'wx-test-owner')).toBe(true);
     expect(standIns.map(item => [item.outbox.channel, item.outbox.status, item.outbox.target, item.outbox.segment_index])).toEqual([['feishu', 'sent', 'ou_test_owner', 0], ['feishu', 'sent', 'ou_test_owner', 1], ['feishu', 'sent', 'ou_test_owner', 2]]);
     expect(standIns[0].outbox.content.text.startsWith('微信未能送达，改由飞书送达\n')).toBe(true);

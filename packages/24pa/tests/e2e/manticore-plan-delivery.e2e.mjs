@@ -101,7 +101,7 @@ sqliteIt('真实宿主通知写入失败整体回滚，解除后沿原运行投�
   const requestsBefore = llm.requests.length;
   const one = (await action('plan.change', { op: 'run', id: row.id, confirm: true, fingerprint: preview.fingerprint })).run;
   await until(() => detail(one.id), value => value.run.status === 'completed');
-  await new Promise(resolve => setTimeout(resolve, 1000));
+  await expect(run(row)).rejects.toThrow('NOTICE_WRITE_FAILED');
   const oldRoot = host.root; await host.stop({ keepRoot: true });
   const failed = new DatabaseSync(database);
   expect(failed.prepare('select count(*) as count from pa24_task_plan_run_outcome').get().count).toBe(baseline.outcome);
