@@ -132,7 +132,7 @@ export type PanelServices = Pick<PaRuntime,
 
 type PanelRuntime = Pick<PaRuntime,
   | 'bind' | 'closed' | 'config' | 'getTransport' | 'inspectWorkspace' | 'openLocalSession'
-  | 'snapshot' | 'startWorkspace'
+  | 'startWorkspace'
   | 'changeMaterial' | 'dispatchReviewReminders' | 'listRoles' | 'materialSnapshot' | 'memorySnapshot'
   | 'minutesSnapshot' | 'ontologyDesktop' | 'pollPendingNotes' | 'registerRole' | 'reviewQueue'
   | 'ttsProbe' | 'ttsTestSend'>;
