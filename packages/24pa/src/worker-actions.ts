@@ -8,11 +8,11 @@ import { desktopGrant, isDesktopWork } from './desktop-work.js';
 import type { AgentResolution, DshAgent } from './host.js';
 import { actOnObject, ChangedWork, currentWork, workActions } from './ontology-actions.js';
 import type { ObjectRef, ObjectView } from './ontology-types.js';
-import { assertRoutedEntry, authorizeAcceptedPlan, isPilotPolicy, type RoutedEntryContext } from './routed-authority.js';
+import { assertRoutedEntry, authorizeAcceptedPlan, evidenceTools, isPilotPolicy, type RoutedEntryContext } from './routed-authority.js';
 import { capturePlanReads } from './plan-run-access.js';
 import { isProjectMeetingWork, projectMeetingGrant, type ProjectMeetingGrant } from './project-meeting-worker.js';
 import type { Repos, TriggerEventRow, WorkItemRow } from './repo.js';
-import type { RoleRegistry, RuntimeRole, WorkerActionGuard, WorkerActionHandler } from './roles.js';
+import { roleGrant, type RoleRegistry, type RuntimeRole, type WorkerActionGuard, type WorkerActionHandler } from './roles.js';
 import { readSkillFile } from './skill-package.js';
 import type { SkillRuns } from './skill-runs.js';
 import { effectiveSources, SourcePreparationError } from './source-config.js';
@@ -21,8 +21,8 @@ import { taskPlanFingerprint, type TaskPlanAccess } from './task-plan-access.js'
 import type { TodoPage } from './todo-page.js';
 import { bindGrantedTodoWrite, todoPending, todoResult } from './todo-reference.js';
 import type { WeixinAccess } from './weixin-access.js';
-import { WorkAttach } from './work-attach.js';
-import { authorizeWorkAction, type ActionVerdict } from './work-authorization.js';
+import { sameNames, WorkAttach } from './work-attach.js';
+import { authorizeWorkAction, itemReadAllowed, type ActionVerdict } from './work-authorization.js';
 import { WorkHandback } from './work-handback.js';
 import { fixedPlanningWindow } from './work-planning-validation.js';
 import type { WorkerRuns } from './worker-runs.js';
@@ -246,6 +246,38 @@ export class WorkerActions {
         return { ...(waiting as Record<string, unknown>), businessExecuted: false, reason, requested: args };
       }
     });
+  }
+
+  /** Why finished work may not be continued on its mandate (spec 2.26: re-verify before work is revived). The
+   * mandate itself never changes; what can have changed since is whether the owner still lets this role work,
+   * and what a session of the role now carries. Null when it may be continued. */
+  async continuationRefused(item: WorkItemRow): Promise<string | null> {
+    const mandate = (await this.repos!.workMandates.forWork(item.id))?.snapshot;
+    if (!mandate) return '这项交办没有授权记录';
+    const execution = mandate.execution;
+    if (execution.kind !== 'role' || execution.role !== item.role) return '原授权记录与这项交办的执行方不符';
+    if (!this.config?.enabledWorkers.includes(item.role)) return `执行角色 ${item.role} 已停用（enabledWorkers）`;
+    const roleDef = this.deps.roles.get(item.role);
+    if (!roleDef) return `执行角色 ${item.role} 已注销`;
+    if (!roleDef.available) return `执行角色「${roleDef.name}」的业务能力尚未交付`;
+    const grant = roleGrant(roleDef), name = (capability: typeof grant.capabilities[number]) => `${capability.kind}:${capability.name}:${capability.effect}`;
+    const planRead = mandate.access === 'item' && mandate.capabilities.some(row => row.name === 'accepted_item_evidence');
+    if (!sameNames(execution.tools, planRead ? evidenceTools : grant.tools) || execution.tools.some(tool => !grant.tools.includes(tool))) return '这个职责可用的工具已变化';
+    // What the item was granted is the role's actions as they stood, narrowed to the item (#350). It must still be
+    // the role's to grant: an action of the role that is gone takes the item's with it. An action the role gained
+    // since is not the item's, and changes nothing the item has.
+    const current = new Set(grant.capabilities.map(name));
+    // An item may hold a verified read where the old role-wide declaration conservatively said write.
+    // Keep both spellings for the membership check. Execution still checks the item's actual grant.
+    if (mandate.access === 'item') for (const capability of grant.capabilities) {
+      if (itemReadAllowed(capability.name, false)) current.add(name({ ...capability, effect: 'read' }));
+    }
+    if (mandate.capabilities.some(capability => !current.has(name(capability)))) return '这个职责获准的业务动作已变化';
+    if (planRead) {
+      try { await this.readAcceptedEvidence(item); }
+      catch { return '原授权、入口、来源或采纳项依据已变化，不能读取'; }
+    }
+    return null;
   }
 
   async readAcceptedEvidence(item: WorkItemRow) {

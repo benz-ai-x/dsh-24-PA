@@ -2,9 +2,10 @@ import type { PaDb } from './db.js';
 import { readLedgerOwner } from './repo/ledger.js';
 import type { ObjectKind, ObjectRef } from './ontology-types.js';
 import type { Repos, WorkItemRow } from './repo.js';
+import { sourceWorkActions, type SourceWorkActionName } from './source-actions.js';
 
 const work = {
-  kind: 'work', role: 'calendar', version: '交办修订、当前运行、来源登记版本及可用的原对象版本',
+  kind: 'work', version: '交办修订、当前运行、来源登记版本及可用的原对象版本',
   authorization: '当前交办、角色与受管 Skill 的授权交集，不接受调用方提供的身份',
 } as const;
 const read = { ...work, requires: '获准的登记来源和明确时段', target: '已启用的日历来源', input: '起止时间、可选来源与筛选',
@@ -13,14 +14,14 @@ const write = { ...work, requires: '主人原话、唯一获准目标、写入�
   target: '原日历、平台身份和原生日程', handler: 'SourceCalendarWrites.write',
   proof: '操作编号、原生日程 ID、平台接纳和回读差异，投递另查' };
 
-const todoRead = { ...work, role: 'tasks', requires: '登记来源和本次读取授权', target: '可访问的清单或范围',
+const todoRead = { ...work, requires: '登记来源和本次读取授权', target: '可访问的清单或范围',
   input: '来源、角色及筛选', proof: '原生对象、角色、平台状态、截止时间和读取范围' } as const;
-const todoWrite = { ...write, role: 'tasks', target: '引用的原生待办、清单与账号', handler: 'SourceTodoWrites.write',
+const todoWrite = { ...write, target: '引用的原生待办、清单与账号', handler: 'SourceTodoWrites.write',
   proof: '原操作号、对象标识、平台接纳与首次回读，平台完成与成果证据分开' } as const;
 
 /** The input is the live work revision, never a bare platform ID. The handler
  * resolves the destination under that work's authority. */
-export const workActions = {
+const workActionCatalog = {
   task_list: { ...todoRead, handler: 'SourceTodo.query' },
   task_get: { ...todoRead, input: '待办原生标识与来源', handler: 'SourceTodo.get' },
   task_create: { ...todoWrite, target: '唯一获准清单或范围', input: '本人明确的内容和可选截止时间' },
@@ -33,7 +34,17 @@ export const workActions = {
   calendar_update: { ...write, input: '原对象与变更字段' },
   calendar_cancel: { ...write, input: '原对象与明确的取消范围' },
   calendar_reminders: { ...write, input: '原对象与本人的提醒提前量' },
-} as const;
+} as const satisfies Partial<Record<SourceWorkActionName, typeof work & {
+  requires: string; target: string; input: string; handler: string; proof: string;
+}>>;
+
+type CatalogActionName = keyof typeof workActionCatalog;
+export const workActions = Object.fromEntries(
+  (Object.keys(workActionCatalog) as CatalogActionName[]).map(name => {
+    const { kind, ...display } = workActionCatalog[name];
+    return [name, { kind, role: sourceWorkActions[name].role, ...display }];
+  }),
+) as { [Name in CatalogActionName]: (typeof workActionCatalog)[Name] & { role: (typeof sourceWorkActions)[Name]['role'] } };
 
 const panel = {
   kind: 'workspace', role: 'local-panel', authorization: '本地管理端的当前工作区绑定',

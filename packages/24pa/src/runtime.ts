@@ -19,7 +19,7 @@ import { calendarProof, calendarReadCompletion, mayDeliverCalendar, reconcileCal
 import { directChild } from './subagent-access.js';
 import { WorkerActions, weixinPlanWorkId } from './worker-actions.js';
 import { ToolAuthority, type ExtraTools } from './tool-authority.js';
-import { TaskPlanAccess, taskPlanFingerprint, itemReadAllowed } from './task-plan-access.js';
+import { TaskPlanAccess, taskPlanFingerprint } from './task-plan-access.js';
 import { MORNING_APPLICATION } from './skill-app-draft.js';
 import { capturePlanReads, verifyPlanExecution } from './plan-run-access.js';
 import { detachedSchedule } from './schedule-bridge.js';
@@ -79,8 +79,8 @@ import { WorkerLaunch } from './worker-launch.js';
 import { dispatchBasis } from './dispatch-basis.js';
 import { todoCompletion, todoReference, todoScopeQuestion } from './todo-reference.js';
 import { planReadCompletion, planReadHold } from './accepted-plan-result.js';
-import { assertRoutedEntry, checkEntry, evidenceTools, pilotPolicy } from './routed-authority.js';
-import { choiceSnapshot, pickItem, pickWorkNumber, sameNames, type AttachCandidate, type AttachReason, type Located } from './work-attach.js';
+import { assertRoutedEntry, checkEntry, pilotPolicy } from './routed-authority.js';
+import { choiceSnapshot, pickItem, pickWorkNumber, type AttachCandidate, type AttachReason, type Located } from './work-attach.js';
 import { IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
 import { acquireHostLock, type HostLock } from './lock.js';
 import { ConfigError, VOLC_TTS_VOICES, type PaConfig } from './config.js';
@@ -119,7 +119,7 @@ import { skillHash } from './skill-package.js';
 import { FeishuChannels } from './feishu-channels.js';
 import { text, nowIso, isoDate, eventFingerprint, hash, platformMessageKey } from './util.js';
 
-import { WorkspaceRoles, bindBuiltinAction, roleGrant, workerRoleTools, WORKER_CONTRACTS, type BuiltinAction, type BuiltinWorkerId, type WorkerRoleDefinition,
+import { WorkspaceRoles, bindBuiltinAction, workerRoleTools, WORKER_CONTRACTS, type BuiltinAction, type BuiltinRoleActions, type BuiltinWorkerId, type WorkerRoleDefinition,
   type WorkerActionHandler, type WorkerActionGuard, type RuntimeRole } from './roles.js';
 import { MemoryStore, type MemoryChange } from './memory.js';
 import { ReminderLedger } from './reminders.js';
@@ -937,7 +937,7 @@ export class PaRuntime {
   private registerBuiltInRoles(): void {
     // A Skill can resolve an action through multiple roles only if they share the same handler.
     const handlers = new Map<BuiltinAction, WorkerActionHandler>();
-    const register = (id: BuiltinWorkerId, name: string, actions: Record<string, BuiltinAction>) => {
+    const register = <Role extends BuiltinWorkerId>(id: Role, name: string, actions: BuiltinRoleActions<NoInfer<Role>>) => {
       const bound = Object.fromEntries(Object.entries(actions).map(([key, run]) => {
         const handler = handlers.get(run) ?? bindBuiltinAction(run);
         handlers.set(run, handler);
@@ -2527,7 +2527,7 @@ export class PaRuntime {
     // Finished work is continued on its mandate: the mandate is re-verified first, and work whose mandate no
     // longer holds is not revived.
     const finished = !UNSETTLED_WORK_STATUSES.some(status => status === item.status);
-    const refused = finished ? await this.continuationRefused(item) : null;
+    const refused = finished ? await this.workerActions.continuationRefused(item) : null;
     if (refused) return refuse(`route-rejected:${input.inboxEventId}`, `「${item.title}」没有接续：${refused}；请重新交办。`, refused);
 
     const choosing = input.answers.map(message => message.text ?? '').join('\n');
@@ -2560,38 +2560,6 @@ export class PaRuntime {
     }
     // Not known to have been taken: the admission says so on the inbox row; whether it reached the work is not claimed.
     if (outcome === 'accepted') await attach.reached({ decisionId: decision.id, candidate, messages });
-  }
-
-  /** Why finished work may not be continued on its mandate (spec 2.26: re-verify before work is revived). The
-   * mandate itself never changes; what can have changed since is whether the owner still lets this role work,
-   * and what a session of the role now carries. Null when it may be continued. */
-  private async continuationRefused(item: WorkItemRow): Promise<string | null> {
-    const mandate = (await this.repos!.workMandates.forWork(item.id))?.snapshot;
-    if (!mandate) return '这项交办没有授权记录';
-    const execution = mandate.execution;
-    if (execution.kind !== 'role' || execution.role !== item.role) return '原授权记录与这项交办的执行方不符';
-    if (!this.config?.enabledWorkers.includes(item.role)) return `执行角色 ${item.role} 已停用（enabledWorkers）`;
-    const roleDef = this.roles.get(item.role);
-    if (!roleDef) return `执行角色 ${item.role} 已注销`;
-    if (!roleDef.available) return `执行角色「${roleDef.name}」的业务能力尚未交付`;
-    const grant = roleGrant(roleDef), name = (capability: typeof grant.capabilities[number]) => `${capability.kind}:${capability.name}:${capability.effect}`;
-    const planRead = mandate.access === 'item' && mandate.capabilities.some(row => row.name === 'accepted_item_evidence');
-    if (!sameNames(execution.tools, planRead ? evidenceTools : grant.tools) || execution.tools.some(tool => !grant.tools.includes(tool))) return '这个职责可用的工具已变化';
-    // What the item was granted is the role's actions as they stood, narrowed to the item (#350). It must still be
-    // the role's to grant: an action of the role that is gone takes the item's with it. An action the role gained
-    // since is not the item's, and changes nothing the item has.
-    const current = new Set(grant.capabilities.map(name));
-    // An item may hold a verified read where the old role-wide declaration conservatively said write.
-    // Keep both spellings for the membership check. Execution still checks the item's actual grant.
-    if (mandate.access === 'item') for (const capability of grant.capabilities) {
-      if (itemReadAllowed(capability.name, false)) current.add(name({ ...capability, effect: 'read' }));
-    }
-    if (mandate.capabilities.some(capability => !current.has(name(capability)))) return '这个职责获准的业务动作已变化';
-    if (planRead) {
-      try { await this.workerActions.readAcceptedEvidence(item); }
-      catch { return '原授权、入口、来源或采纳项依据已变化，不能读取'; }
-    }
-    return null;
   }
 
   /** What still holds for work the entry did not accept (#352), read from the ledger: the sources its old writes

@@ -84,6 +84,44 @@ it('只读授权覆盖全部已登记的相关来源，默认写入目标改变�
   expect(all.scope.targets.map(target => target.sourceId)).toEqual(['A', 'B']);
 });
 
+it('计划列举日程登记无需平台探测，不能借该动作读取实际日程或扩大到第三方分派', async () => {
+  const authorization = await grant('calendar_sources');
+  expect(authorization.targets).toEqual([]);
+  expect(authorization.readTargets).toBeUndefined();
+  await access.verifyForRun(authorization);
+  const request = { action: 'calendar_sources' };
+  await expect(access.action(authorization, request.action, request)).resolves.toEqual(request);
+  await expect(access.action(authorization, 'calendar_query', range)).rejects.toThrow(/授权/);
+  await expect(grant('task_assign')).rejects.toThrow(/固定授权目标/);
+  expect(check).not.toHaveBeenCalled();
+});
+
+it('日程修改和原生提醒分别核验能力，原计划不改投新默认日历', async () => {
+  const probe = check.getMockImplementation();
+  let reminders = 'denied';
+  check.mockImplementation(async source => {
+    const evidence = await probe(source);
+    return { ...evidence, capabilities: { ...evidence.capabilities, update: 'allowed', reminders } };
+  });
+  const event = { eventId: 'native-event' };
+  const updating = await grant('calendar_update');
+  expect(updating.targets).toEqual([{ capability: 'update', target: expect.objectContaining({ sourceId: 'A' }) }]);
+  await expect(grant('calendar_reminders')).rejects.toThrow(/reminders/);
+  reminders = 'allowed';
+  const notifying = await grant('calendar_reminders');
+  expect(notifying.targets).toEqual([{ capability: 'reminders', target: expect.objectContaining({ sourceId: 'A' }) }]);
+  config.sources.defaults.calendar = 'B';
+  const request = { ...event, reminderMinutes: [15] };
+  await expect(access.action(notifying, 'calendar_reminders', request)).resolves.toMatchObject({
+    ...request, sourceId: 'A', channel: 'feishu', _sourceTarget: { resource: { id: 'cal-1' } },
+  });
+  await expect(access.action(notifying, 'calendar_reminders', { ...request, sourceId: 'B' })).rejects.toThrow(/固定授权/);
+  reminders = 'denied';
+  await expect(access.action(notifying, 'calendar_reminders', request)).rejects.toThrow(/reminders/);
+  await expect(access.action(updating, 'calendar_update', event)).resolves.toMatchObject({ ...event, sourceId: 'A' });
+  expect(check.mock.calls.every(([source]) => source.id === 'A')).toBe(true);
+});
+
 it.each(['calendar', 'todo'])('%s 来源故障、部分读取、撤权不泄露旧缓存，完整空结果可核实', async domain => {
   const calendar = domain === 'calendar', id = calendar ? 'A' : 'todos';
   const authorization = await grant(calendar ? 'calendar_query' : 'task_list');

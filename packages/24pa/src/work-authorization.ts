@@ -5,8 +5,21 @@ import type { TriggerEventRow } from './repo/trigger-event.js';
 import { roleGrant, type WorkerRoleDefinition } from './roles.js';
 import type { SourceCapability } from './source-registry.js';
 import type { WorkOwnerInput } from './work-owner-input.js';
-import { itemReadAllowed, workActionTarget } from './task-plan-access.js';
+import { sourceWorkAction, workActionTarget, type SourceWorkActionName } from './source-actions.js';
 import { hash, jsonFingerprint } from './util.js';
+
+// An item can read these activities. Summaries spanning several sources
+// remain unavailable when the item is limited to a specific source.
+const itemSourceReads: ReadonlySet<string> = new Set<SourceWorkActionName>([
+  'calendar_sources', 'calendar_query', 'calendar_busy', 'task_get', 'task_list',
+]);
+const recordReads = new Set(['memo_find', 'waiting_list', 'reminder_status', 'notes_search']);
+const summaryReads = new Set(['project_progress', 'task_repeat_list', 'reminder_list', 'digest_list',
+  'planning_context', 'plan_today', 'plan_preview', 'overview_today']);
+export function itemReadAllowed(action: string, limited: boolean): boolean {
+  return (itemSourceReads.has(action) && sourceWorkAction(action)?.effect === 'read')
+    || recordReads.has(action) || (!limited && summaryReads.has(action));
+}
 
 /** The owner's words one item rests on: an exact span of the trigger text. */
 export interface OwnerIntentRef { quote: string; start: number; end: number }
