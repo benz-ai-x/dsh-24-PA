@@ -66,9 +66,21 @@
 
 ## 迁移回归记录
 
+本轮生产与测试内容对应提交 `0549458eee63a572de923adec6e7794f1a38dc70`；测试在与该提交内容一致的工作树执行，提交后的变更只补充验收记录。命令均在 `packages/24pa` 执行，宿主测试另设置 `DSH_BIN=/Users/pc2026/DSH-Space/deepseek-harness/apps/cli/lib/bin.js`、`PA24_E2E_STORE_DIR=/Users/pc2026/DSH-Space/dsh-24-PA/.pnpm-store`、`PA24_E2E_OFFICIAL_CONNECTORS=0.3.0-rc.1` 与 `npm_config_offline=true`。
+
 - `npm run build -- --noUnusedLocals --noUnusedParameters`：通过。
-- 首轮定向：`feishu-setup-panel`、`routing-followup`、`routing-legacy`、`handwriting`、`transport-activation` 五文件 99 项通过。
-- 新增接线契约后复跑 `transport-activation`：15 项通过；定向合计六文件 100 项通过。
+- 首轮定向命令：`npm run test:sqlite -- tests/unit/feishu-setup-panel.test.mjs tests/unit/routing-followup.test.mjs tests/unit/routing-legacy.test.mjs tests/unit/handwriting.test.mjs tests/unit/transport-activation.test.mjs --fileParallelism --minWorkers=1 --maxWorkers=2`，五文件 99 项通过。
+- 新增接线契约后复跑命令：`npm run test:sqlite -- tests/unit/transport-activation.test.mjs --fileParallelism --minWorkers=1 --maxWorkers=1`，15 项通过；定向合计六文件 100 项通过。
+- 完整 SQLite 单测命令：`npm run test:sqlite -- tests/unit --fileParallelism --minWorkers=1 --maxWorkers=2`，216 文件通过、2 文件按条件跳过；4,478 项通过、590 项按条件跳过。其中包括过期审核卡拒绝旧 token 后继续按原版本办理的 SQLite 场景。
 - `npm run preset:check`、`node --check client.js`、`node ../../scripts/check-readmes.mjs`、`node scripts/secrets/scan.mjs --paths .`：通过；预设与 DSH `0.3.0-rc.1` 同步，四份 README 的 14 组版本核对通过，敏感信息扫描无发现。
 - `git diff --check`：通过。
-- 真实 DSH RC1 定向宿主：`feishu-workspace-routing`、`feishu-calendar-reference`、`feishu-todo-reference`、`superagent-routing`、`superagent-authorization-recovery`、`superagent-launch-recovery`、`f06`、`f07`、`feishu-setup` 九文件共 80 项通过、零跳过。使用真实 Loader、Session 与隔离 SQLite，外部模型和平台为受控替身。覆盖原引用、原对象改期、原审核版本、重投、撤权、旧交办、回执中断、冷恢复和旧入口切换。
+- 真实 DSH RC1 定向宿主命令：`npm run test:sqlite -- tests/e2e/feishu-workspace-routing.e2e.mjs tests/e2e/feishu-calendar-reference.e2e.mjs tests/e2e/feishu-todo-reference.e2e.mjs tests/e2e/superagent-routing.e2e.mjs tests/e2e/superagent-authorization-recovery.e2e.mjs tests/e2e/superagent-launch-recovery.e2e.mjs tests/e2e/f06.e2e.mjs tests/e2e/f07.e2e.mjs tests/e2e/feishu-setup.e2e.mjs --fileParallelism --minWorkers=1 --maxWorkers=2`，九文件共 80 项通过、零跳过。使用真实 Loader、Session 与隔离 SQLite，外部模型和平台为受控替身。覆盖原引用、原对象改期、原审核版本、重投、撤权、旧交办、回执中断、冷恢复和旧入口切换。
+- 未知引用与过期补验命令：`npm run test:sqlite -- tests/e2e/f02.e2e.mjs tests/e2e/f11.e2e.mjs tests/e2e/superagent-evaluation.e2e.mjs --fileParallelism --minWorkers=1 --maxWorkers=2`，三文件 11 项通过。`f02` 验证未知引用拒绝且不新建事项，`f11` 验证过期审核拒绝，`superagent-evaluation` 验证 Lead 回合过期后在同一事件重排且只答复一次。
+- 首轮全量命令 `npm run test:sqlite -- --fileParallelism --minWorkers=1 --maxWorkers=2` 中，`desktop-goal.e2e.mjs` 的 S61 在 600 秒单用例时限处超时，整批在 30 分钟外层时限结束；该轮不计为通过。随后以 `npm run test:sqlite -- tests/e2e/desktop-goal.e2e.mjs --fileParallelism --minWorkers=1 --maxWorkers=1` 隔离复跑同一 S61，37.98 秒通过，证明该路径可在真实宿主完成，但全量并行结果仍须另行复验。
+- 最终全量复验命令：`npm run test:sqlite -- --fileParallelism --minWorkers=1 --maxWorkers=2 --testTimeout=900000`。295 个文件通过、4 个按条件跳过；4,852 项通过、593 项按条件跳过，总耗时 1,525.20 秒。S61 在同一全量并行中以 37.03 秒通过，确认首轮是资源敏感型超时；生产代码和测试用例未因该排查改变。
+
+## 双轴初审与清偿
+
+- Standards 初审未发现代码异味或生产标准违反，指出验收记录缺少固定提交、精确命令及完整 SQLite 结果。本文现已逐项补齐，并区分定向、完整单测和最终全量复验。
+- Spec 初审未发现生产缺陷或范围扩张，指出未知引用与过期的真实宿主证据缺口。补跑 `f02`、`f11`、`superagent-evaluation` 共 11 项后清偿；过期审核卡的 SQLite 直接场景也由完整单测覆盖。
+- 最终提交须再做 Standards 与 Spec 复审并确认所审头未变，复审结论回写 PR #479。
