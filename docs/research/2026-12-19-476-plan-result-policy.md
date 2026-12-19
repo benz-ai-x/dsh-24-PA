@@ -46,7 +46,7 @@
 
 ## 实现与定向验证
 
-生产与测试内容对应提交 `995a4871067d3350fb1b5f8db7eb511502a8091f`。命令均在 `packages/24pa` 执行，宿主测试另设置 `DSH_BIN=/Users/pc2026/DSH-Space/deepseek-harness/apps/cli/lib/bin.js`、`PA24_E2E_STORE_DIR=/Users/pc2026/DSH-Space/dsh-24-PA/.pnpm-store`、`PA24_E2E_OFFICIAL_CONNECTORS=0.3.0-rc.1` 与 `npm_config_offline=true`。
+生产与测试内容对应提交 `ca6b54f352432e0fb11e2d836e0a1872f128007c`。命令均在 `packages/24pa` 执行，宿主测试另设置 `DSH_BIN=/Users/pc2026/DSH-Space/deepseek-harness/apps/cli/lib/bin.js`、`PA24_E2E_STORE_DIR=/Users/pc2026/DSH-Space/dsh-24-PA/.pnpm-store`、`PA24_E2E_OFFICIAL_CONNECTORS=0.3.0-rc.1` 与 `npm_config_offline=true`。
 
 - `PlanResults.reconcile` 和 `TaskPlanEngine`／`openPlanContinuation` 两条路径均传入同一个 `planResultBusiness`。仓储不再生成通知正文、语音或微信拆段；`PlanResults` 负责旧处理通知失效判断。
 - `npm run build -- --noUnusedLocals --noUnusedParameters`：通过。
@@ -69,4 +69,5 @@
 - 回滚注入改为包装 `withTransaction` 并在每个事务结束后恢复 mock，SQLite 与 PostgreSQL 共用同一故障路径。`npm run test:postgres -- tests/unit/plan-results.test.mjs --fileParallelism --minWorkers=1 --maxWorkers=1`：22 项全部通过。
 - 真实 DSH 场景以 SQLite 原生触发器在通知插入时注入失败，并通过第二次实际运行明确捕获 `NOTICE_WRITE_FAILED`，证明故障进入写入路径。比较故障前后账本基线：结算、通知和 Outbox 均无新增，成功基准未推进；解除触发器并重启后，同一运行只新增一份通知和一次模型请求。`manticore-plan-delivery.e2e.mjs` 三个场景全部通过，定向宿主合计七文件 42 项通过。
 - 测试套件增加 `afterEach(() => vi.restoreAllMocks())`，避免失败时外层事务 mock 残留。微信回退场景另精确断言 `:text:segment:0`、`:text:segment:1`、`:text:segment:2` 三个 Outbox 去重键，顺序与回退行为不变。
-- 初审要求的完整 SQLite 回归与最终复审继续执行，最终头和结果另记。
+- 最终全量复验命令：`npm run test:sqlite -- --fileParallelism --minWorkers=1 --maxWorkers=2 --testTimeout=900000`。295 个文件通过、4 个按条件跳过；4,854 项通过、594 项按条件跳过，总耗时 1,550.91 秒。`f13` 以 3.45 秒通过，S61 以 37.05 秒通过。首轮 `f13` 工具结果等待超时为资源敏感型波动，隔离复跑 3.51 秒通过；最终全量已确认。
+- Standards 与 Spec 复审均通过：无生产缺陷、范围扩张、代码异味或剩余验收缺口；复审头为 `ca6b54f352432e0fb11e2d836e0a1872f128007c`，结论回写 PR #480。
