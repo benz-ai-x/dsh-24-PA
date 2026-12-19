@@ -59,6 +59,7 @@ import { InboxLifecycle, INTERRUPTED } from './inbox-lifecycle.js';
 import { WeixinAccess } from './weixin-access.js';
 import { matchesWeixinInput, weixinIdentity } from './repo/weixin.js';
 import { WeixinEntry } from './weixin-entry.js';
+import { FeishuEntry } from './feishu-entry.js';
 import type { WeixinIdentity } from './weixin-binding.js';
 import type { WeixinRequestFn } from './weixin-protocol.js';
 import { readWeixinSession, weixinFinalAnswer } from './weixin-session.js';
@@ -84,12 +85,12 @@ import { choiceSnapshot, pickItem, pickWorkNumber, type AttachCandidate, type At
 import { IncompleteReadScope, unverifiedBusinessRead } from './business-read-scope.js';
 import { acquireHostLock, type HostLock } from './lock.js';
 import { ConfigError, VOLC_TTS_VOICES, type PaConfig } from './config.js';
-import { FeishuSetup, feishuBindingConflict, knownTenant } from './feishu-setup.js';
+import { FeishuSetup, feishuBindingConflict } from './feishu-setup.js';
 import { runLarkCli, sendLarkAudioMessage } from './lark.js';
 import { resolveTtsEngine, probeTts, type TtsReadiness } from './tts.js';
 import { secretStatus, resolveSecret, secretRefs, secretEnvironment, SECRET_KEYS, type SecretKey, type SecretStore, type SecretStatus } from './secrets.js';
 import { readWorkspaceConfiguration, WorkspacePreferences, type WorkspaceConfiguration } from './workspace-config.js';
-import { SdkFeishuTransport, FakeFeishuTransport, cliOptions, type FeishuTransport, type InboundEvent } from './feishu.js';
+import { SdkFeishuTransport, FakeFeishuTransport, cliOptions, type FeishuTransport } from './feishu.js';
 import { HandwritingPipeline } from './handwriting-pipeline.js';
 import { matchesMaterialRevision } from './note-trust.js';
 import type { MaterialSource } from './material-draft.js';
@@ -229,7 +230,11 @@ export class PaRuntime {
   private readonly inboxLifecycle = new InboxLifecycle({
     repo: () => this.repos?.inbox ?? null,
     available: () => !this.closed && !this.workspaceChanging,
-    process: row => this.processInbox(row),
+    process: row => this.executions.run(async () => {
+      if (!this.config || !this.repos) return;
+      if (row.source === 'weixin') { await this.weixinEntry.receive(row); return; }
+      await this.feishuEntry.receive(row);
+    }),
     execute: work => this.executions.detached(() => this.executions.run(work)),
   });
   private workspaceBinding: string | null = null;
@@ -701,6 +706,22 @@ export class PaRuntime {
     kick: () => this.kickDispatcher(), attach: (message, parent, identity, verified) => this.attachReply(message, parent, identity, verified),
     submit: (sessionId, requestId, content, timeZone, inboxId) => this.submitToSession(sessionId, requestId, content, timeZone, inboxId),
     interpret: (system, input) => this.interpretRequirement(system, input),
+  });
+  readonly feishuEntry = new FeishuEntry({
+    executions: this.executions,
+    context: () => ({ config: this.config, repos: this.repos, db: this.db }),
+    expectedApp: config => this.secretEnv()[config.appIdEnv] ?? '',
+    configuredApp: () => this.secretValue('feishuAppId'),
+    pilot: () => this.routerPilot, routing: () => this.routingFor(), handwriting: this.handwriting,
+    readiness: () => this.maintenanceHealth.readiness(),
+    ownerNotification: (key, text) => this.ownerNotification(key, text),
+    notifyOwner: (key, text) => this.notifyOwner(key, text),
+    recordConnectionEvidence: (scope, message, detail) => this.recordConnectionEvidence(scope, message, detail),
+    received: at => { this.lastReceivedAt = at; }, kick: () => this.kickDispatcher(),
+    establishSessions: () => this.establishSessions(), sessionId: () => this.accessSessionId!, gate: this.gate,
+    attach: (message, parent) => this.attachReply(message, parent),
+    submit: (sessionId, requestId, content, timeZone, inboxId) => this.submitToSession(sessionId, requestId, content, timeZone, inboxId),
+    followUp: (workItemId, input, inboxEventId) => this.followUpWorkItem(workItemId, input, inboxEventId),
   });
 
   private readonly lifetime = new AbortController();
@@ -1321,7 +1342,7 @@ export class PaRuntime {
     const { db, postgresDsn } = await this.workspaceStorage.open(real, candidate);
     const repos = createRepos(db, this.workspaceSources.registry);
     // Keep notices and interrupted inputs on the target ledger, even before the target is active.
-    const recoverInterrupted = (retained?: ReadonlySet<string>) => InboxLifecycle.recover(repos.inbox, row => this.turnTookWork(row, db, repos), async (row, taken) => {
+    const recoverInterrupted = (retained?: ReadonlySet<string>) => InboxLifecycle.recover(repos.inbox, row => this.feishuEntry.turnTookWork(row, db, repos), async (row, taken) => {
       await repos.outbox.enqueue({
         dedupKey: `reconcile:${row.event_id}`, channel: 'feishu',
         target: row.payload?.senderOpenId || candidate.config.ownerOpenId, kind: 'text',
@@ -1609,7 +1630,7 @@ export class PaRuntime {
         // Cancellation/retirement must reject so the platform can redeliver.
         await this.enqueue(async () => {
           if (this.closed || this.transport !== transport) throw new Error('接入已停止或切换，事件尚未持久接收，请重试。');
-          await this.handleInbound(event);
+          await this.feishuEntry.handleInbound(event);
         });
       }));
       return { transport, error: null, activate: () => settle(true), cancel: () => settle(false) };
@@ -1934,101 +1955,6 @@ export class PaRuntime {
     for (const listener of this.accessAccountListeners) listener();
   }
 
-  // ---- inbound: durable inbox before ACK -----------------------------------
-
-  private async feishuRejection(event: InboundEvent, config: PaConfig, repos: Repos,
-    { expectedApp, pilot, receipt }: { expectedApp: string; pilot: boolean; receipt?: InboxRow }) {
-    const checkBinding = pilot || (this.db?.kind === 'sqlite' && event.appId && knownTenant(event.tenantKey));
-    if (receipt) {
-      const { pilotProfile, receivedProfile } = receipt.payload;
-      const changed = [pilotProfile, receivedProfile].some(profile => profile !== undefined && profile !== config.larkProfile);
-      if (changed || (pilot && (receipt.kind !== event.kind || receipt.event_id !== event.eventId))) return '飞书事件与入账记录不符。';
-      if (!checkBinding) return null;
-    }
-    if (event.kind === 'message' && event.chatType !== 'p2p') return '仅处理主人私聊消息。';
-    if (!config.ownerOpenId || event.senderOpenId !== config.ownerOpenId) return '发送者不是已绑定的主人。';
-    if (expectedApp && event.appId && event.appId !== expectedApp) return '事件来自另一个应用，不属于本24私助。';
-    if (pilot || config.storage === 'sqlite' && config.sources && config.mode === 'feishu' && (!config.folderToken || !config.tasklistId)) {
-      if (config.mode !== 'feishu' || !expectedApp || !event.appId || !knownTenant(event.tenantKey)) return '飞书事件的应用或租户无法核对。';
-      if (event.kind === 'card' && !event.eventId?.trim()) return '飞书审核卡缺少可核验的事件号。';
-    }
-    let refreshProfile = false;
-    if (checkBinding) {
-      const previous = await repos.bindings.get(event.appId, event.tenantKey, config.ownerOpenId);
-      // A profile change takes effect on the first new owner message only.
-      // The binding update below is conditional on successful inbox deduplication.
-      refreshProfile = !!previous && previous.lark_profile !== config.larkProfile;
-      const mayRefresh = !pilot && !receipt && event.kind === 'message' && config.mode === 'feishu' && !!expectedApp;
-      if (previous && (previous.status !== 'active' || (refreshProfile && !mayRefresh))) return '飞书事件的绑定无法核对。';
-    }
-    const conflict = await feishuBindingConflict(repos, config.ownerOpenId, event.appId || expectedApp, event.tenantKey, {
-      requireEstablishedTenant: pilot && event.kind === 'card', requireUniqueTenant: pilot || refreshProfile,
-    });
-    if (conflict === 'app') return '事件应用与已确认的主人归属不一致。';
-    if (conflict === 'tenant') return '事件租户缺失或与已绑定的主人身份不一致。';
-    return null;
-  }
-
-  async handleInbound(event: InboundEvent): Promise<void> {
-    return this.executions.run(async () => {
-      const { config, repos, db } = this;
-      if (!config || !repos || !db) throw new Error('24私助尚未就绪。');
-      const expectedApp = this.secretEnv()[config.appIdEnv] ?? '';
-      const pilot = this.routerPilot;
-      const accept = async () => {
-        const reason = await this.feishuRejection(event, config, repos, { expectedApp, pilot });
-        if (reason) {
-          // The digest identifies only a refusal. It must never authorize a click.
-          const eventId = event.eventId?.trim() ? event.eventId : 'unnumbered:' + hash(JSON.stringify({ ...event, eventId: '' }));
-          await repos.inbox.insertRejected({ eventId, source: 'feishu', kind: event.kind, payload: event }, reason);
-          return false;
-        }
-        // Never promote a local row key to a platform ID. Only this runtime can
-        // declare which profile was in use at receipt, never the sender.
-        const { inserted } = await repos.inbox.insert({
-          eventId: event.kind === 'card' && !event.eventId ? randomUUID() : event.eventId,
-          source: 'feishu',
-          kind: event.kind,
-          payload: { ...event, pilotProfile: pilot ? config.larkProfile : undefined,
-            receivedProfile: !pilot && db.kind === 'sqlite' ? config.larkProfile : undefined,
-            // Scope a replay to this receiver without treating its app as evidence from the event.
-            dedupScope: db.kind === 'sqlite' && expectedApp && event.kind === 'message'
-              ? { app: expectedApp, tenant: knownTenant(event.tenantKey) ? event.tenantKey : null } : undefined,
-            identityRejected: undefined, rejected: undefined, reservedNoteId: undefined },
-          // The question is classified later, outside the receipt transaction.
-          // A queued message must never pick up a subsequent acceptance.
-          planTimeZone: event.kind === 'message' ? config.timeZone : undefined,
-        });
-        if (!inserted || config.mode !== 'feishu') return inserted;
-        const tenantKey = event.tenantKey || 'unknown';
-        if (db.kind === 'sqlite') {
-          // A click or an incomplete application identity cannot establish a tenant.
-          if (event.kind !== 'message' || !expectedApp || event.appId !== expectedApp) return true;
-          if (!knownTenant(tenantKey)) {
-            // Preserve the legacy placeholder once, never refresh it or store a malformed tenant.
-            if (tenantKey !== 'unknown' || await repos.bindings.get(event.appId, tenantKey, config.ownerOpenId)) return true;
-          }
-        }
-        await repos.bindings.upsert({
-          appId: event.appId || expectedApp, tenantKey,
-          ownerOpenId: config.ownerOpenId, larkProfile: config.larkProfile, chatId: event.chatId,
-        });
-        return true;
-      };
-      // Keep the first tenant claim and inbox receipt indivisible. SQLite
-      // repository calls join this transaction, including nested inbox inserts.
-      const inserted = db.kind === 'sqlite' ? await db.withTransaction(accept) : await accept();
-      if (!inserted) return;
-      this.lastReceivedAt = nowIso();
-      if (config.ownerOpenId && event.senderOpenId === config.ownerOpenId && expectedApp && event.appId === expectedApp && knownTenant(event.tenantKey)) {
-        await this.recordConnectionEvidence('feishu.inbound-enterprise', '真实入站携带企业标识，已通过当前主人与应用校验；授权企业另列。', { appId: event.appId, tenantKey: event.tenantKey, ownerOpenId: event.senderOpenId });
-        await this.recordConnectionEvidence(event.kind === 'card' ? 'feishu.card-receive' : 'feishu.receive',
-          '已接纳通过主人、应用与企业归属校验的入站；消息处理与审核裁决分别记录。', { eventId: event.eventId, kind: event.kind, tenantKey: event.tenantKey, profile: config.larkProfile });
-      }
-      void this.kickDispatcher();
-    });
-  }
-
   private kickDispatcher(): void {
     this.executions.detached(() => this.inboxLifecycle.dispatch());
     if (this.pollingRuns) return;
@@ -2055,25 +1981,6 @@ export class PaRuntime {
         await this.weixinEntry.reconcile();
       }
     }).catch(() => { /* Shutdown/transition refuses new leases; native evidence remains recoverable. */ }).finally(() => { this.pollingRuns = false; });
-  }
-
-  /** Whether the turn that took `row` had taken work from it before the process was lost (#346). Through the
-   *  entry the acceptance is on record against the message itself. The direct path keeps no such record: what the
-   *  session went on to do is on record by time — work it made after the message was handed to it, in the turn
-   *  that had it. Work that ended at its admission and never reached a Worker was not taken: nothing of it comes
-   *  back to the owner. */
-  private async turnTookWork(row: InboxRow, db: PaDb, repos: Repos): Promise<boolean> {
-    const standing = `(w.status <> 'failed' or exists (select 1 from pa24.worker_run r where r.work_item_id = w.id))`;
-    const trigger = await repos.triggerEvents.byOrigin('feishu', row.event_id);
-    if (trigger) {
-      const found = await db.query(`select 1 from pa24.routing_decision d join pa24.work_item w on w.id = d.work_item_id
-        where d.trigger_id = $1 and d.kind = 'accept' and ${standing} limit 1`, [trigger.id]);
-      return found.rowCount > 0;
-    }
-    if (!row.target_session || !row.processed_at) return false;
-    const found = await db.query(`select 1 from pa24.work_item w where w.parent_session_id = $1 and w.decision_id is null and w.created_at >= $2
-      and ${standing} limit 1`, [row.target_session, row.processed_at]);
-    return found.rowCount > 0;
   }
 
   private async remotePlanResult(row: TaskPlanRow): Promise<unknown> {
@@ -2286,133 +2193,6 @@ export class PaRuntime {
       if (!this.config?.enabledWorkers.includes('skill')) throw new Error('业务 Skill（skill）未在配置中启用（enabledWorkers）。');
       if (!this.config.extraBusinessSkills.includes(name)) throw new Error(`业务 Skill「${name}」未在 extraBusinessSkills 放行：请主人在工作区配置放行后再分派。`);
     }, (entryId, input, source) => this.skillRuns.prepareBusiness(entryId, input, source));
-  }
-
-  private async processInbox(row: InboxRow): Promise<void> {
-    return this.executions.run(async () => {
-      if (!this.config || !this.repos) return;
-      if (row.source === 'weixin') { await this.weixinEntry.receive(row); return; }
-      const event = row.payload as InboundEvent;
-      // A crash may leave an older receipt queued across an identity or pilot
-      // change. Recheck it before processing, including non-routed cards and photos.
-      if (row.source === 'feishu' && this.db?.kind === 'sqlite') {
-        const pilot = this.routerPilot || row.payload.pilotProfile !== undefined;
-        const expectedApp = this.secretEnv()[this.config.appIdEnv] ?? '';
-        const error = await this.feishuRejection(event, this.config, this.repos, { expectedApp, pilot, receipt: row });
-        if (error) {
-          await this.repos.inbox.rejectIdentityRecheck(row.event_id, error);
-          return;
-        }
-      }
-      if (row.kind === 'card') {
-        await this.handwriting.processReviewCard(row.event_id, event);
-        const receipt = await this.repos.inbox.get(row.event_id);
-        if (receipt?.status === 'delivered' && knownTenant(event.tenantKey) && event.appId && event.appId === this.secretValue('feishuAppId') && event.senderOpenId === this.config!.ownerOpenId) {
-          await this.recordConnectionEvidence('feishu.review-callback', '真实版本审核回调已通过主人、应用、企业与版本校验并保存裁决。', { eventId: row.event_id, requestId: receipt.request_id });
-        }
-        return;
-      }
-      const isInboundImage = this.handwriting.isNoteImage(event);
-      // Replies pin to their original target before any fresh handling: a photo
-      // answering a note ack appends a page to that note instead of opening a
-      // new one (P28: never auto-merge different discussions).
-      if (event.parentMessageId && isInboundImage) {
-        const route = await this.repos.messageRoutes.lookup(event.parentMessageId);
-        if (route?.note_id) {
-          await this.handwriting.collectNotePage(row.event_id, event, route.note_id);
-          return;
-        }
-      }
-      if (isInboundImage) {
-        await this.handwriting.collectNotePage(row.event_id, event, null);
-        return;
-      }
-      const input = String(event.text ?? '').trim();
-      if (!input) {
-        await this.repos.inbox.mark(row.event_id, { status: 'rejected', error: '空消息' });
-        return;
-      }
-      if (input === '/24pa' || input === '/帮助') {
-        const ready = this.maintenanceHealth.readiness();
-        const pg = ready.items.find(i => i.id === 'postgres');
-        const reply = await this.ownerNotification(
-          `status:${event.eventId}`,
-          [
-            '24私助已收到你的消息。',
-            `绑定：${this.config.ownerOpenId ? '已按配置绑定主人' : '尚未在配置中绑定主人'}`,
-            `业务账本（${this.db?.kind === 'sqlite' ? 'SQLite' : 'PostgreSQL'}）：${pg?.state === 'ok' ? '正常' : pg?.message ?? '未知'}`,
-            '直接告诉我需要办理什么；也可以说“查看正在处理的事”。配置与记忆维护请到 dsh 的24私助会话。',
-          ].join('\n'),
-        );
-        if (reply) await this.repos.outbox.enqueue({ ...reply, association: { inboxEventId: row.event_id } });
-        await this.repos.inbox.mark(row.event_id, { status: 'delivered', requestId: `status:${event.eventId}` });
-        return;
-      }
-      // A reply to one of our messages is pinned to its original target
-      // (work item / note / object); it never falls back to a fresh delegation.
-      if (event.parentMessageId) {
-        const route = await this.repos.messageRoutes.lookup(event.parentMessageId);
-        // With the isolated entry on, a reply that names work the entry routed goes to that work as a
-        // supplement (#350): no new evaluation, and the Lead is not asked. What names nothing routed goes on as before.
-        if (this.routingFor() && await this.gate(this.accessSessionId!, () => this.attachReply(this.feishuOwnerMessage(row, event, input), event.parentMessageId!))) return;
-        if (!route) {
-          await this.notifyOwner(
-            `route-unknown:${event.eventId}`,
-            '这条引用没有可恢复的事项记录；请直接说明需要办理什么，或告诉我事项名称。',
-          );
-          await this.repos.inbox.mark(row.event_id, { status: 'rejected', error: '引用目标未知' });
-          return;
-        }
-        if (route.work_item_id) {
-          await this.followUpWorkItem(route.work_item_id, input, row.event_id);
-          return;
-        }
-        if (route.note_id) {
-          const note = await this.repos.notes.getNote(route.note_id);
-          const pages = note ? await this.repos.notes.pagesOf(note.id) : [];
-          const saved = pages.filter(p => p.status === 'saved').length;
-          await this.establishSessions();
-          const requestId = `feishu:${event.eventId}`;
-          const content: ContentBlock[] = [
-            {
-              type: 'text',
-              text: `${input}\n\n[关联手写笔记：${note?.id ?? route.note_id}（已收 ${saved} 页原稿）。需要识别整理时用 pa24_delegate 委派 handwriting 并传 noteId=${note?.id ?? route.note_id}；当前时间 ${nowIso()}，用户时区 ${this.config.timeZone}。]`,
-            },
-          ];
-          await this.gate(this.accessSessionId!, () =>
-            this.submitToSession(this.accessSessionId!, requestId, content, this.config!.timeZone, row.event_id),
-          );
-          return;
-        }
-        // reply/status routes point at the access session conversation itself
-      }
-      // Regular delegation: durable admission into the fixed access session.
-      await this.establishSessions();
-      const routing = this.routingFor();
-      if (routing) {
-        // The isolated entry: one event, evaluated in its turn; the message waits here while another
-        // evaluation of the conversation is in progress.
-        await this.gate(this.accessSessionId!, () => routing.receive(this.feishuOwnerMessage(row, event, input)));
-        return;
-      }
-      const requestId = `feishu:${event.eventId}`;
-      const content: ContentBlock[] = [
-        {
-          type: 'text',
-          text: `${input}\n\n[接入信息：当前时间 ${nowIso()}，用户时区 ${this.config.timeZone}。]`,
-        },
-      ];
-      await this.gate(this.accessSessionId!, () =>
-        this.submitToSession(this.accessSessionId!, requestId, content, this.config!.timeZone, row.event_id),
-      );
-    });
-  }
-
-  private feishuOwnerMessage(row: InboxRow, event: InboundEvent, text: string): OwnerMessage {
-    const config = this.config!, owner = config.ownerOpenId || event.senderOpenId;
-    const app = event.appId || this.secretEnv()[config.appIdEnv] || '';
-    return { row, text, source: { kind: 'feishu', app, tenant: event.tenantKey ?? '', owner, originEventId: event.eventId },
-      replyTarget: `feishu:${owner}`, originMessageId: event.messageId };
   }
 
   /** A native quote with insufficient evidence can never become a fresh delegation. */

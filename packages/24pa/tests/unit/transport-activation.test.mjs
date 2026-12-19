@@ -64,6 +64,18 @@ it('超时但尚未确认停止时，工作区和机器人身份仍被原账本�
 });
 
 describe('prepared transport acknowledgements', () => {
+  it('传输与收件分发共用 FeishuEntry，Runtime 不再保留飞书业务入口', async () => {
+    const { rt, workspace } = await fixture();
+    const inbound = vi.spyOn(rt.feishuEntry, 'handleInbound'), receive = vi.spyOn(rt.feishuEntry, 'receive');
+    await rt.bind(await workspace('single-entry', 'feishu'));
+    await rt.getTransport().inject({ ...event('single-entry'), senderOpenId: 'owner' });
+    await vi.waitFor(() => expect(receive).toHaveBeenCalledTimes(1));
+    expect(inbound).toHaveBeenCalledTimes(1);
+    expect(inbound.mock.instances[0]).toBe(rt.feishuEntry);
+    expect(receive.mock.instances[0]).toBe(rt.feishuEntry);
+    expect(rt.handleInbound).toBeUndefined();
+    expect(rt.processInbox).toBeUndefined();
+  });
   it('rejects an early event when transport startup fails, preserving the old workspace', async () => {
     const { rt, workspace } = await fixture(); const old = rt.repos;
     let received;
