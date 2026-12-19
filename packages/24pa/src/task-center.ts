@@ -13,7 +13,7 @@ export interface TaskReads {
   workspaceSkills: { management: Pick<SkillManagement, 'list'> };
   skillRuns: Pick<SkillRuns, 'list' | 'inspect'>;
   taskPlans: Pick<TaskPlanService, 'list' | 'summary' | 'inspect' | 'draft'>;
-  runHistory: Pick<RunHistory, 'list' | 'summary' | 'export' | 'diagnostics' | 'work'>;
+  runHistory: Pick<RunHistory, 'list' | 'summary' | 'export' | 'diagnostics' | 'work' | 'overview' | 'workList'>;
   workerRuns: Pick<WorkerRuns, 'inspect'>;
 }
 

@@ -1,4 +1,5 @@
 import { redactDiagnostic } from './diagnostic-redaction.js';
+import { CONFIG_FIELDS } from './config.js';
 import { Temporal } from '@js-temporal/polyfill';
 import type { Repos, WorkItemRow } from './repo.js';
 import type { OutboxRow } from './repo/outbox.js';
@@ -75,7 +76,7 @@ export function historyFilter(input: Record<string, unknown>, timeZone: string, 
 export class RunHistory {
   private cleaned: { binding: string; days: number; at: number } | null = null;
   constructor(private readonly deps: { context(): HistoryContext | null; skills: Pick<SkillRuns, 'inspect'>; receipts?: Pick<OperationReceipts, 'scope'>;
-    secretValues?(): string[]; readBoundary?(): Promise<WorkReadBoundary>;
+    base?(): Promise<Record<string, unknown>>; secretValues?(): string[]; readBoundary?(): Promise<WorkReadBoundary>;
     isMorningTestDelivery?(trigger: HistoryManualTrigger, skillId: unknown): boolean }) {}
   private context(binding: unknown): HistoryContext {
     const context = this.deps.context();
@@ -91,6 +92,22 @@ export class RunHistory {
   }
   async projectPanel(repos: HistoryContext['repos'], work: WorkItemRow[], outbox: OutboxRow[] = []) {
     return projectWorkspaceWork(repos, work, outbox, await this.deps.readBoundary?.());
+  }
+  async overview(input: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const context = this.deps.context();
+    if (input.workspaceBinding !== undefined && (!context || input.workspaceBinding !== context.binding)) throw new Error('工作区已切换或未就绪，请刷新运行记录。');
+    const base = await this.deps.base?.() ?? {};
+    if (!context) return { ...base, work: [], outbox: [], configMeta: { fields: CONFIG_FIELDS } };
+    const [work, outbox] = await Promise.all([context.repos.workItems.list(undefined, 50), context.repos.outbox.recent(20)]);
+    const projection = await this.projectPanel(context.repos, work, outbox);
+    return { ...base, work: projection.items, outbox: projection.deliveries, configMeta: { fields: CONFIG_FIELDS } };
+  }
+  async workList(input: Record<string, unknown>) {
+    const context = this.deps.context();
+    if (input.workspaceBinding !== undefined && (!context || input.workspaceBinding !== context.binding)) throw new Error('工作区已切换或未就绪，请刷新运行记录。');
+    if (!context) return { items: [] };
+    const work = await context.repos.workItems.list(undefined, 100);
+    return { items: (await this.projectPanel(context.repos, work)).items };
   }
   private async read(context: HistoryContext, filter: HistoryFilter, boundary?: WorkReadBoundary) {
     const { rows, manualTriggers, ...page } = await context.repos.runHistory.list(filter, boundary);

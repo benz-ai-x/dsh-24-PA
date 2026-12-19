@@ -1,0 +1,2569 @@
+{
+  "head": "e345a330feb59a50cabe93b74f4215dd17f4706c",
+  "node": "v26.13.1",
+  "sqlite": "3.54.1",
+  "plugin": "0.3.0-rc.1.2",
+  "clientSha256": "a3251a37fd0eb4b31cb00267f3897e6093704746cfd0c9b5bee18d1ee6f417f6",
+  "autoReview": "0.3.0-rc.1",
+  "model": "scripted, loopback only",
+  "platformAccounts": 0,
+  "screens": {
+    "en-compose-1280x800-light": {
+      "background": "rgb(249, 251, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Tell me about one or more tasks…",
+      "visible": true,
+      "icons": 18
+    },
+    "en-compose-1280x800-dark": {
+      "background": "rgb(23, 32, 30)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Tell me about one or more tasks…",
+      "visible": true,
+      "icons": 18
+    },
+    "en-compose-1440x900-light": {
+      "background": "rgb(249, 251, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Tell me about one or more tasks…",
+      "visible": true,
+      "icons": 18
+    },
+    "en-compose-1440x900-dark": {
+      "background": "rgb(23, 32, 30)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Tell me about one or more tasks…",
+      "visible": true,
+      "icons": 18
+    },
+    "en-compose-1920x1080-light": {
+      "background": "rgb(249, 251, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Tell me about one or more tasks…",
+      "visible": true,
+      "icons": 18
+    },
+    "en-compose-1920x1080-dark": {
+      "background": "rgb(23, 32, 30)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Tell me about one or more tasks…",
+      "visible": true,
+      "icons": 18
+    },
+    "en-directory-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Find a page, e.g. WeCom",
+      "visible": true,
+      "icons": 68
+    },
+    "en-directory-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Find a page, e.g. WeCom",
+      "visible": true,
+      "icons": 68
+    },
+    "en-directory-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Find a page, e.g. WeCom",
+      "visible": true,
+      "icons": 68
+    },
+    "en-directory-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Find a page, e.g. WeCom",
+      "visible": true,
+      "icons": 68
+    },
+    "en-directory-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Find a page, e.g. WeCom",
+      "visible": true,
+      "icons": 68
+    },
+    "en-directory-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Find a page, e.g. WeCom",
+      "visible": true,
+      "icons": 68
+    },
+    "en-agenda-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 25
+    },
+    "en-agenda-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 25
+    },
+    "en-agenda-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 25
+    },
+    "en-agenda-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 25
+    },
+    "en-agenda-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 25
+    },
+    "en-agenda-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 25
+    },
+    "en-reminders-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 36
+    },
+    "en-reminders-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 36
+    },
+    "en-reminders-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 36
+    },
+    "en-reminders-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 36
+    },
+    "en-reminders-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 36
+    },
+    "en-reminders-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 36
+    },
+    "en-work-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 27
+    },
+    "en-work-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 27
+    },
+    "en-work-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 27
+    },
+    "en-work-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 27
+    },
+    "en-work-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 27
+    },
+    "en-work-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 27
+    },
+    "en-brief-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 14
+    },
+    "en-brief-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 14
+    },
+    "en-brief-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 14
+    },
+    "en-brief-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 14
+    },
+    "en-brief-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 14
+    },
+    "en-brief-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 14
+    },
+    "en-planning-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-planning-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-planning-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-planning-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-planning-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-planning-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-digest-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 30
+    },
+    "en-digest-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 30
+    },
+    "en-digest-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 30
+    },
+    "en-digest-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 30
+    },
+    "en-digest-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 30
+    },
+    "en-digest-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 30
+    },
+    "en-alerts-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 18
+    },
+    "en-alerts-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 18
+    },
+    "en-alerts-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 18
+    },
+    "en-alerts-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 18
+    },
+    "en-alerts-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 18
+    },
+    "en-alerts-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 18
+    },
+    "en-skills-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 16
+    },
+    "en-skills-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 16
+    },
+    "en-skills-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 16
+    },
+    "en-skills-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 16
+    },
+    "en-skills-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 16
+    },
+    "en-skills-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 16
+    },
+    "en-activity-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 21
+    },
+    "en-activity-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 21
+    },
+    "en-activity-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 21
+    },
+    "en-activity-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 21
+    },
+    "en-activity-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 21
+    },
+    "en-activity-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 21
+    },
+    "en-notes-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 13
+    },
+    "en-notes-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 13
+    },
+    "en-notes-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 13
+    },
+    "en-notes-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 13
+    },
+    "en-notes-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 13
+    },
+    "en-notes-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 13
+    },
+    "en-qwennote-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 19
+    },
+    "en-qwennote-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 19
+    },
+    "en-qwennote-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 19
+    },
+    "en-qwennote-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 19
+    },
+    "en-qwennote-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 19
+    },
+    "en-qwennote-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 19
+    },
+    "en-review-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-review-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-review-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-review-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-review-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-review-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-wiki-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 16
+    },
+    "en-wiki-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 16
+    },
+    "en-wiki-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 16
+    },
+    "en-wiki-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 16
+    },
+    "en-wiki-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 16
+    },
+    "en-wiki-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 16
+    },
+    "en-memory-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 21
+    },
+    "en-memory-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 21
+    },
+    "en-memory-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 21
+    },
+    "en-memory-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 21
+    },
+    "en-memory-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 21
+    },
+    "en-memory-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 21
+    },
+    "en-discussions-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 16
+    },
+    "en-discussions-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 16
+    },
+    "en-discussions-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 16
+    },
+    "en-discussions-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 16
+    },
+    "en-discussions-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 16
+    },
+    "en-discussions-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 16
+    },
+    "en-applications-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 32
+    },
+    "en-applications-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 32
+    },
+    "en-applications-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 32
+    },
+    "en-applications-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 32
+    },
+    "en-applications-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 32
+    },
+    "en-applications-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 32
+    },
+    "en-preferences-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-preferences-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-preferences-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-preferences-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-preferences-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-preferences-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-workspace-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 32
+    },
+    "en-workspace-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 32
+    },
+    "en-workspace-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 32
+    },
+    "en-workspace-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 32
+    },
+    "en-workspace-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 32
+    },
+    "en-workspace-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 32
+    },
+    "en-config-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 19
+    },
+    "en-config-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 19
+    },
+    "en-config-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 19
+    },
+    "en-config-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 19
+    },
+    "en-config-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 19
+    },
+    "en-config-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 19
+    },
+    "en-healthcheck-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 44
+    },
+    "en-healthcheck-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 44
+    },
+    "en-healthcheck-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 44
+    },
+    "en-healthcheck-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 44
+    },
+    "en-healthcheck-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 44
+    },
+    "en-healthcheck-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 44
+    },
+    "en-budget-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-budget-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-budget-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-budget-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-budget-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-budget-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 17
+    },
+    "en-storage-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 31
+    },
+    "en-storage-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 31
+    },
+    "en-storage-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 31
+    },
+    "en-storage-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 31
+    },
+    "en-storage-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 31
+    },
+    "en-storage-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "Back home",
+      "visible": true,
+      "icons": 31
+    },
+    "zh-compose-1280x800-light": {
+      "background": "rgb(249, 251, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "可以一次说几件事，比如接入飞书、设晨报、安排两场会议…",
+      "visible": true,
+      "icons": 18
+    },
+    "zh-compose-1280x800-dark": {
+      "background": "rgb(23, 32, 30)",
+      "overflow": 0,
+      "focused": true,
+      "text": "可以一次说几件事，比如接入飞书、设晨报、安排两场会议…",
+      "visible": true,
+      "icons": 18
+    },
+    "zh-compose-1440x900-light": {
+      "background": "rgb(249, 251, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "可以一次说几件事，比如接入飞书、设晨报、安排两场会议…",
+      "visible": true,
+      "icons": 18
+    },
+    "zh-compose-1440x900-dark": {
+      "background": "rgb(23, 32, 30)",
+      "overflow": 0,
+      "focused": true,
+      "text": "可以一次说几件事，比如接入飞书、设晨报、安排两场会议…",
+      "visible": true,
+      "icons": 18
+    },
+    "zh-compose-1920x1080-light": {
+      "background": "rgb(249, 251, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "可以一次说几件事，比如接入飞书、设晨报、安排两场会议…",
+      "visible": true,
+      "icons": 18
+    },
+    "zh-compose-1920x1080-dark": {
+      "background": "rgb(23, 32, 30)",
+      "overflow": 0,
+      "focused": true,
+      "text": "可以一次说几件事，比如接入飞书、设晨报、安排两场会议…",
+      "visible": true,
+      "icons": 18
+    },
+    "zh-directory-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "搜索页面，如晨报、企微",
+      "visible": true,
+      "icons": 68
+    },
+    "zh-directory-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "搜索页面，如晨报、企微",
+      "visible": true,
+      "icons": 68
+    },
+    "zh-directory-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "搜索页面，如晨报、企微",
+      "visible": true,
+      "icons": 68
+    },
+    "zh-directory-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "搜索页面，如晨报、企微",
+      "visible": true,
+      "icons": 68
+    },
+    "zh-directory-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "搜索页面，如晨报、企微",
+      "visible": true,
+      "icons": 68
+    },
+    "zh-directory-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "搜索页面，如晨报、企微",
+      "visible": true,
+      "icons": 68
+    },
+    "zh-agenda-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 25
+    },
+    "zh-agenda-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 25
+    },
+    "zh-agenda-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 25
+    },
+    "zh-agenda-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 25
+    },
+    "zh-agenda-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 25
+    },
+    "zh-agenda-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 25
+    },
+    "zh-reminders-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 36
+    },
+    "zh-reminders-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 36
+    },
+    "zh-reminders-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 36
+    },
+    "zh-reminders-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 36
+    },
+    "zh-reminders-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 36
+    },
+    "zh-reminders-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 36
+    },
+    "zh-work-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 27
+    },
+    "zh-work-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 27
+    },
+    "zh-work-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 27
+    },
+    "zh-work-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 27
+    },
+    "zh-work-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 27
+    },
+    "zh-work-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 27
+    },
+    "zh-brief-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 14
+    },
+    "zh-brief-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 14
+    },
+    "zh-brief-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 14
+    },
+    "zh-brief-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 14
+    },
+    "zh-brief-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 14
+    },
+    "zh-brief-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 14
+    },
+    "zh-planning-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-planning-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-planning-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-planning-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-planning-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-planning-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-digest-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 30
+    },
+    "zh-digest-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 30
+    },
+    "zh-digest-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 30
+    },
+    "zh-digest-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 30
+    },
+    "zh-digest-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 30
+    },
+    "zh-digest-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 30
+    },
+    "zh-alerts-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 18
+    },
+    "zh-alerts-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 18
+    },
+    "zh-alerts-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 18
+    },
+    "zh-alerts-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 18
+    },
+    "zh-alerts-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 18
+    },
+    "zh-alerts-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 18
+    },
+    "zh-skills-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 16
+    },
+    "zh-skills-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 16
+    },
+    "zh-skills-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 16
+    },
+    "zh-skills-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 16
+    },
+    "zh-skills-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 16
+    },
+    "zh-skills-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 16
+    },
+    "zh-activity-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 21
+    },
+    "zh-activity-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 21
+    },
+    "zh-activity-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 21
+    },
+    "zh-activity-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 21
+    },
+    "zh-activity-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 21
+    },
+    "zh-activity-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 21
+    },
+    "zh-notes-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 13
+    },
+    "zh-notes-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 13
+    },
+    "zh-notes-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 13
+    },
+    "zh-notes-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 13
+    },
+    "zh-notes-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 13
+    },
+    "zh-notes-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 13
+    },
+    "zh-qwennote-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 19
+    },
+    "zh-qwennote-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 19
+    },
+    "zh-qwennote-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 19
+    },
+    "zh-qwennote-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 19
+    },
+    "zh-qwennote-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 19
+    },
+    "zh-qwennote-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 19
+    },
+    "zh-review-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-review-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-review-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-review-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-review-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-review-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-wiki-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 16
+    },
+    "zh-wiki-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 16
+    },
+    "zh-wiki-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 16
+    },
+    "zh-wiki-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 16
+    },
+    "zh-wiki-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 16
+    },
+    "zh-wiki-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 16
+    },
+    "zh-memory-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 21
+    },
+    "zh-memory-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 21
+    },
+    "zh-memory-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 21
+    },
+    "zh-memory-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 21
+    },
+    "zh-memory-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 21
+    },
+    "zh-memory-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 21
+    },
+    "zh-discussions-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 16
+    },
+    "zh-discussions-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 16
+    },
+    "zh-discussions-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 16
+    },
+    "zh-discussions-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 16
+    },
+    "zh-discussions-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 16
+    },
+    "zh-discussions-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 16
+    },
+    "zh-applications-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 32
+    },
+    "zh-applications-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 32
+    },
+    "zh-applications-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 32
+    },
+    "zh-applications-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 32
+    },
+    "zh-applications-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 32
+    },
+    "zh-applications-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 32
+    },
+    "zh-preferences-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-preferences-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-preferences-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-preferences-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-preferences-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-preferences-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-workspace-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 32
+    },
+    "zh-workspace-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 32
+    },
+    "zh-workspace-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 32
+    },
+    "zh-workspace-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 32
+    },
+    "zh-workspace-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 32
+    },
+    "zh-workspace-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 32
+    },
+    "zh-config-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 19
+    },
+    "zh-config-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 19
+    },
+    "zh-config-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 19
+    },
+    "zh-config-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 19
+    },
+    "zh-config-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 19
+    },
+    "zh-config-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 19
+    },
+    "zh-healthcheck-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 44
+    },
+    "zh-healthcheck-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 44
+    },
+    "zh-healthcheck-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 44
+    },
+    "zh-healthcheck-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 44
+    },
+    "zh-healthcheck-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 44
+    },
+    "zh-healthcheck-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 44
+    },
+    "zh-budget-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-budget-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-budget-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-budget-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-budget-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-budget-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 17
+    },
+    "zh-storage-1280x800-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 31
+    },
+    "zh-storage-1280x800-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 31
+    },
+    "zh-storage-1440x900-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 31
+    },
+    "zh-storage-1440x900-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 31
+    },
+    "zh-storage-1920x1080-light": {
+      "background": "rgb(247, 248, 250)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 31
+    },
+    "zh-storage-1920x1080-dark": {
+      "background": "rgb(21, 21, 23)",
+      "overflow": 0,
+      "focused": true,
+      "text": "返回首页",
+      "visible": true,
+      "icons": 31
+    }
+  },
+  "pages": {
+    "en-agenda": "My agendaToday’s events, todos and local drafts",
+    "en-reminders": "CalendarToday · calendars and native reminders",
+    "en-work": "TodosPlatform tasks and deadlines",
+    "en-brief": "Morning briefDrafts and existing plans",
+    "en-planning": "Daily plan & reviewPriorities, decisions and outcomes",
+    "en-digest": "Scheduled tasksTime + skill · digest presets",
+    "en-alerts": "RemindersCalendar reminders, follow-ups and history",
+    "en-skills": "Skill managementCapabilities, versions and manual runs",
+    "en-activity": "Run historyExecution · delivery · work items",
+    "en-notes": "Local notesSaved in this workspace",
+    "en-qwennote": "QwenNote minutesRecorder transcripts · minutes · quick notes",
+    "en-review": "Handwriting reviewMeetings, handwritten notes and actions",
+    "en-wiki": "Feishu wikiWhere memos and pending docs land",
+    "en-memory": "Structured memoryPreferences · facts · project background",
+    "en-discussions": "Project discussionsMeetings, topics and commitments",
+    "en-applications": "App connectionsConnect or repair",
+    "en-preferences": "Preferences & notificationsPersonal settings, delivery and privacy",
+    "en-workspace": "Workspace & configBind · switch · effective config · health",
+    "en-config": "ConfigurationIdentity, resources & preferences",
+    "en-healthcheck": "Full-app health checkOne-click full check & verdict",
+    "en-budget": "Models & budgetActual models · durable usage · limits",
+    "en-storage": "Ledger & backupThe single source of business truth",
+    "zh-agenda": "我的安排今天的日程、待办与本地草稿",
+    "zh-reminders": "日程今日安排 · 多日历与原生提醒",
+    "zh-work": "待办原平台业务工作与截止",
+    "zh-brief": "工作晨报草稿和已有计划",
+    "zh-planning": "今日计划与复盘重点、采纳与成果",
+    "zh-digest": "定时任务时间 + Skill · 晨报与复盘预设",
+    "zh-alerts": "提醒日历提醒、条件跟进与历史",
+    "zh-skills": "Skill 管理能力、版本与手工运行",
+    "zh-activity": "运行记录执行 · 投递 · 助理交办",
+    "zh-notes": "本地笔记保存在当前工作区",
+    "zh-qwennote": "QwenNote 听记录音卡转写 · 纪要 · 速记",
+    "zh-review": "手写审核会议资料、手写原稿与候选行动",
+    "zh-wiki": "飞书知识库备忘/待审文档落库节点",
+    "zh-memory": "结构化记忆偏好 · 事实 · 项目背景",
+    "zh-discussions": "项目讨论安排、议题与承诺",
+    "zh-applications": "应用连接按需连接和修复",
+    "zh-preferences": "偏好与通知个人偏好、通知和隐私",
+    "zh-workspace": "工作区与配置绑定 · 切换 · 生效配置 · 健康预算",
+    "zh-config": "参数配置身份、资源与运行偏好",
+    "zh-healthcheck": "全应用健康检查一键全量检查与总体结论",
+    "zh-budget": "模型与预算实际模型 · 持久用量 · 限额",
+    "zh-storage": "账本与备份业务状态唯一权威"
+  },
+  "checks": {
+    "en": {
+      "groups": [
+        9,
+        6,
+        7
+      ],
+      "uniquePages": 22,
+      "draftPreserved": true,
+      "modelRequests": 0,
+      "allow": {
+        "requests": 4,
+        "executions": 1,
+        "approvals": 0,
+        "receipt": "Tool executed"
+      },
+      "reject": {
+        "requests": 4,
+        "executions": 0,
+        "approvals": 1,
+        "receipt": "Declined, not executed"
+      },
+      "journey": {
+        "items": 6,
+        "brief": "08:00",
+        "secondMeeting": "16:30",
+        "manualRedo": true,
+        "manualEditInHistory": true,
+        "chatUndidManualEdit": true,
+        "invalidChoicePreserved": true,
+        "localDrafts": 7,
+        "externalWrites": 0,
+        "rounds": [
+          {
+            "step": "prepare",
+            "replyMs": 211,
+            "requests": 4,
+            "requirements": 1
+          },
+          {
+            "step": "sync",
+            "replyMs": 210,
+            "requests": 4,
+            "requirements": 1
+          },
+          {
+            "step": "pause",
+            "replyMs": 205,
+            "requests": 4,
+            "requirements": 1
+          },
+          {
+            "step": "postpone",
+            "replyMs": 205,
+            "requests": 4,
+            "requirements": 1
+          },
+          {
+            "step": "invalid",
+            "replyMs": 207,
+            "requests": 4,
+            "requirements": 1
+          },
+          {
+            "step": "second",
+            "replyMs": 208,
+            "requests": 4,
+            "requirements": 1
+          },
+          {
+            "step": "undo",
+            "replyMs": 205,
+            "requests": 4,
+            "requirements": 1
+          },
+          {
+            "step": "undo-manual-edit",
+            "replyMs": 207,
+            "requests": 4,
+            "requirements": 1
+          },
+          {
+            "step": "another",
+            "replyMs": 206,
+            "requests": 4,
+            "requirements": 1
+          },
+          {
+            "step": "bothTodos",
+            "replyMs": 205,
+            "requests": 4,
+            "requirements": 1
+          },
+          {
+            "step": "secondTodo",
+            "replyMs": 209,
+            "requests": 4,
+            "requirements": 1
+          }
+        ]
+      }
+    },
+    "zh": {
+      "groups": [
+        9,
+        6,
+        7
+      ],
+      "uniquePages": 22,
+      "draftPreserved": true,
+      "modelRequests": 0,
+      "allow": {
+        "requests": 4,
+        "executions": 1,
+        "approvals": 0,
+        "receipt": "工具已执行"
+      },
+      "reject": {
+        "requests": 4,
+        "executions": 0,
+        "approvals": 1,
+        "receipt": "本人拒绝，未执行"
+      },
+      "journey": {
+        "items": 6,
+        "brief": "08:00",
+        "secondMeeting": "16:30",
+        "manualRedo": true,
+        "manualEditInHistory": true,
+        "chatUndidManualEdit": true,
+        "invalidChoicePreserved": true,
+        "localDrafts": 7,
+        "externalWrites": 0,
+        "rounds": [
+          {
+            "step": "prepare",
+            "replyMs": 223,
+            "requests": 4,
+            "requirements": 1
+          },
+          {
+            "step": "sync",
+            "replyMs": 408,
+            "requests": 4,
+            "requirements": 1
+          },
+          {
+            "step": "pause",
+            "replyMs": 206,
+            "requests": 4,
+            "requirements": 1
+          },
+          {
+            "step": "postpone",
+            "replyMs": 204,
+            "requests": 4,
+            "requirements": 1
+          },
+          {
+            "step": "invalid",
+            "replyMs": 208,
+            "requests": 4,
+            "requirements": 1
+          },
+          {
+            "step": "second",
+            "replyMs": 405,
+            "requests": 4,
+            "requirements": 1
+          },
+          {
+            "step": "undo",
+            "replyMs": 206,
+            "requests": 4,
+            "requirements": 1
+          },
+          {
+            "step": "undo-manual-edit",
+            "replyMs": 205,
+            "requests": 4,
+            "requirements": 1
+          },
+          {
+            "step": "another",
+            "replyMs": 206,
+            "requests": 4,
+            "requirements": 1
+          },
+          {
+            "step": "bothTodos",
+            "replyMs": 205,
+            "requests": 4,
+            "requirements": 1
+          },
+          {
+            "step": "secondTodo",
+            "replyMs": 206,
+            "requests": 4,
+            "requirements": 1
+          }
+        ]
+      }
+    }
+  },
+  "browser": "Chrome/158.0.8127.108",
+  "errors": [],
+  "passed": true
+}

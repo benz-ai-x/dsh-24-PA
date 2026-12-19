@@ -45,7 +45,8 @@ describeStorage(`全局运行档案 (%s)`, backend => {
     await db.query("insert into pa24.task_plan_delivery (outbox_id, notice_id, run_id, component, override_quiet) values ($1,'notice','r2','audio',false)", [out.row.id]);
     await db.query("update pa24.skill_run set delivery_status = 'partial' where id = 'r2'");
     const context = () => ({ binding: 'binding', timeZone: 'Asia/Shanghai', repos });
-    history = new RunHistory({ context, skills: {}, isMorningTestDelivery, secretValues: () => ['secret-credentials-123'] });
+    history = new RunHistory({ context, skills: {}, isMorningTestDelivery, secretValues: () => ['secret-credentials-123'],
+      base: async () => ({ workspaceBinding: 'binding', workspace: { path: '/private/workspace' }, weixin: null }) });
   });
   const list = extra => history.list({ workspaceBinding: 'binding', ...extra });
   it('任务中心能只用历史查询服务筛选应用，不依赖运行时或写入能力', async () => {
@@ -57,6 +58,23 @@ describeStorage(`全局运行档案 (%s)`, backend => {
     await expect(query({ ...input, workspaceBinding: 'stale' })).rejects.toThrow(/工作区/);
     expect(Object.keys(queries)).not.toContain('plan.change');
     expect(Object.keys(queries)).not.toContain('plans.preview');
+  });
+  it('概览和交办列表由读取服务按原形状返回，旧绑定拒绝且未绑定为空', async () => {
+    const overview = await history.overview({ workspaceBinding: 'binding' });
+    expect(overview).toMatchObject({ workspaceBinding: 'binding', workspace: { path: '/private/workspace' }, weixin: null,
+      configMeta: { fields: expect.any(Object) } });
+    expect(overview.work).toHaveLength(32);
+    expect(overview.outbox).toHaveLength(1);
+    const workList = await history.workList({ workspaceBinding: 'binding' });
+    expect(workList.items).toHaveLength(32);
+    expect(workList).not.toHaveProperty('outbox');
+    await expect(history.overview({ workspaceBinding: 'stale' })).rejects.toThrow(/工作区/);
+    await expect(history.workList({ workspaceBinding: 'stale' })).rejects.toThrow(/工作区/);
+    const unbound = new RunHistory({ context: () => null, skills: {}, base: async () => ({ workspace: null }) });
+    expect(await unbound.overview({})).toMatchObject({ workspace: null, work: [], outbox: [] });
+    expect(await unbound.workList({})).toEqual({ items: [] });
+    await expect(unbound.overview({ workspaceBinding: 'stale' })).rejects.toThrow(/工作区/);
+    await expect(unbound.workList({ workspaceBinding: 'stale' })).rejects.toThrow(/工作区/);
   });
   it('默认七天按全部数据准确计数分页，旧未解决失败跨日期保留，搜索转义通配符', async () => {
     const first = await list({}), second = await list({ offset: 20 });
