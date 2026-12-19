@@ -34,7 +34,7 @@
 | 快照、列表、详情、历史、重放、导出与权限 | `run-history`、`home-panel`、`panel-rpc`、`weixin` 等相关单测和真实宿主场景。 |
 | 工作区切换、改绑、来源失效、原会话与缺失字段 | 既有可见范围和恢复场景，补充旧绑定拒绝与未绑定空结果。 |
 | 普通读取零主动探测、零新增业务写入 | 读取接口调用核对、桌面相关 e2e。 |
-| 桌面 T20 与深链 | `desktop-walkthrough-ui.mjs` 全量：中英文 22 页、1280×800／1440×900／1920×1080、明暗主题、键盘焦点、空／加载／错误和切区迟到响应。 |
+| 桌面 T20 与深链 | `desktop-walkthrough-ui.mjs` 全量：中英文 22 页、三档电脑尺寸、明暗主题、键盘焦点和既有深链。空／加载／错误与切区迟到响应由 `home-panel` 定向场景核对；非空受限快照与交办列表由真实 Loader 场景核对。 |
 | 完整回归与双轴审查 | 完整 SQLite 单测和全量回归，固定基线及最终头进行 Standards／Spec 审查。 |
 
 外部模型与平台使用受控替身，真实平台效果单独列证据边界。
@@ -46,4 +46,12 @@
 - `TaskReads` 已声明新接口，`panel-inventory` 的实际 RPC 目标已更新，其他 55 个端点与 42 个动作保持原协议。
 - 严格 TypeScript 构建通过。定向十文件共 303 项通过、19 项按条件跳过；`panel-rpc` 注册惰性分派及两个端点清单文件复验通过。
 - Runtime 直接仓内依赖维持 101；全部 281 个生产 JavaScript 模块静态循环为 0。
-- 生产 TypeScript 与 client.js 总行数 64,323 → 64,322，净减 1 行，仅作观察。
+- 生产 TypeScript 与 client.js 总行数 64,323 → 64,326，净增 3 行，仅作观察。
+
+## 审查发现与补充验证
+
+- `overview` 与 `workList` 在 `context` 为空时也核对请求绑定；只有未提供绑定值的空状态才返回空结果，旧绑定明确拒绝。
+- closed 快照统一由 `RunHistory.overview` 返回；工作区操作后的概览读取共用一个函数，保留 `inspectWorkspace` 执行租约，并移除面板不再使用的类型能力。
+- `run-history`、`panel-rpc`、`panel-inventory`、`home-panel`、`accepted-plan-history` 五文件共 174 项通过、19 项按条件跳过，覆盖空／加载／错误、切区迟到响应、重放、导出和旧绑定拒绝。
+- T20 证明范围限定为 44 页、288 张视口截图及键盘焦点；异常与非空受限投影使用上述定向单测和真实 Loader 证据，不再归因于该脚本本身。
+- `superagent-plan-evidence.e2e.mjs` 两项通过：真实 Loader 对照非空 `snapshot` 与 `work.list` 的受限投影，撤权后拒绝读取，历史重放不重复，未授权原文与收件信息不返回。

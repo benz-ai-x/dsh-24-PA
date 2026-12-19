@@ -73,6 +73,8 @@ describeStorage(`全局运行档案 (%s)`, backend => {
     const unbound = new RunHistory({ context: () => null, skills: {}, base: async () => ({ workspace: null }) });
     expect(await unbound.overview({})).toMatchObject({ workspace: null, work: [], outbox: [] });
     expect(await unbound.workList({})).toEqual({ items: [] });
+    await expect(unbound.overview({ workspaceBinding: 'stale' })).rejects.toThrow(/工作区/);
+    await expect(unbound.workList({ workspaceBinding: 'stale' })).rejects.toThrow(/工作区/);
   });
   it('默认七天按全部数据准确计数分页，旧未解决失败跨日期保留，搜索转义通配符', async () => {
     const first = await list({}), second = await list({ offset: 20 });

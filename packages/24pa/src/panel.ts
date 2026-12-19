@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DshContext } from './host.js';
 import type { PaRuntime } from './runtime.js';
 import { TASK_ENDPOINTS, taskPreflightHandlers, taskReadHandlers, type TaskPreflights, type TaskReads } from './task-center.js';
-import { ConfigError, CONFIG_FIELDS } from './config.js';
+import { ConfigError } from './config.js';
 import { FakeFeishuTransport } from './feishu.js';
 import type { InboundEvent } from './feishu.js';
 
@@ -131,8 +131,8 @@ export type PanelServices = Pick<PaRuntime,
   | 'taskPlans' | 'weixinEntry' | 'workControls' | 'workerRuns' | 'workspacePreferences' | 'workspaceSkills'>;
 
 type PanelRuntime = Pick<PaRuntime,
-  | 'bind' | 'closed' | 'config' | 'desktopSessionId' | 'getTransport' | 'inspectWorkspace' | 'openLocalSession'
-  | 'snapshot' | 'startWorkspace' | 'weixin' | 'workspace'
+  | 'bind' | 'closed' | 'config' | 'getTransport' | 'inspectWorkspace' | 'openLocalSession'
+  | 'snapshot' | 'startWorkspace'
   | 'changeMaterial' | 'dispatchReviewReminders' | 'listRoles' | 'materialSnapshot' | 'memorySnapshot'
   | 'minutesSnapshot' | 'ontologyDesktop' | 'pollPendingNotes' | 'registerRole' | 'reviewQueue'
   | 'ttsProbe' | 'ttsTestSend'>;
@@ -246,7 +246,7 @@ export function registerPanel(ctx: DshContext, runtime: PanelRuntime, services: 
         try {
           const body = (await request.json()) as { endpoint?: string; payload?: PanelAction };
           const endpoint = body.endpoint ?? '', payload = body.payload ?? {};
-          if (endpoint === E.snapshot && runtime.closed) return respond({ ok: true, value: { ...runtime.snapshot(), work: [], outbox: [], configMeta: { fields: CONFIG_FIELDS } } });
+          if (endpoint === E.snapshot && runtime.closed) return respond({ ok: true, value: await services.runHistory.overview({}) });
           if (!Object.hasOwn(routes, endpoint)) throw new Error('未知管理接口。');
           const entry = routes[endpoint as EndpointName];
           const run = () => entry.handle(payload, request);
@@ -268,6 +268,10 @@ export function registerPanel(ctx: DshContext, runtime: PanelRuntime, services: 
 function str(value: unknown): string | undefined {
   const text = typeof value === 'string' ? value.trim() : '';
   return text || undefined;
+}
+
+function overview(runtime: PanelRuntime, services: PanelServices) {
+  return runtime.inspectWorkspace(() => services.runHistory.overview({}));
 }
 
 /**
@@ -306,24 +310,24 @@ const ACTION_HANDLERS: Readonly<Record<ActionName, PanelActionHandler>> = {
     const path = String(payload.path ?? '');
     const expected = payload.workspaceBinding;
     if (expected !== null && typeof expected !== 'string') throw new Error('工作区绑定标识无效，请刷新页面后重新选择。');
-    return runtime.bind(path, true, expected).then(() => runtime.inspectWorkspace(() => services.runHistory.overview({})));
+    return runtime.bind(path, true, expected).then(() => overview(runtime, services));
   },
   [PANEL_RPC.actions.workspaceStart]: async (runtime, payload, services) => {
     if (Object.hasOwn(payload, 'path')) throw new Error('快速开始的目录由宿主创建，请勿指定路径。');
     await runtime.startWorkspace(payload.setupToken);
-    return runtime.inspectWorkspace(() => services.runHistory.overview({}));
+    return overview(runtime, services);
   },
-  [PANEL_RPC.actions.workspaceReload]: (runtime, _payload, services) => services.workspacePreferences.reload().then(() => runtime.inspectWorkspace(() => services.runHistory.overview({}))),
+  [PANEL_RPC.actions.workspaceReload]: (runtime, _payload, services) => services.workspacePreferences.reload().then(() => overview(runtime, services)),
   [PANEL_RPC.actions.workspaceConfigUpdate]: (runtime, payload, services) => {
     const config = payload.config as Record<string, unknown> | undefined;
     if (!config || typeof config !== 'object' || Array.isArray(config)) throw new ConfigError('缺少配置补丁。');
-    return services.workspacePreferences.update(config, requiredBinding(payload), str(payload.expectedSourcesHash), str(payload.expectedConfigHash), str(payload.expectedImpactVersion)).then(() => runtime.inspectWorkspace(() => services.runHistory.overview({})));
+    return services.workspacePreferences.update(config, requiredBinding(payload), str(payload.expectedSourcesHash), str(payload.expectedConfigHash), str(payload.expectedImpactVersion)).then(() => overview(runtime, services));
   },
   // F36: 密钥值进工作区密钥库（.24pa/secrets.json，0600），与 AGENTS.md 解耦。
   [PANEL_RPC.actions.workspaceSecretUpdate]: (runtime, payload, services) => {
     const values = payload.values as Record<string, unknown> | undefined;
     if (!values || typeof values !== 'object' || Array.isArray(values)) throw new ConfigError('缺少密钥补丁。');
-    return services.workspacePreferences.updateSecrets(values, requiredBinding(payload), str(payload.expectedImpactVersion)).then(() => runtime.inspectWorkspace(() => services.runHistory.overview({})));
+    return services.workspacePreferences.updateSecrets(values, requiredBinding(payload), str(payload.expectedImpactVersion)).then(() => overview(runtime, services));
   },
   [PANEL_RPC.actions.connectionCheck]: (_runtime, _payload, services) => services.connectionDiagnostics.verifyFeishu(),
   [PANEL_RPC.actions.connectionWecomCheck]: (_runtime, _payload, services) => services.connectionDiagnostics.verifyWecom(),
