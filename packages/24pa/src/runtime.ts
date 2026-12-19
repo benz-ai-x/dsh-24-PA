@@ -874,7 +874,15 @@ export class PaRuntime {
       // #315: a stand-in row goes to the configured Feishu owner, the recipient `ownerNotification` uses;
       // the row's own pre-send check resolves the live identity.
       fallbackTarget: async () => this.config?.ownerOpenId ?? null });
-    this.runHistory = new RunHistory({ context: planContext, skills: this.skillRuns, receipts: this.operationReceipts, isMorningTestDelivery, readBoundary: async () => {
+    this.runHistory = new RunHistory({ context: planContext, skills: this.skillRuns, receipts: this.operationReceipts, isMorningTestDelivery,
+      base: async () => {
+        const base = this.snapshot();
+        return { ...base,
+          workspace: base.workspace && typeof base.workspace === 'object'
+            ? { ...base.workspace, localSessionId: await this.desktopSessionId() } : null,
+          weixin: this.repos && this.workspace ? await this.weixin.snapshot() : null };
+      },
+      readBoundary: async () => {
         const [visible, hiddenMaterials] = await Promise.all([this.workspaceSources.registry.visible(),
           this.dbRef.kind === 'sqlite' ? this.repos?.notes.hiddenMaterials(source => this.mayReadMaterial(source)) : undefined]);
         return { visible, hiddenMaterials };

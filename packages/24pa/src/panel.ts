@@ -132,7 +132,7 @@ export type PanelServices = Pick<PaRuntime,
 
 type PanelRuntime = Pick<PaRuntime,
   | 'bind' | 'closed' | 'config' | 'desktopSessionId' | 'getTransport' | 'inspectWorkspace' | 'openLocalSession'
-  | 'repos' | 'snapshot' | 'startWorkspace' | 'weixin' | 'workspace'
+  | 'snapshot' | 'startWorkspace' | 'weixin' | 'workspace'
   | 'changeMaterial' | 'dispatchReviewReminders' | 'listRoles' | 'materialSnapshot' | 'memorySnapshot'
   | 'minutesSnapshot' | 'ontologyDesktop' | 'pollPendingNotes' | 'registerRole' | 'reviewQueue'
   | 'ttsProbe' | 'ttsTestSend'>;
@@ -153,13 +153,13 @@ type PanelReads = TaskReads & Pick<PanelServices, 'installationStatus' | 'source
   reminders: Pick<NonNullable<PaRuntime['reminders']>, 'list'> | null;
 };
 
-function queries(read: PanelReads, runtime: LocalReads, readSnapshot: EndpointHandler, meetings: EndpointHandler, weixin: EndpointHandler) {
+function queries(read: PanelReads, runtime: LocalReads, meetings: EndpointHandler, weixin: EndpointHandler) {
   return {
     ...taskReadHandlers({
       workspaceSkills: read.workspaceSkills, skillRuns: read.skillRuns, taskPlans: read.taskPlans,
       runHistory: read.runHistory, workerRuns: read.workerRuns,
     }),
-    [E.snapshot]: readSnapshot,
+    [E.snapshot]: (payload: PanelAction) => read.runHistory.overview(payload),
     [E.weixin]: weixin,
     [E.projectMeetings]: meetings,
     [E.installation]: (payload: PanelAction) => read.installationStatus.read(payload.workspaceBinding),
@@ -218,7 +218,7 @@ function preflights(check: PanelPreflights, runtime: Pick<PanelRuntime, 'config'
 // lease for desktop and setup is kept so the workspace can still transition.
 function routeTable(runtime: PanelRuntime, services: PanelServices) {
   return {
-    ...endpoints(queries(services, runtime, () => snapshot(runtime, services.runHistory),
+    ...endpoints(queries(services, runtime,
       payload => services.ownerWorkspace.meeting({ action: 'list', workspaceBinding: payload.workspaceBinding }),
       payload => services.weixinEntry.panel(payload)), 'query'),
     ...endpoints(preflights(services, runtime), 'preflight'),
@@ -270,29 +270,6 @@ function str(value: unknown): string | undefined {
   return text || undefined;
 }
 
-// Keep presentation labels out of authorization snapshots and confirmation hashes.
-async function snapshot(runtime: PanelRuntime, history: Pick<PanelServices['runHistory'], 'projectPanel'>): Promise<Record<string, unknown>> {
-  return runtime.inspectWorkspace(async () => {
-    const base = runtime.snapshot();
-    const repos = runtime.repos;
-    const work = repos ? await repos.workItems.list(undefined, 50) : [];
-    const outbox = repos ? await repos.outbox.recent(20) : [];
-    const projection = repos ? await history.projectPanel(repos, work, outbox) : null;
-    return {
-      ...base,
-      workspace: base.workspace && typeof base.workspace === 'object'
-        ? { ...base.workspace, localSessionId: await runtime.desktopSessionId() } : null,
-      work: projection?.items ?? [],
-      outbox: projection?.deliveries ?? [],
-      weixin: repos && runtime.workspace ? await runtime.weixin.snapshot() : null,
-      // arch-4: the config field descriptors ride the snapshot so the form and
-      // the voice list have one source (config.ts) — client.js carries no copy.
-      configMeta: { fields: CONFIG_FIELDS },
-    };
-  });
-}
-
-
 /**
  * Action registry (round-3 arch-2): one entry per panel action — validation
  * and dispatch live together here, and a new action is one table row instead
@@ -329,24 +306,24 @@ const ACTION_HANDLERS: Readonly<Record<ActionName, PanelActionHandler>> = {
     const path = String(payload.path ?? '');
     const expected = payload.workspaceBinding;
     if (expected !== null && typeof expected !== 'string') throw new Error('工作区绑定标识无效，请刷新页面后重新选择。');
-    return runtime.bind(path, true, expected).then(() => snapshot(runtime, services.runHistory));
+    return runtime.bind(path, true, expected).then(() => runtime.inspectWorkspace(() => services.runHistory.overview({})));
   },
   [PANEL_RPC.actions.workspaceStart]: async (runtime, payload, services) => {
     if (Object.hasOwn(payload, 'path')) throw new Error('快速开始的目录由宿主创建，请勿指定路径。');
     await runtime.startWorkspace(payload.setupToken);
-    return snapshot(runtime, services.runHistory);
+    return runtime.inspectWorkspace(() => services.runHistory.overview({}));
   },
-  [PANEL_RPC.actions.workspaceReload]: (runtime, _payload, services) => services.workspacePreferences.reload().then(() => snapshot(runtime, services.runHistory)),
+  [PANEL_RPC.actions.workspaceReload]: (runtime, _payload, services) => services.workspacePreferences.reload().then(() => runtime.inspectWorkspace(() => services.runHistory.overview({}))),
   [PANEL_RPC.actions.workspaceConfigUpdate]: (runtime, payload, services) => {
     const config = payload.config as Record<string, unknown> | undefined;
     if (!config || typeof config !== 'object' || Array.isArray(config)) throw new ConfigError('缺少配置补丁。');
-    return services.workspacePreferences.update(config, requiredBinding(payload), str(payload.expectedSourcesHash), str(payload.expectedConfigHash), str(payload.expectedImpactVersion)).then(() => snapshot(runtime, services.runHistory));
+    return services.workspacePreferences.update(config, requiredBinding(payload), str(payload.expectedSourcesHash), str(payload.expectedConfigHash), str(payload.expectedImpactVersion)).then(() => runtime.inspectWorkspace(() => services.runHistory.overview({})));
   },
   // F36: 密钥值进工作区密钥库（.24pa/secrets.json，0600），与 AGENTS.md 解耦。
   [PANEL_RPC.actions.workspaceSecretUpdate]: (runtime, payload, services) => {
     const values = payload.values as Record<string, unknown> | undefined;
     if (!values || typeof values !== 'object' || Array.isArray(values)) throw new ConfigError('缺少密钥补丁。');
-    return services.workspacePreferences.updateSecrets(values, requiredBinding(payload), str(payload.expectedImpactVersion)).then(() => snapshot(runtime, services.runHistory));
+    return services.workspacePreferences.updateSecrets(values, requiredBinding(payload), str(payload.expectedImpactVersion)).then(() => runtime.inspectWorkspace(() => services.runHistory.overview({})));
   },
   [PANEL_RPC.actions.connectionCheck]: (_runtime, _payload, services) => services.connectionDiagnostics.verifyFeishu(),
   [PANEL_RPC.actions.connectionWecomCheck]: (_runtime, _payload, services) => services.connectionDiagnostics.verifyWecom(),
@@ -381,10 +358,7 @@ const ACTION_HANDLERS: Readonly<Record<ActionName, PanelActionHandler>> = {
   [PANEL_RPC.actions.workRecheck]: (_runtime, payload, services) => services.workControls.recheck(payload),
   [PANEL_RPC.actions.projectMeeting]: (_runtime, payload, services) => services.ownerWorkspace.meeting(payload),
   [PANEL_RPC.actions.workChange]: (_runtime, payload, services) => services.workControls.change(payload),
-  [PANEL_RPC.actions.workList]: (runtime, _payload, services) => runtime.inspectWorkspace(async () => {
-    const repos = runtime.repos;
-    return { items: repos ? (await services.runHistory.projectPanel(repos, await repos.workItems.list(undefined, 100))).items : [] };
-  }),
+  [PANEL_RPC.actions.workList]: (runtime, payload, services) => runtime.inspectWorkspace(() => services.runHistory.workList(payload)),
   [PANEL_RPC.actions.testInject]: async (runtime, payload) => {
     const transport = runtime.getTransport();
     if (!transport || typeof (transport as FakeFeishuTransport).inject !== 'function') {
