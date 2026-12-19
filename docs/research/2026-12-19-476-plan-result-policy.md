@@ -46,7 +46,7 @@
 
 ## 实现与定向验证
 
-生产与测试内容对应提交 `7639faee3f5c807140ca8994f8f4f2a64268775a`。命令均在 `packages/24pa` 执行，宿主测试另设置 `DSH_BIN=/Users/pc2026/DSH-Space/deepseek-harness/apps/cli/lib/bin.js`、`PA24_E2E_STORE_DIR=/Users/pc2026/DSH-Space/dsh-24-PA/.pnpm-store`、`PA24_E2E_OFFICIAL_CONNECTORS=0.3.0-rc.1` 与 `npm_config_offline=true`。
+生产与测试内容对应提交 `139cd1a12ede897547137fb8df142e5aacda736e`。命令均在 `packages/24pa` 执行，宿主测试另设置 `DSH_BIN=/Users/pc2026/DSH-Space/deepseek-harness/apps/cli/lib/bin.js`、`PA24_E2E_STORE_DIR=/Users/pc2026/DSH-Space/dsh-24-PA/.pnpm-store`、`PA24_E2E_OFFICIAL_CONNECTORS=0.3.0-rc.1` 与 `npm_config_offline=true`。
 
 - `PlanResults.reconcile` 和 `TaskPlanEngine`／`openPlanContinuation` 两条路径均传入同一个 `planResultBusiness`。仓储不再生成通知正文、语音或微信拆段；`PlanResults` 负责旧处理通知失效判断。
 - `npm run build -- --noUnusedLocals --noUnusedParameters`：通过。
@@ -61,3 +61,11 @@
 - `TaskPlanEngine` 直接调用同一计划结果业务，`PlanTriggerRepo` 仅接收业务接口，编译后不新增通知业务实现。
 - Runtime 直接仓内依赖维持 101；全部 281 个生产 JavaScript 模块静态循环为 0。
 - 生产 TypeScript 与 client.js 总行数 64,238 → 64,317，净增 79 行，仅作观察。
+
+## 双轴初审与清偿
+
+- Standards 指出通知种类、抑制原因和附加正文形成数据分组。现以 `PlanNoticeDecision` 整体传递，不再拆成位置参数。
+- 单元测试新增精确断言：`plan-result-<fingerprint>` 通知编号、`:text` / `:audio` Outbox 键、`Skill 版本` 与运行编号正文，以及语音正文。
+- 回滚注入改为包装 `withTransaction` 并在每个事务结束后恢复 mock，SQLite 与 PostgreSQL 共用同一故障路径。`npm run test:postgres -- tests/unit/plan-results.test.mjs --fileParallelism --minWorkers=1 --maxWorkers=1`：22 项全部通过。
+- 真实 DSH 场景以 SQLite 原生触发器在通知插入时注入失败，比较故障前后账本基线：结算、通知和 Outbox 均无新增，成功基准未推进；解除触发器并重启后，同一运行只新增一份通知和一次模型请求。`manticore-plan-delivery.e2e.mjs` 三个场景全部通过，定向宿主合计七文件 42 项通过。
+- 初审要求的完整 SQLite 回归与最终复审继续执行，最终头和结果另记。
