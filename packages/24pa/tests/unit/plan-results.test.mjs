@@ -8,6 +8,7 @@ import { makeSkillPackage, parseSkillMarkdown } from '../../lib/skill-package.js
 import { taskPlanDraft } from '../../lib/task-plan.js';
 import { PlanResults, planResultBusiness } from '../../lib/plan-results.js';
 import { OutboxDelivery } from '../../lib/outbox-delivery.js';
+import { jsonFingerprint } from '../../lib/util.js';
 import { startPgCluster } from '../helpers/pg.mjs';
 
 describeStorage(`计划结果与投递 (%s)`, backend => {
@@ -53,17 +54,26 @@ describeStorage(`计划结果与投递 (%s)`, backend => {
     await Promise.all([results.reconcile(), results.reconcile()]);
     expect((await repos.skillRuns.get(run.id)).result).toBe('结果正文');
     const [notice] = await notices(run); expect(notice.deliveryStatus).toBe('pending');
+    const expectedId = `plan-result-${jsonFingerprint([run.id, 'result', null])}`;
+    expect(notice.id).toBe(expectedId);
     expect(notice.deliveries.map(row => row.component).sort()).toEqual(['audio', 'text']);
+    expect(notice.deliveries.map(row => row.outbox.dedup_key).sort()).toEqual([`${expectedId}:audio`, `${expectedId}:text`].sort());
     expect(notice.deliveries.every(row => row.outbox.target === 'owner-a')).toBe(true);
+    expect(notice.deliveries.find(row => row.component === 'text').outbox.content.text)
+      .toBe(`24私助 · 日报\n执行结果\n结果正文\n\nSkill 版本：${run.version_id}\n运行：${run.id}`);
+    expect(notice.deliveries.find(row => row.component === 'audio').outbox.content.text).toBe('结果正文');
     expect((await repos.taskPlans.get(plan.id)).last_success_hash).toBeTruthy();
     expect((await db.query('select * from pa24.task_plan_run_outcome')).rows).toHaveLength(1);
   });
   it('通知写入失败时结算与通知整体回滚，恢复后沿原运行结算一次', async () => {
     const run = await finish('failed');
-    const query = db.query.bind(db), injected = vi.spyOn(db, 'query').mockImplementation(async (sql, params) => {
-      if (String(sql).includes('insert into pa24.task_plan_notice')) throw new Error('NOTICE_WRITE_FAILED');
-      return query(sql, params);
-    });
+    const transact = db.withTransaction.bind(db), injected = vi.spyOn(db, 'withTransaction').mockImplementation(async work => transact(async tx => {
+      const query = tx.query.bind(tx), injectedQuery = vi.spyOn(tx, 'query').mockImplementation(async (sql, params) => {
+        if (String(sql).includes('insert into pa24.task_plan_notice')) throw new Error('NOTICE_WRITE_FAILED');
+        return query(sql, params);
+      });
+      try { return await work(tx); } finally { injectedQuery.mockRestore(); }
+    }));
     await expect(results.reconcile()).rejects.toThrow('NOTICE_WRITE_FAILED');
     expect((await db.query('select * from pa24.task_plan_run_outcome')).rows).toHaveLength(0);
     expect((await repos.taskPlans.get(plan.id)).failure_count).toBe(0);

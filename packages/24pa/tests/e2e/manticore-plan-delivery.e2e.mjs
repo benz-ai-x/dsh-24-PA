@@ -9,8 +9,11 @@ import { bootHost } from '../helpers/host.mjs';
 import { startMockLlm } from '../helpers/mock-llm.mjs';
 import { startPgCluster } from '../helpers/pg.mjs';
 import { DEFAULT_CONFIG } from '../../lib/config.js';
+import { createRequire } from 'node:module';
+const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite');
 
 let root, workspace, host, llm, cluster, binding, env, skillId;
+const sqliteIt = process.env.PA24_E2E_STORAGE === 'postgres' ? it.skip : it;
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), 'pa24-plan-delivery-')); workspace = join(root, 'workspace'); await mkdir(workspace);
   const storage = process.env.PA24_E2E_STORAGE === 'postgres' ? 'postgres' : 'sqlite';
@@ -79,5 +82,44 @@ it('文本送达而语音失败显示部分成功，公开补投入口不新增 
   expect(second.deliveries[0].deliveries.find(item => item.component === 'text').outbox.message_id).toBe(text.outbox.message_id);
   expect(second.deliveries[0].deliveries.find(item => item.component === 'audio').changes).toHaveLength(1);
   expect(llm.requests).toHaveLength(requestCount);
+  expect((await host.api('plans.inspect', { id: row.id, workspaceBinding: binding })).triggers.total).toBe(1);
+}, 120000);
+
+sqliteIt('真实宿主通知写入失败整体回滚，解除后沿原运行投递一次', async () => {
+  const row = await plan({ channel: 'feishu', overrideQuiet: true });
+  const preview = await host.api('plans.run-preview', { id: row.id, workspaceBinding: binding });
+  const database = join(workspace, 'data', 'pa24.db');
+  const trigger = `create trigger notice_write_fault before insert on pa24_task_plan_notice begin select raise(abort, 'NOTICE_WRITE_FAILED'); end`;
+  const baselineDb = new DatabaseSync(database);
+  const baseline = {
+    outcome: baselineDb.prepare('select count(*) as count from pa24_task_plan_run_outcome').get().count,
+    notice: baselineDb.prepare('select count(*) as count from pa24_task_plan_notice').get().count,
+    outbox: baselineDb.prepare('select count(*) as count from pa24_outbox').get().count,
+  };
+  baselineDb.close();
+  const injected = new DatabaseSync(database); injected.exec(trigger); injected.close();
+  const requestsBefore = llm.requests.length;
+  const one = (await action('plan.change', { op: 'run', id: row.id, confirm: true, fingerprint: preview.fingerprint })).run;
+  await until(() => detail(one.id), value => value.run.status === 'completed');
+  await new Promise(resolve => setTimeout(resolve, 1000));
+  const oldRoot = host.root; await host.stop({ keepRoot: true });
+  const failed = new DatabaseSync(database);
+  expect(failed.prepare('select count(*) as count from pa24_task_plan_run_outcome').get().count).toBe(baseline.outcome);
+  expect(failed.prepare('select count(*) as count from pa24_task_plan_notice').get().count).toBe(baseline.notice);
+  expect(failed.prepare('select count(*) as count from pa24_outbox').get().count).toBe(baseline.outbox);
+  expect(failed.prepare('select last_success_hash from pa24_digest_plan where id = ?').get(row.id).last_success_hash).toBeNull();
+  failed.exec('drop trigger notice_write_fault'); failed.close();
+  host = await bootHost({ env, root: oldRoot }); await ready();
+  const sent = await until(() => detail(one.id), value => value.run.delivery_status === 'sent');
+  expect(sent.run.id).toBe(one.id);
+  expect(sent.deliveries).toHaveLength(1);
+  expect(sent.deliveries[0].deliveries).toHaveLength(1);
+  expect(sent.deliveries[0].deliveries[0].outbox.status).toBe('sent');
+  const settled = new DatabaseSync(database);
+  expect(settled.prepare('select count(*) as count from pa24_task_plan_run_outcome').get().count).toBe(baseline.outcome + 1);
+  expect(settled.prepare('select count(*) as count from pa24_task_plan_notice').get().count).toBe(baseline.notice + 1);
+  expect(settled.prepare('select count(*) as count from pa24_outbox').get().count).toBe(baseline.outbox + 1);
+  settled.close();
+  expect(llm.requests).toHaveLength(requestsBefore + 1);
   expect((await host.api('plans.inspect', { id: row.id, workspaceBinding: binding })).triggers.total).toBe(1);
 }, 120000);

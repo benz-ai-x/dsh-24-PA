@@ -1,5 +1,5 @@
 import type { Repos, OutboxRow } from './repo.js';
-import type { PlanNoticeIntent, PlanResultBusiness, PlanSettlement } from './repo/plan-result.js';
+import type { PlanNoticeDecision, PlanNoticeIntent, PlanResultBusiness, PlanSettlement } from './repo/plan-result.js';
 import type { SkillRunRow } from './repo/skill-run.js';
 import type { TaskPlanRow } from './repo/task-plan.js';
 import type { TaskPlanAccess } from './task-plan-access.js';
@@ -42,7 +42,8 @@ function settle(run: SkillRunRow, plan: TaskPlanRow): PlanSettlement {
   return { outcome, notice: { kind: 'stopped', suppressed: '主人已停止运行，不计入连续失败。' } };
 }
 
-function notice(run: SkillRunRow, kind: PlanNoticeIntent['kind'], suppressed?: string, extra?: string): PlanNoticeIntent {
+function notice(run: SkillRunRow, decision: PlanNoticeDecision): PlanNoticeIntent {
+  const { kind, suppressed, extra } = decision;
   const plan = run.snapshot.plan!, id = noticeId(run, kind), configuration = plan.configuration;
   const destination = plan.authorization.delivery;
   const status = !destination || configuration.delivery.channel === 'none' ? 'not_requested' : suppressed ? 'suppressed' : 'queued';

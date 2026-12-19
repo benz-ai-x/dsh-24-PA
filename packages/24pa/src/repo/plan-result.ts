@@ -23,12 +23,17 @@ export interface PlanDelivery {
 /** #315: where a stand-in row goes. Without a Feishu owner the WeChat row is left as it is and the reason is recorded. */
 export interface FallbackRequest { target: string | null }
 
+export interface PlanNoticeDecision {
+  kind: PlanNotice['kind'];
+  suppressed?: string;
+  extra?: string;
+}
 export interface PlanSettlement {
   outcome?: { status: SkillRunRow['status']; resultHash: string | null };
   successHash?: string | null;
   failureCount?: number;
   pauseReason?: string;
-  notice?: { kind: PlanNotice['kind']; suppressed?: string; extra?: string };
+  notice?: PlanNoticeDecision;
 }
 export interface PlanNoticeComponent {
   component: 'text' | 'audio';
@@ -51,7 +56,7 @@ export interface PlanNoticeIntent {
 }
 export interface PlanResultBusiness {
   settle(run: SkillRunRow, plan: TaskPlanRow): PlanSettlement;
-  notice(run: SkillRunRow, kind: PlanNotice['kind'], suppressed?: string, extra?: string): PlanNoticeIntent;
+  notice(run: SkillRunRow, decision: PlanNoticeDecision): PlanNoticeIntent;
   obsolete(notice: PlanNotice, run: SkillRunRow): boolean;
 }
 /** A WeChat row the platform did not take (the query form of `undelivered()` in plan-fallback.ts, which
@@ -185,7 +190,7 @@ export class PlanResultRepo {
   }
 
   private async notice(tx: PaQueryer, run: SkillRunRow, decision: NonNullable<PlanSettlement['notice']>, business: PlanResultBusiness): Promise<void> {
-    const plan = run.snapshot.plan!, intent = business.notice(run, decision.kind, decision.suppressed, decision.extra), destination = intent.destination;
+    const plan = run.snapshot.plan!, intent = business.notice(run, decision), destination = intent.destination;
     const added = await tx.query(`insert into pa24.task_plan_notice (id, run_id, plan_id, kind, status, reason, destination)
       values ($1,$2,$3,$4,$5,$6,$7) on conflict (id) do nothing returning id`,
     [intent.id, run.id, plan.id, intent.kind, intent.status, intent.reason, destination ? JSON.stringify(destination) : null]);
