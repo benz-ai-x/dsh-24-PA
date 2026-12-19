@@ -11,6 +11,7 @@ import { scheduleGeneration } from './digest-trigger.js';
 import { digestWindowKey } from './digest-period.js';
 import { scheduleReminders, remainingScheduleMessage, type NativeReminder } from './schedule-message.js';
 import { canceledInputIds } from './host-turn.js';
+import { planResultBusiness } from './plan-results.js';
 
 interface PlanEngineContext { binding: string; cwd: string; sessionId: string; repos: Repos<'planTriggers' | 'skillRuns' | 'taskPlans' | 'workPlanning'> }
 interface PlanEngineDeps {
@@ -47,7 +48,7 @@ export function openPlanContinuation(repos: Repos<'planTriggers' | 'skillRuns' |
       snapshot.generation = generation;
       if (strictReplay) snapshot.authorization.checkedAt = verifiedAt!;
       const result = await repos.planTriggers.admit({ plan, source: 'manual', generation, occurrence: requestId,
-        sessionId: admission.source_session_id, triggeredAt: new Date(), requestHash, admission });
+        sessionId: admission.source_session_id, triggeredAt: new Date(), requestHash, admission }, planResultBusiness);
       if (!result.run) throw new Error(result.trigger.reason ?? '计划接续未获准。');
       return { run: result.run, repeated: result.repeated };
     },
@@ -93,12 +94,12 @@ export class TaskPlanEngine {
     }
     this.context(context.binding);
     let result;
-    try { result = await repo.admit(input); }
+    try { result = await repo.admit(input, planResultBusiness); }
     catch (error) {
       if (!input.admission) throw error;
       // The transaction rolls back both the event and Run if the version or
       // another unresolved operation changes during the final admission lock.
-      result = await repo.admit({ ...input, admission: undefined, rejection: errorText(error) });
+      result = await repo.admit({ ...input, admission: undefined, rejection: errorText(error) }, planResultBusiness);
     }
     if (preflightFailure && result.trigger.status === 'rejected') await context.repos.taskPlans.block(plan.id,
       { key: 'preflight', kind: 'authorization', reason: preflightFailure }, plan.revision);

@@ -5,7 +5,7 @@ import { lockPlanSkill } from './skill.js';
 import { planAuthorizationFingerprint, planDecisionId, planTriggerId, taskPlanFingerprint } from '../task-plan-access.js';
 import type { PlanAuthorizationRef, PlanDecision, PlanDecisionReason, PlanOccurrenceSnapshot } from '../task-plan.js';
 import { readLedgerOwner } from './ledger.js';
-import { PlanResultRepo } from './plan-result.js';
+import { PlanResultRepo, type PlanResultBusiness } from './plan-result.js';
 
 export interface PlanTriggerRow {
   id: string; plan_id: string; generation: string; occurrence: string; source: 'schedule' | 'manual';
@@ -84,14 +84,14 @@ export class PlanTriggerRepo {
     } as const;
     return { ...detail, id: planDecisionId(id, snapshot, detail) };
   }
-  async admit(input: PlanTriggerInput): Promise<{ trigger: PlanTriggerRow; run: SkillRunRow | null; repeated: boolean }> {
+  async admit(input: PlanTriggerInput, business: PlanResultBusiness): Promise<{ trigger: PlanTriggerRow; run: SkillRunRow | null; repeated: boolean }> {
     return this.db.withTransaction(async tx => {
       const plans = new TaskPlanRepo(this.db), runs = new SkillRunRepo(this.db);
       const skillId = input.admission?.skill_id ?? input.plan.task_config!.skillId.replace(/^managed:/, '');
       await runs.lockAdmission(skillId, tx);
       let rejected = input.rejection;
       try { await lockPlanSkill(tx, input.plan.skill, input.plan.id); } catch (error) { rejected ??= (error as Error).message; }
-      await new PlanResultRepo(this.db).settlePlan(input.plan.id, tx);
+      await new PlanResultRepo(this.db).settlePlan(input.plan.id, tx, business);
       const plan = (await tx.query<TaskPlanRow>('select * from pa24.digest_plan where id = $1 for update', [input.plan.id])).rows[0];
       if (!plan?.task_config) throw new Error('计划已不存在或尚未使用通用配置。');
       const id = planTriggerId(plan.id, input.generation, input.occurrence);

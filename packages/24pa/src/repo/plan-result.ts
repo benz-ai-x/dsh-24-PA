@@ -2,10 +2,8 @@ import type { PaDb, PaQueryer } from '../db.js';
 import type { TaskPlanAuthorization } from '../task-plan.js';
 import type { SkillRunRow } from './skill-run.js';
 import type { TaskPlanRow } from './task-plan.js';
-import { enqueueOutbox, type OutboxRow } from './outbox.js';
+import { enqueueOutbox, type NewOutbox, type OutboxRow } from './outbox.js';
 import { jsonFingerprint } from '../util.js';
-import { buildSpokenVariant } from '../spoken-result.js';
-import { splitWeixinText } from '../weixin-binding.js';
 import { FALLBACK_HORIZON_MS, FALLBACK_MINIMUM_MS, fallbackGroup, fallbackKey, fallbackText, standingRows, undelivered, type FallbackCause, type PlanDeliveryRow } from '../plan-fallback.js';
 
 export type PlanDeliveryStatus = 'not_requested' | 'suppressed' | 'pending' | 'sent' | 'partial' | 'limited' | 'failed' | 'unknown' | 'expired';
@@ -24,6 +22,38 @@ export interface PlanDelivery {
 }
 /** #315: where a stand-in row goes. Without a Feishu owner the WeChat row is left as it is and the reason is recorded. */
 export interface FallbackRequest { target: string | null }
+
+export interface PlanSettlement {
+  outcome?: { status: SkillRunRow['status']; resultHash: string | null };
+  successHash?: string | null;
+  failureCount?: number;
+  pauseReason?: string;
+  notice?: { kind: PlanNotice['kind']; suppressed?: string; extra?: string };
+}
+export interface PlanNoticeComponent {
+  component: 'text' | 'audio';
+  dedupKey: string;
+  content: { text: string };
+  expiresAt: Date | null;
+  overrideQuiet: boolean;
+  deliveryTarget?: NewOutbox['deliveryTarget'];
+  association?: NewOutbox['association'];
+  segmentGroup?: string;
+  segmentIndex?: number;
+}
+export interface PlanNoticeIntent {
+  id: string;
+  kind: PlanNotice['kind'];
+  status: PlanNotice['status'];
+  reason: string | null;
+  destination: TaskPlanAuthorization['delivery'];
+  components: PlanNoticeComponent[];
+}
+export interface PlanResultBusiness {
+  settle(run: SkillRunRow, plan: TaskPlanRow): PlanSettlement;
+  notice(run: SkillRunRow, kind: PlanNotice['kind'], suppressed?: string, extra?: string): PlanNoticeIntent;
+  obsolete(notice: PlanNotice, run: SkillRunRow): boolean;
+}
 /** A WeChat row the platform did not take (the query form of `undelivered()` in plan-fallback.ts, which
  * re-checks the same rows under lock), with no stand-in yet, not handled by the owner, not already recorded
  * as blocked, and still inside its validity (or the horizon of the notices that have none). */
@@ -34,8 +64,6 @@ const REDIRECTABLE = `o.channel = 'weixin' and o.status in ('limited', 'failed')
   and not exists (select 1 from pa24.delivery_review r where r.outbox_id = o.id)
   and (d.expires_at is not null and d.expires_at > $1
     or d.expires_at is null and exists (select 1 from pa24.skill_run r where r.id = d.run_id and coalesce(r.triggered_at, r.created_at) > $2))`;
-const attention = (run: SkillRunRow) => ['waiting', 'needs_reconciliation'].includes(run.status);
-const noticeId = (run: SkillRunRow, kind: PlanNotice['kind']) => `plan-result-${jsonFingerprint([run.id, kind, kind === 'attention' ? [run.status, run.progress] : null])}`;
 export const deliveryFingerprint = (row: OutboxRow) => jsonFingerprint([row.id, row.status, row.message_id, row.acceptance, row.revision, row.attempts, row.last_error]);
 
 /** A dispatched business Skill has one result keyed by work item and run, without a plan notice.
@@ -103,11 +131,11 @@ function aggregate(notice: PlanNotice, rows: PlanDeliveryRow[]): PlanDeliverySta
 export class PlanResultRepo {
   constructor(private readonly db: PaDb) {}
 
-  async reconcile(): Promise<void> {
+  async reconcile(business: PlanResultBusiness): Promise<void> {
     const plans = (await this.db.query<{ plan_id: string }>(`select distinct r.plan_id from pa24.skill_run r where r.plan_id is not null and
       (r.status in ('waiting', 'needs_reconciliation') or (r.status in ('completed', 'failed', 'timed_out', 'stopped')
         and not exists (select 1 from pa24.task_plan_run_outcome o where o.run_id = r.id)))`)).rows;
-    for (const row of plans) await this.db.withTransaction(tx => this.settlePlan(row.plan_id, tx));
+    for (const row of plans) await this.db.withTransaction(tx => this.settlePlan(row.plan_id, tx, business));
     // A blocked first segment cannot prevent later unsent segments from
     // expiring. Do not erase a dispatched unknown or a recorded receipt.
     await this.db.query(`update pa24.outbox set status = 'expired', revision = revision + 1,
@@ -119,7 +147,7 @@ export class PlanResultRepo {
     for (const run of deliveries) await this.refresh(run.id);
   }
 
-  async settlePlan(id: string, tx: PaQueryer): Promise<void> {
+  async settlePlan(id: string, tx: PaQueryer, business: PlanResultBusiness): Promise<void> {
     const plan = (await tx.query<TaskPlanRow>('select * from pa24.digest_plan where id = $1 for update', [id])).rows[0];
     if (!plan) return;
     // Include and lock unfinished runs too: a concurrent terminal transition
@@ -129,66 +157,49 @@ export class PlanResultRepo {
       not exists (select 1 from pa24.task_plan_run_outcome o where o.run_id = r.id) order by created_at, id for update`, [id])).rows;
     for (const run of runs) {
       if (!run.snapshot.plan) continue;
-      if (attention(run)) {
-        await this.notice(tx, run, 'attention');
-        await this.refresh(run.id, tx);
+      const decision = business.settle(run, plan);
+      if (!decision.outcome) {
+        if (decision.notice) {
+          await this.notice(tx, run, decision.notice, business);
+          await this.refresh(run.id, tx);
+        }
         continue;
       }
-      if (!['completed', 'failed', 'timed_out', 'stopped'].includes(run.status)) continue;
-      const resultHash = run.status === 'completed' ? jsonFingerprint(run.result ?? '') : null;
       const recorded = await tx.query(`insert into pa24.task_plan_run_outcome (run_id, plan_id, status, result_hash)
-        values ($1,$2,$3,$4) on conflict (run_id) do nothing returning run_id`, [run.id, id, run.status, resultHash]);
+        values ($1,$2,$3,$4) on conflict (run_id) do nothing returning run_id`, [run.id, id, decision.outcome.status, decision.outcome.resultHash]);
       if (!recorded.rowCount) continue;
-      if (run.status === 'completed') {
-        const changed = resultHash !== plan.last_success_hash;
-        plan.failure_count = 0; plan.last_success_hash = resultHash;
-        await tx.query('update pa24.digest_plan set failure_count = 0, last_success_hash = $2, updated_at = now() where id = $1', [id, resultHash]);
-        const mode = run.snapshot.plan.configuration.delivery.mode;
-        await this.notice(tx, run, 'result', mode === 'errors' ? '计划仅通知异常，本次结果已保存。'
-          : mode === 'changed' && !changed ? '完整结果正文与最近成功结果相同，已保存而不推送。' : undefined);
-      } else if (run.status === 'failed' || run.status === 'timed_out') {
-        plan.failure_count++;
-        await tx.query('update pa24.digest_plan set failure_count = $2, updated_at = now() where id = $1', [id, plan.failure_count]);
-        const stopped = plan.failure_count >= 3;
-        if (stopped) {
-          await tx.query(`insert into pa24.task_plan_block (plan_id, key, kind, reason) values ($1,'failures','failures',$2)
-            on conflict (plan_id, key) do update set reason = excluded.reason`, [id, `连续 ${plan.failure_count} 次最终执行失败，请处理后明确解除此阻断。`]);
-          await tx.query("update pa24.digest_plan set status = 'paused', revision = revision + 1, updated_at = now() where id = $1", [id]);
-        }
-        await this.notice(tx, run, 'failure', undefined, stopped ? '计划已因连续失败暂停；主人启停选择保留。' : undefined);
-      } else if (run.stop_reason === 'blocked') await this.notice(tx, run, 'blocked', undefined, '本次未启动，须修复原计划的权限或依赖；不计入连续失败。');
-      else await this.notice(tx, run, 'stopped', '主人已停止运行，不计入连续失败。');
+      if (decision.failureCount !== undefined || decision.successHash !== undefined) {
+        const failureCount = decision.failureCount ?? plan.failure_count;
+        const successHash = decision.successHash === undefined ? plan.last_success_hash : decision.successHash;
+        await tx.query('update pa24.digest_plan set failure_count = $2, last_success_hash = $3, updated_at = now() where id = $1', [id, failureCount, successHash]);
+        plan.failure_count = failureCount; plan.last_success_hash = successHash;
+      }
+      if (decision.pauseReason) {
+        await tx.query(`insert into pa24.task_plan_block (plan_id, key, kind, reason) values ($1,'failures','failures',$2)
+          on conflict (plan_id, key) do update set reason = excluded.reason`, [id, decision.pauseReason]);
+        await tx.query("update pa24.digest_plan set status = 'paused', revision = revision + 1, updated_at = now() where id = $1", [id]);
+      }
+      if (decision.notice) await this.notice(tx, run, decision.notice, business);
       await this.refresh(run.id, tx);
     }
   }
 
-  private async notice(tx: PaQueryer, run: SkillRunRow, kind: PlanNotice['kind'], suppressed?: string, extra?: string): Promise<void> {
-    const plan = run.snapshot.plan!, id = noticeId(run, kind), configuration = plan.configuration;
-    const destination = plan.authorization.delivery;
-    const status = !destination || configuration.delivery.channel === 'none' ? 'not_requested' : suppressed ? 'suppressed' : 'queued';
+  private async notice(tx: PaQueryer, run: SkillRunRow, decision: NonNullable<PlanSettlement['notice']>, business: PlanResultBusiness): Promise<void> {
+    const plan = run.snapshot.plan!, intent = business.notice(run, decision.kind, decision.suppressed, decision.extra), destination = intent.destination;
     const added = await tx.query(`insert into pa24.task_plan_notice (id, run_id, plan_id, kind, status, reason, destination)
       values ($1,$2,$3,$4,$5,$6,$7) on conflict (id) do nothing returning id`,
-    [id, run.id, plan.id, kind, status, suppressed ?? (status === 'not_requested' ? '计划选择仅保存结果。' : null), destination ? JSON.stringify(destination) : null]);
-    if (!added.rowCount || status !== 'queued' || !destination) return;
-    const label = kind === 'result' ? '执行结果' : kind === 'failure' ? '执行未完成' : '需要处理';
-    const body = kind === 'result' ? run.result ?? '' : run.progress ?? run.status;
-    const text = `24私助 · ${plan.title}\n${label}\n${body}${extra ? `\n${extra}` : ''}\n\nSkill 版本：${run.version_id}\n运行：${run.id}`
-      + (kind !== 'result' ? '\n请在24私助工作区的运行记录中处理，后续触发不会替代本次核对。' : '');
-    const components: Array<'text' | 'audio'> = kind === 'result' && configuration.delivery.voice && destination.channel === 'feishu' ? ['text', 'audio'] : ['text'];
-    for (const component of components) {
-      const parts = destination.channel === 'weixin' ? splitWeixinText(text) : [component === 'audio' ? buildSpokenVariant(body) : text];
-      for (const [index, part] of parts.entries()) {
-        const queued = await enqueueOutbox(tx, { dedupKey: `${id}:${component}${destination.channel === 'weixin' ? `:segment:${index}` : ''}`,
-          channel: destination.channel, target: destination.target, kind: component, content: { text: part },
-          ...(destination.channel === 'weixin' ? {
-            deliveryTarget: { accountId: destination.accountId, ownerId: destination.ownerId, generation: destination.generation, sessionId: destination.sessionId },
-            association: { planId: plan.id, skillRunId: run.id, noticeId: id }, segmentGroup: id, segmentIndex: index,
-          } : {}) });
-        const expiresAt = kind === 'result' ? new Date(new Date(run.triggered_at ?? run.created_at).getTime() + configuration.deliveryTtlMs) : null;
-        await tx.query(`insert into pa24.task_plan_delivery (outbox_id, notice_id, run_id, component, expires_at, override_quiet)
-          values ($1,$2,$3,$4,$5,$6) on conflict (outbox_id) do nothing`,
-        [queued.row.id, id, run.id, component, expiresAt, kind === 'result' && configuration.delivery.overrideQuiet]);
-      }
+    [intent.id, run.id, plan.id, intent.kind, intent.status, intent.reason, destination ? JSON.stringify(destination) : null]);
+    if (!added.rowCount || intent.status !== 'queued' || !destination) return;
+    for (const component of intent.components) {
+      const queued = await enqueueOutbox(tx, { dedupKey: component.dedupKey,
+        channel: destination.channel, target: destination.target, kind: component.component, content: component.content,
+        ...(component.deliveryTarget ? { deliveryTarget: component.deliveryTarget } : {}),
+        ...(component.association ? { association: component.association } : {}),
+        ...(component.segmentGroup !== undefined ? { segmentGroup: component.segmentGroup } : {}),
+        ...(component.segmentIndex !== undefined ? { segmentIndex: component.segmentIndex } : {}) });
+      await tx.query(`insert into pa24.task_plan_delivery (outbox_id, notice_id, run_id, component, expires_at, override_quiet)
+        values ($1,$2,$3,$4,$5,$6) on conflict (outbox_id) do nothing`,
+      [queued.row.id, intent.id, run.id, component.component, component.expiresAt, component.overrideQuiet]);
     }
   }
 
@@ -315,7 +326,7 @@ export class PlanResultRepo {
     const notice = (await this.db.query<PlanNotice>('select * from pa24.task_plan_notice where id = $1', [delivery.notice_id])).rows[0];
     const run = (await this.db.query<SkillRunRow>('select * from pa24.skill_run where id = $1', [delivery.run_id])).rows[0];
     if (!notice || !run) throw new Error('投递缺少原运行依据，未发送。');
-    return { delivery, notice, run, obsolete: notice.kind === 'attention' && (!attention(run) || notice.id !== noticeId(run, 'attention')) };
+    return { delivery, notice, run };
   }
 
   /** Check each original business request independently. SQLite stores JSON as text

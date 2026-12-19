@@ -15,6 +15,7 @@ import { openBackupLedger } from '../../lib/backup-ledger.js';
 import { MemoryStore, parseMemoryFile } from '../../lib/memory.js';
 import { makeSkillPackage, parseSkillMarkdown } from '../../lib/skill-package.js';
 import { taskPlanDraft } from '../../lib/task-plan.js';
+import { planResultBusiness } from '../../lib/plan-results.js';
 import { weixinIdentity } from '../../lib/repo/weixin.js';
 import { startPgCluster } from '../helpers/pg.mjs';
 const cleanup = [];
@@ -60,7 +61,7 @@ describeStorage(`M09 %s durable records and isolated restore`, kind => {
       expectedRevision: skill.revision, source_session_id: 'parent', workspace_path: f.sources.workspace, mode: 'template', trial: false, plan_id: plan.id, triggered_at: new Date(),
       snapshot: { name: skill.name, definition: version.definition, package: version.package_data, contract: null, parameters: {}, tools: [], permissionHash: 'fixture',
         plan: { id: plan.id, title: plan.title, generation: 'manual', source: 'manual', triggeredAt: new Date().toISOString(), configuration: draft.configuration, authorization } } });
-    await f.repo.skillRuns.transition(run.id, 'completed', '已保存', '微信未送达而由飞书顶上的结果'); await f.repo.planResults.reconcile();
+    await f.repo.skillRuns.transition(run.id, 'completed', '已保存', '微信未送达而由飞书顶上的结果'); await f.repo.planResults.reconcile(planResultBusiness);
     const [notice] = await f.repo.planResults.inspect(run.id), out = notice.deliveries[0].outbox;
     await f.db.query("update pa24.outbox set status = 'limited' where id = $1", [out.id]);
     await f.repo.planResults.redirect({ target: 'feishu-owner' });
@@ -107,7 +108,7 @@ describeStorage(`M09 %s durable records and isolated restore`, kind => {
       expectedRevision: skill.revision, source_session_id: 'parent', workspace_path: f.sources.workspace, mode: 'template', trial: false, plan_id: plan.id, triggered_at: new Date(),
       snapshot: { name: skill.name, definition: version.definition, package: version.package_data, contract: null, parameters: {}, tools: [], permissionHash: 'fixture',
         plan: { id: plan.id, title: plan.title, generation: 'manual', source: 'manual', triggeredAt: new Date().toISOString(), configuration: draft.configuration, authorization } } });
-    await f.repo.skillRuns.transition(run.id, 'completed', '已保存', '须保留的原计划结果'); await f.repo.planResults.reconcile();
+    await f.repo.skillRuns.transition(run.id, 'completed', '已保存', '须保留的原计划结果'); await f.repo.planResults.reconcile(planResultBusiness);
     const [notice] = await f.repo.planResults.inspect(run.id), out = notice.deliveries[0].outbox;
     const good = await f.create(), accepted = await inspectRecovery(f.context, good.backupDir, join(f.root, 'valid-weixin'), false);
     expect(accepted.steps.find(step => step.id === 'ledger'), JSON.stringify(accepted.steps)).toMatchObject({ status: 'passed' });
