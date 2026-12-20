@@ -1,5 +1,5 @@
 ---
-description: "24PA (24私助) is a self-hosted AI personal assistant for Feishu/Lark, built as a dsh plugin: agent skills, schedules, calendars, todos, memory, handwriting review, and WeCom integrations."
+description: "24PA (24私助) is a self-hosted AI personal-assistant dsh plugin with Feishu/Lark and WeChat entries, agent skills, schedules, calendars, todos, memory, handwriting review, and WeCom integrations."
 kind: "package-bundle"
 ---
 
@@ -33,7 +33,7 @@ Sixteen capability cards in four groups cover management and maintenance. Home b
 | Connections & setup | **Feishu connection**, **WeCom connection**, **QwenNote minutes**, **Feishu Wiki**, **Workspace & config**, and **Parameters**: manage identity, authorization, destinations, and effective configuration. |
 | Operations & maintenance | **Full-app health checks**, **Models & budgets**, and **Ledger & backups**: inspect readiness evidence, managed model usage, backup verification, and isolated restore results. |
 
-- Daily planning, evening review, and the intelligent morning brief use the same Skill and schedule runtime. Adopting a work plan does not automatically create calendar events.
+- `daily-planning` and `daily-review` are separate intelligent Skills sharing the schedule runtime; the intelligent morning brief uses `daily-planning`. Adopting a work plan does not automatically create calendar events.
 - Clock reminders are calendar events with native Feishu or WeCom alerts, with backup records in the ledger. Platform acceptance, device delivery, and the owner reading a message are separate facts.
 - Twenty-two manual pages remain available through **View & adjust**. 24PA-owned panels and chat drafts support Chinese and English.
 - Ordinary browsing reads saved observations without calling a model, probing platforms, or creating objects. Active queries, trials, sample deliveries, and schedule activation have distinct actions and confirmations.

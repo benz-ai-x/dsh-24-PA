@@ -1,5 +1,5 @@
 ---
-description: "24PA (24私助) is a self-hosted AI personal assistant for Feishu/Lark, built as a dsh plugin: agent skills, schedules, calendars, todos, memory, handwriting review, and WeCom integrations."
+description: "24PA (24私助) is a self-hosted AI personal-assistant dsh plugin with Feishu/Lark and WeChat entries, agent skills, schedules, calendars, todos, memory, handwriting review, and WeCom integrations."
 kind: "package-bundle"
 ---
 
@@ -131,13 +131,13 @@ The original entry remains the default. For an isolated pilot, set `PA24_ROUTER_
 
 In the pilot, one message can create multiple work items. Each retains its source words, routing decision, mandate, runs, and fixed delivery target. A combined receipt lists the item IDs. Quoting one result continues that item; quoting a combined receipt without a clear target prompts the owner to choose. Legacy role delegation cannot expand an item's authorization.
 
-- Calendars and todos share the `sourceWorkActions` contract, distinguishing reads, creation, updates, completion, cancellation, and reminder capabilities. Every call rechecks the original object, source, role, and authorization.
+- Calendars and todos share the `sourceWorkActions` contract, distinguishing reads, creation, updates, completion, cancellation, and reminder capabilities. Every call rechecks the applicable source, role, and authorization; operations on existing objects also reverify the original object.
 - Models can identify the owner, text, task list, calendar, and relative dates. Code interprets dates at receipt in the workspace time zone and verifies write consent. When confirmation is needed, the owner sends the complete instruction shown in the preview as a separate message.
 - Multi-source queries aggregate only authorized, readable sources and report coverage gaps. Listing registrations cannot prove that a platform query succeeded.
 - WeChat keeps its original binding and message references. Only eligible plan results with confirmed non-delivery can fall back to Feishu; unknown outcomes require reconciliation.
 - **Check now** on the desktop inspects the original operation and object. **Retry this delivery** resends only the original eligible notification after confirmed non-delivery. Neither reruns the business action.
 
-Host events `pa24/start` and `pa24/delivery` expose launch and delivery facts to integrators. A missing event does not prove non-delivery. Listeners should treat outbox rows as read-only and keep message content out of logs. See [host-events.ts](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/host-events.ts) for the types.
+When the isolated message entry is enabled, `pa24/start` reports its launch steps and `pa24/delivery` covers all workspace Outbox deliveries. With the entry disabled, neither event is emitted. A missing event does not prove non-delivery. Listeners should treat outbox rows as read-only and keep message content out of logs. See [host-events.ts](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/host-events.ts) for the types.
 
 <a id="checking-revisions-and-evidence"></a>
 ### Checking revisions and evidence
@@ -166,7 +166,7 @@ Use the actual day and time zone, and follow `relations[].target` to preserve th
 
 `pa24_maintenance` provides `backup_create`, `backup_verify`, `backup_preview`, and `backup_restore_check`.
 
-1. **Create**: collect the ledger, workspace `AGENTS.md`, `.24pa/`, `.dsh/skills/`, plugin state, and host sessions, storages, and attachments into a destination outside every source directory. `.24pa/secrets.json` and its atomic-write temporary file are excluded. Symbolic links fail the backup.
+1. **Create**: collect the ledger, workspace `AGENTS.md`, `.24pa/`, `.dsh/skills/`, plugin state, and host sessions, storages, and attachments into a destination outside every source directory. `.24pa/secrets.json` and its atomic-write temporary file are excluded. Symbolic links fail the backup. If host persistence paths are overridden, configure `backupSessionsRoot`, `backupStoragesRoot`, and `backupAttachmentsRoot` in the plugin row to point to the actual directories.
 2. **Verify**: check manifest coverage, file hashes, ledger ownership and relationships, then open isolated copies of the ledger and native Session provider. Missing capabilities are reported as unchecked. The current backup format is 4; format 3 remains readable, while format-2 SQLite DB/WAL collections cannot prove snapshot consistency.
 3. **Drill**: preview the effects, then confirm `backup_restore_check` with its preview token and a new isolated target. An isolation marker prevents normal activation; the source workspace and backup remain unchanged.
 4. **Cut over**: production recovery requires separate authorization. Reconcile credentials, remote objects, pending actions, waiting deliveries, plans, and budgets, then follow the [recovery guide](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/Manticore-备份恢复.md) for a manual cutover.
