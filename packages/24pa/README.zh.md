@@ -1,9 +1,9 @@
 ---
-description: "24私助（24PA）是运行在 dsh 上的自托管飞书 / Lark AI 私人助理插件，提供 Agent Skills、定时任务、日程、待办、结构化记忆、手写审核与企微集成。"
+description: "24私助（24PA）是运行在 dsh 上的自托管 AI 私人助理插件，提供飞书／Lark 与微信入口、Agent Skills、定时任务、日程、待办、结构化记忆、手写审核与企微集成。"
 kind: "package-bundle"
 ---
 
-# 24私助（24PA）— 飞书 / Lark AI 私人助理
+# 24私助（24PA）插件包
 
 [English](README.md) | **中文** | [GitHub](https://github.com/benz-ai-x/dsh-24-PA) | [版本发布](https://github.com/benz-ai-x/dsh-24-PA/releases)
 
@@ -12,99 +12,32 @@ kind: "package-bundle"
 [![Node.js](https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-43853d)](package.json)
 [![dsh 基线](https://img.shields.io/badge/dsh-0.3.0--rc.1-3451b2)](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/research/dsh-0.3.0-rc.1-适配核验.md)
 
-**从“提醒我”到“帮我准备这一周”——把对话变成有条理、可审核、能跟进的行动，同时把控制权留在自己手里。**
+`@benz-ai-x/dsh-24pa` 将「24私助」预设、业务工具、持久账本、电脑端工作区和平台适配装入 [dsh](https://github.com/deepseek-ai/deepseek-harness)。模型负责结构化理解，业务代码校验权限、范围与实际对象；需要本人确认的操作，确认后才执行。
 
-`@benz-ai-x/dsh-24pa` 是运行在 [dsh](https://github.com/deepseek-ai/deepseek-harness) 上的自托管 AI 私人助理插件。本地 DSH 会话与飞书机器人围绕同一位主人的工作区协调七类业务 Worker；电脑端首页集中展示关键数据、今日日程、优先待办和助理状态，原四分类十六张能力卡片承接 Agent Skills、定时任务、结构化记忆、手写审核与送达证据。24PA 自有面板及对话草稿均支持中英文切换。
+当前发布为 **0.3.0-rc.1.2**，支持 dsh `0.3.0-rc.1` 和 Node.js `^24.22.3 || >=26.13.1`。本文前半部分面向安装与使用，后半部分说明恢复、实现和维护。
 
-![24私助电脑端首页，展示关键数据、今日日程、优先待办与助理状态](https://raw.githubusercontent.com/benz-ai-x/dsh-24-PA/main/docs/assets/24pa-desktop-overview.png)
+## 能力与界面
 
-**0.3.0-rc.1.2** 支持 DSH `0.3.0-rc.1`。从「快速开始」选择想做的事，确认创建专用空间，然后打开对话。已有用户保留原有工作区，应用连接和专业设置按需打开。
+电脑端首页汇总近期重点、今日安排、优先待办和运行状态，四组十六张卡片提供完整管理能力：
 
-升级前请停机，完成联合备份与隔离恢复演练。已使用 DSH `0.3.0-rc.1` 时，只需升级24私助，保留匹配的扩展。跨宿主版本升级时请一并对齐扩展。首次启动将 SQLite 账本从 39 迁移到 42，保留现有分派配置。保留原 Profile、工作区和运行模式。详见[升级与健康检查](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-初始化指南.md#升级与健康检查)和[适配核验](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/research/dsh-0.3.0-rc.1-适配核验.md)。
+| 分组 | 卡片 |
+| --- | --- |
+| 事务与计划 | Skill 管理、定时任务、日程、待办、运行记录 |
+| 知识与资料 | 手写审核、结构化记忆 |
+| 接入与设置 | 飞书接入、企业微信接入、QwenNote 听记、飞书知识库、工作区与配置、参数配置 |
+| 运行与维护 | 全应用健康检查、模型与预算、账本与备份 |
 
-本版要求 Node.js `^24.22.3 || >=26.13.1` 和 dsh `0.3.0-rc.1`；旧宿主使用下方版本表对应的既有插件版本。
+- Skill 支持完整包目录、不可变版本、试运行、计划关联和回退；计划分别保存时间规则、参数、授权目标和投递选择。
+- 日程与待办读取已登记来源，在原平台上创建、修改或取消对象；运行记录分别呈现业务结果和通知回执。
+- 笔记内容审核、候选行动授权和记忆确认彼此独立。原生时钟提醒由飞书或企微日程负责，账本保留备份记录。
+- 首页之外可从「查看与调整」进入 22 个手动页面。24私助自有面板和对话草稿支持中英文，界面验收只面向电脑端。
+- 普通浏览读取已保存的观察；平台核验、模型理解、试运行、试送和计划启用均需明确操作。
 
-## 源码版的一句话交办
+## 安装与升级
 
-提交交办或用文字创建应用时，24私助会将原话和必要的修改上下文发给 DSH 默认模型，计入工作区预算。先核对账号、资料范围和各份报告的时间与去向。「确认并准备」只保留本地步骤和草稿。模型不可用或预算不足时，可保留输入重试，或从「查看与调整」手动办理。
+前置要求：Node.js `^24.22.3 || >=26.13.1`、dsh `0.3.0-rc.1`、PATH 上可执行的 pnpm。默认 SQLite 无需独立数据库服务。飞书和企微 CLI 由宿主官方插件 `@deepseek-ai/dsh-feishu`、`@deepseek-ai/dsh-wecom` 提供；服务器无需另装 `lark-cli`／`wecom-cli`。
 
-电脑端 SQLite 工作区可先说「只查今天的企微日程，不接飞书」。按提示核对企微本人、组织和机器人，确认只读后，原交办显示来源范围和结果。可以暂缓其他事项，稍后从「本次进度」继续。
-
-打开「应用列表」试用内置「工作晨报」，或输入「每周五下午五点，把本周日程和待办整理成工作周报，发到飞书」。核对个人 Skill 的资料、步骤和输出后再保存。试运行使用模型，结果留在工作区。定时默认关闭，确认启用后在「任务与运行」按应用查看计划、单次执行和回执。首份晨报试送需要另外确认。
-
-在 DSH 侧栏打开「24私助工作区」。首次使用先确认专用文件夹，已有工作区直接进入。试着说「明天 14:00 到 14:30 安排产品讨论，16:00 到 16:30 安排选题会，再记一条待办，准备提纲」。例句只填入输入框。按 Enter 交办，Shift + Enter 换行。
-
-- 说「会议推迟半小时」，核对两场会议的原时间和新时间，回复「第二场」。说「撤销」可恢复原时间，也能在「查看与调整」中重做。批量变更先核对影响范围。
-- 「我的安排」分开显示平台结果与本地草稿。「环境与接入」列出缺少的组件、身份或权限。本人在官方入口登录，指定同步对象后核对预览，再确认写入。晨报需另行确认启用。
-- 「自动授权审查」显示 DSH 会话当前的审查模式和工具回执。平台已受理的操作须核对原对象，不能用本地撤销撤回消息。
-- 以上是开发分支的功能。源码版首次启动会将 SQLite 账本迁移到 45。升级前保留账本、工作区与宿主会话的联合备份。已发布版本仍按下方说明使用。
-
-## 为什么是24私助？
-
-- **不止聊天，更能跟进事情。** 从一句委托到助理交办、Skill 运行、平台对象与可追溯结果，把定时计划和后续跟进串在同一条工作链路里。
-- **继续用你熟悉的工具。** 直接承接飞书的日程、待办、文档与通知，以及企微的日程、待办和单向推送，不为了使用助理再迁出一套数据真相。
-- **自动化也能看得见、管得住。** 查看 Skill 包与版本、预览权限、分开跟踪执行和投递，并把内容审核与行动授权明确分开。
-- **个人助理能力可以持续生长。** 用卡片组织聚焦的能力，共享同一工作区与运行时；新需求可以扩展新场景卡片，而不是再造一个彼此割裂的机器人。
-
-## 先做一件事
-
-- **第一次打开**　选「安排今天」「整理想法」或「设置晨报」。确认专用空间后，可以先打开本地对话。只有点发送，助理才会收到你的话。
-- **接入应用**　从首页进入「应用连接」。飞书先在宿主插件页登录，再回来核对本人，按名称选日历、清单和文件夹。创建资源、切换目标和启用机器人分别确认。已有知识库仍优先保存笔记。企微日程和待办可以分别检查与续期。
-- **每天使用**　先看今天的安排和待决定事项。点「按目标配置」可继续上次的选择，查看原计划或预览新计划。也可以在本地会话说“帮我连接企业微信”或“我想每天早上八点收到晨报”。核对来源、时间和接收位置再确认。原有管理卡片仍可打开。
-
-## 卡片化个人助理架构
-
-对话协调与电脑端卡片能力面共享主人身份、角色权限、Skill 与计划运行时、工作记录、存储和送达证据。
-
-![24私助架构图：本地与飞书入口、统一工作区与权限边界、十六张能力卡片、共享运行时，以及未来新场景卡片](https://raw.githubusercontent.com/benz-ai-x/dsh-24-PA/main/docs/assets/24pa-architecture.zh.png)
-
-**卡片是产品能力的扩展单元。** 新需求可以增加聚焦的场景卡片，复用同一工作区、权限、计划、运行记录和运维底座。下方十六张实线卡片均已实现；虚线卡片代表产品扩展方向，不表示当前版本已经提供第三方卡片 SDK。
-
-## 已实现的 16 张卡片
-
-以下卡片全部属于当前产品。普通浏览是只读操作，不会悄悄启动模型、创建平台对象或运行任务。
-
-### 事务与计划 · 5 张
-
-| 卡片 | 能帮你做什么 | 已具备的能力 |
-| --- | --- | --- |
-| **Skill 管理** | 把可复用的经验变成可控的助理能力。 | 新建／导入 Markdown 或 ZIP；编辑、复制；完整包目录树与只读文件预览；不可变版本与关联计划；试运行、运行、禁用、回退、删除和下载。 |
-| **定时任务** | 让一次性和周期性工作按持久计划推进。 | 空白、预设或复制计划；Skill 参数、固定时区、授权目标与投递；触发预览；启用、暂停、恢复、立即运行、删除、还原和历史查询。 |
-| **日程** | 跨已登记日历查看并办理真实日程。 | 今日安排与下一场；来源筛选、冲突和查询完整性；平台核验；对话创建／变更；原生提醒；原日程入口。 |
-| **待办** | 管理原平台业务工作，同时与助理执行保持分流。 | 逾期、今日到期和未完成视图；多来源聚合与五档角色范围；对话创建、完成、延期、修改、取消；原对象入口与关联交办。 |
-| **运行记录** | 看清运行了什么、结果是什么、是否真正送达。 | 执行记录、助理交办、未执行事件分视图；筛选与导出；诊断与核对；补投、重跑；交办补充、停止、接续与验收。 |
-
-### 知识与资料 · 2 张
-
-| 卡片 | 能帮你做什么 | 已具备的能力 |
-| --- | --- | --- |
-| **手写审核** | 把手写材料整理成可审核的内容，再逐项授权后续行动。 | 原稿对照、草稿编辑、版本发布与差异；飞书审核入口；核验与重发；内容批准不会自动执行候选行动。 |
-| **结构化记忆** | 让长期事实、偏好与决定有来源、有确认依据。 | 完整正文、来源、确认依据、范围、时效、冲突与修订；查询筛选；本地新建、修改、停用、删除、恢复和撤销；JSON 保持唯一可编辑权威。 |
-
-### 接入与设置 · 6 张
-
-| 卡片 | 能帮你做什么 | 已具备的能力 |
-| --- | --- | --- |
-| **飞书接入** | 确认主人、应用与所需能力是否真正接通。 | 主人、CLI、应用与 profile 身份证据；收发、审核回调与资源检查；只读诊断、明确触发的测试、清理和配置定位。 |
-| **企业微信接入** | 办理授权范围内的企微对象，而不增加另一个收信机器人。 | 日程、待办、单向推送分域证据；身份与授权检查；续期、独立测试和配置定位；不提供收信对话。 |
-| **QwenNote 听记** | 把录音、转写与会议纪要作为可追溯的资料来源。 | 仅本地按需读取列表、转写和纪要；接入证据；带来源的整理与候选行动提炼，仍需审核和行动授权。 |
-| **飞书知识库** | 选择备忘与手写审核文档的保存落点。 | 落点、节点、权限与关联文档检查；配置、核验和打开；沿资料流程保存，不搬动旧文档，也不静默更换落点。 |
-| **工作区与配置** | 让主人的规则、数据和会话始终归属正确的工作区。 | 目录、绑定、配置来源、生效版本与差异；绑定、切换、重载、生效配置查看和参数编辑入口；重载失败保留当前环境。 |
-| **参数配置** | 在一个受控入口调整日常行为，不必翻找配置文件。 | 业务参数、来源映射、模型路由、语音和预算；编辑、校验、保存、重置和错误定位；密钥只写不回显，保存与生效分别反馈。 |
-
-### 运行与维护 · 3 张
-
-| 卡片 | 能帮你做什么 | 已具备的能力 |
-| --- | --- | --- |
-| **全应用健康检查** | 在问题阻断工作之前，找到真正需要处理的环节。 | 模块状态、证据时间与范围、影响和下一步；全量或分项只读检查；区分未启用、未检查、未验证与故障；诊断与修复定位。 |
-| **模型与预算** | 看清模型消耗，并在明确限额处暂停新的受管请求。 | 实际模型路由、Token／请求用量与价格依据；日／月限额和预警；核对后单次放行；费用未知不会报成零。 |
-| **账本与备份** | 保护恢复所需状态，并证明实际检查过什么。 | SQLite／PostgreSQL 状态；创建备份、查看清单、校验真实副本；隔离恢复检查；排除密钥；恢复演练不等于授权生产切换。 |
-
-各模块归属与验证证据见 [Manticore 交付与验收记录](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/planning/24PA-Manticore-交付验收.md)。
-
-## 快速开始
-
-前置要求：Node.js `^24.22.3 || >=26.13.1`、dsh `0.3.0-rc.1`、PATH 上有 pnpm（`dsh plugin` 调用它，官方 CLI 不内嵌）；默认 SQLite demo 无需独立数据库服务。飞书接入与企微渠道的 CLI 由宿主的官方插件提供（`@deepseek-ai/dsh-feishu`，用到企微时另装 `@deepseek-ai/dsh-wecom`），不再要求服务器上装有 `lark-cli`／`wecom-cli`；从 `0.2.3-alpha.2.1` 及更早版本升级的实例请先装官方插件，24私助插件行若还留着 `larkCliBin: lark-cli` 这样的裸名，删除该项即可改用官方插件提供的 CLI。
+从 `0.2.3-alpha.2.1` 及更早版本升级时，先安装官方连接器，并删除24私助插件行中遗留的 `larkCliBin: lark-cli` 或 `wecomCliBin: wecom-cli` 裸名配置。
 
 <a id="安装-bundle"></a>
 ### 安装当前版本
@@ -119,9 +52,11 @@ dsh plugin --profile <name> add --save-exact @benz-ai-x/dsh-24pa@0.3.0-rc.1.2 --
 dsh plugin --profile <name> add --save-exact @deepseek-ai/dsh-feishu@0.3.0-rc.1 --registry=https://registry.npmjs.org
 ```
 
-重启同一个 Profile 并选择「24私助」预设。安装与启动必须使用相同的 `DSH_HOME`。全新实例请按[初始化指南](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-初始化指南.md)完成隔离目录、启动脚本、pnpm 构建审批、带 token 的面板地址与 demo 验收；随后对本地助理说「帮我接通飞书」，或阅读随包[飞书接入指南](feishu-setup.md)。
+安装与启动使用相同的 `DSH_HOME`，重启原 Profile 后选择「24私助」预设。全新实例按[初始化指南](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-初始化指南.md)完成隔离目录、Profile、启动脚本和 demo 验收，再对本地助理说「帮我接通飞书」或阅读[飞书接入指南](feishu-setup.md)。
 
-删除时使用相同 `DSH_HOME` 执行 `dsh plugin --profile <name> remove @benz-ai-x/dsh-24pa`。下一次 Profile 启动会收回预设与宿主插件，不删除工作区、会话或 PostgreSQL 数据。
+删除时使用相同 `DSH_HOME` 执行 `dsh plugin --profile <name> remove @benz-ai-x/dsh-24pa`，下一次 Profile 启动生效；已有工作区、会话和 PostgreSQL 数据保留。
+
+升级前停机并联合备份账本、工作区、Profile 和原生会话，先核验隔离恢复。保留原工作区、存储声明和运行模式。从 `0.3.0-rc.1.1` 升到当前 `.2` 发布时，SQLite 从 schema 39 迁移到 42；当前源码最新为 schema 46。回退时成套恢复相匹配的代码、账本、工作区与会话。详见[升级与健康检查](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-初始化指南.md#升级与健康检查)。
 
 <details>
 <summary><strong>使用旧版 dsh 宿主？</strong>查看推荐版本</summary>
@@ -149,242 +84,161 @@ DSH `0.2.2-rc.4`、`0.2.2-rc.5` 和 `0.2.3-alpha.4` 没有对应的24私助发�
 
 </details>
 
------
-
 <a id="使用本包"></a>
-## 包级参考
+## 使用本包
 
-### 配置
+### 配置与密钥
 
-密钥保存在服务器环境或工作区私有的 `.24pa/secrets.json` 密钥库，同名环境变量优先；工作区 `AGENTS.md` 以唯一一个机器校验的 JSON 块保存非秘密配置与变量名，重载时重新校验——坏配置绝不替换当前生效版本。
+工作区 `AGENTS.md` 的唯一 JSON 配置块保存非秘密配置及环境变量引用，重载时重新校验；无效输入不会替换生效配置。密钥放在服务器环境或工作区私有 `.24pa/secrets.json`（权限 `0600`），同名环境变量优先，密钥值不进入提示或备份。
 
-| 变量 | 含义 |
-|---|---|
-| `PA24_ROUTER_WORKSPACES` | 隔离试点的 SQLite 工作区 ID，来自 .24pa/ledger-identity.json 的 workspaceId。逗号分隔。设置此项后忽略旧进程开关，空值不选任何工作区。 |
-| `PA24_ROUTER_ENTRY` | 源码隔离验收用。默认关闭。启动宿主时设为 `1`，在整个宿主进程启用飞书文字分派和相关事件。 |
-| `PA24_PG_DSN` | PostgreSQL 连接串；账本使用独立 `pa24` schema |
-| `PA24_WORKSPACE` | 首次启动绑定的绝对工作区目录（也可在面板或设置里选择） |
-| `PA24_FEISHU_APP_ID` / `PA24_FEISHU_APP_SECRET` | 飞书自建应用凭据（feishu 模式） |
+| 环境变量 | 用途 |
+| --- | --- |
+| `PA24_WORKSPACE` | 首次启动绑定的绝对工作区目录，也可在面板或 dsh 设置中选择。 |
+| `PA24_ROUTER_WORKSPACES` | 获准试点的 SQLite 工作区 ID，取自 `.24pa/ledger-identity.json` 的 `workspaceId`，逗号分隔；设置后覆盖旧进程开关，空名单不选择工作区。 |
+| `PA24_ROUTER_ENTRY` | 默认关闭；仅在未配置工作区名单时，为整台隔离宿主启用旧分派验收路径。 |
+| `PA24_PG_DSN` | 既有 PostgreSQL 部署的连接串，账本使用独立 `pa24` schema。 |
+| `PA24_FEISHU_APP_ID` / `PA24_FEISHU_APP_SECRET` | 飞书自建应用凭据，适用于 `feishu` 模式。 |
 
-`AGENTS.md` 字段：`mode`（demo/feishu）、`storage`（sqlite/postgres，默认 sqlite——账本默认是工作区 `data/pa24.db`，SQLite 用 Node 内建 `node:sqlite`（本包支持的 Node 范围内均免 flag）；显式 `postgres` 时才需要 `pgDsnEnv` 与外部数据库）、`larkProfile`、`ownerOpenId`、`folderToken`、`wikiNodeToken`（可选——已配置时备忘与手写待审文档建到该飞书知识库节点下，留空回退 folderToken）、`tasklistId`、`calendarId`、`calendarChannel`/`todoChannel`/`notifyChannel`（feishu|wecom，默认 feishu——企微作日程/待办第二操作渠道＋提醒单向推送，永不收信）、`timeZone`、`appIdEnv`/`appSecretEnv`/`pgDsnEnv`、`maxWorkers`、`enabledWorkers`、`workerModels`、`extraBusinessSkills`（kebab-case 放行名单，把工作区业务 skill 释放给模型执行）、`tts`（`engine` none/melo/volcengine、`voice`、`volcKeyEnv`、`meloDir`——语音简报走火山豆包云端或本地 Melo）、`extraLocalTools`（subagent_codex、subagent_claude_code，经 `mcp__qwennote__*` 通配或精确名放行的 QwenNote 听记工具，以及经 `mcp__tencent-docs__*` 通配放行的官方腾讯文档插件工具；点名未挂载工具的条目会被过滤并在健康里提示）。配置飞书接入时，对本地会话说「帮我接通飞书」，或调用 `pa24_connection` 的 `action=guide`；内置 `feishu-setup.md` 是唯一权威。
+| 配置组 | `AGENTS.md` 字段与说明 |
+| --- | --- |
+| 基本与存储 | `mode`（`demo`／`feishu`）、`storage`（默认 `sqlite`，账本为工作区 `data/pa24.db`）、`larkProfile`、`ownerOpenId`、`timeZone`、`appIdEnv`／`appSecretEnv`／`pgDsnEnv`。显式选择 `postgres` 时才需要外部数据库。 |
+| 来源与渠道 | `folderToken`、`wikiNodeToken`、`tasklistId`、`calendarId`、`calendarChannel`／`todoChannel`／`notifyChannel`（`feishu`／`wecom`），以及权威来源登记表 `sources`。企微用于日程、待办和单向通知，不提供收信。 |
+| 执行与模型 | `maxWorkers`、`enabledWorkers`、`workerModels`、`extraBusinessSkills`（允许模型驱动运行使用的工作区业务 Skill）。模型、预算与语音参数在「参数配置」核对并保存。 |
+| 语音 | `tts`：`engine`（`none`／`melo`／`volcengine`）、`voice`、`volcKeyEnv`、`meloDir`。 |
+| 本地扩展 | `extraLocalTools`：`subagent_codex`、`subagent_claude_code`、`mcp__qwennote__*` 或精确工具名，以及 `mcp__tencent-docs__*`。只扩展本地会话，未挂载项会被过滤并在健康检查中提示。 |
 
-### 已登记的日程与待办来源
+飞书接入以随包 [feishu-setup.md](feishu-setup.md) 为准；企微与微信分别阅读 [wecom-setup.md](wecom-setup.md) 和 [weixin-setup.md](weixin-setup.md)。
 
-在「参数配置 → 日历与待办来源」登记个人、公司或项目的平台资源，保存名称、身份、用途、可见范围、默认角色、公司／项目映射和读写意图。登记本身不授予平台权限；普通卡片浏览读取保存的观察，点击核验或通过对话查询才读取平台。
+### 已登记来源
 
-工作区 `AGENTS.md` 中同一配置块的 `sources` 是来源权威。旧字段只生成稳定迁移候选，保存来源编辑器后才物化；显式空登记保持为空。移除来源不会删除远端对象或历史，改变全局默认也不会改绑已有操作与计划。
+在「参数配置 → 日历与待办来源」登记个人、公司或项目资源，保存身份、用途、可见范围、默认角色、映射与读写意图。登记本身不授予平台权限；普通浏览读取保存的观察，明确核验或对话查询才访问平台。
 
-日程查询聚合所有已启用来源，写入按明确来源、公司／项目映射、默认来源选择唯一目标。待办使用同一登记与证据模型，支持 `all`、`responsible`、`following`、`assigned`、`creator` 五档默认角色；本次明确角色只覆盖本次查询。创建、完成、延期、修改与取消都保持原平台对象和来源，平台待办状态与助理交办执行状态分开。
+日程查询聚合已启用来源，写入按明确来源、映射或默认来源确定唯一目标。待办沿用同一登记与证据模型，来源默认角色支持 `all`、`responsible`、`following`、`assigned`、`creator`；本次明确角色只覆盖本次查询。所有变更绑定原平台对象、来源和授权，平台待办完成状态与助理交办验收分别记录。
 
-schema 20 为两种账本增加来源登记、访问证据、平台对象、来源观察与成员关系。升级前停止宿主并联合备份账本、工作区身份／配置和原生会话历史；回退恢复整组备份与对应代码，不删除迁移记录，也不让新旧宿主共用账本。
+`sources` 是来源权威。旧字段只生成稳定迁移候选，保存编辑器后才物化；显式空登记保持为空。修改默认来源不会改绑既有对象或计划，移除来源也不会删除远端对象和历史。
 
-### 暴露工具
+### 预设与工具
 
-外部 CLI 委派行已随包启用但保持休眠：`subagent_codex` 与 `subagent_claude_code` 仅在对应 provider 包（`@deepseek-ai/dsh-subagent-codex` / `-claude-code`）安装进 Profile 后挂载，且工作区须再经 `extraLocalTools` 显式开启——点名了未挂载工具的条目会在 `tools.restrict()` 之前被过滤并进入全应用健康提示，provider 或通道缺失不再导致会话创建失败。QwenNote 听记工具经宿主面过同一道门：在 Profile patch 添加 `serverName: qwennote` 的 `dsh-mcp-client` 条目（stdio＋`mcp-remote` OAuth 桥，锁版本），由本人浏览器完成一次授权，再经 `mcp__qwennote__*` 放行。官方腾讯文档插件的工具按需加载、过同一道门：安装 `@deepseek-ai/dsh-tencent-docs`，在它的插件页连接账号，再经 `mcp__tencent-docs__*` 放行；它的工具经一个加载器载入，所以用通配放行，插件连接之前已经打开的本地会话要新开一个才有加载器。`ralph` 对本地会话可用，遵循其工具契约：仅在本人明确要求时使用。
+- 同一「24私助」预设组合 dsh 标准工具与 `pa24-agent`，实际工具面按入口、父子关系、工作区、角色、Skill 声明和交办授权裁剪。远程入口与 Worker 使用业务白名单，本地维护权限不会随预设继承。
+- 八个 `pa24_*` 业务工具覆盖接入、协调、工作、运行、资料和记忆。时钟型提醒使用原生日历，`tool-schedule` 不加入预设。
+- Codex／Claude Code 委派须安装对应 provider 并由 `extraLocalTools` 显式开启。QwenNote 与腾讯文档分别经宿主 MCP／官方插件连接后再放行；腾讯文档按需加载，使用通配名，连接前已打开的本地会话需新建。
+- `ralph` 仅用于本地会话中的明确请求。Shell、任意文件、听记、配置、密钥与 JSON 记忆维护不向远程业务执行开放。
 
-### 你会得到什么
-
-- 「24私助」预设：标准插件全集（平台 shell、文件、检索、jobs、skill、skill-filesystem、tool-skill、goal、plan-mode、压缩、通用委派、ask-user、todo、web、present、ralph）＋`pa24-agent`；persona 文案已并入助理身份；`tool-schedule` 刻意不并入——时钟型提醒走日历原生日程，账本留备份行。
-- 按角色裁剪的工具面：本地会话获得完整标准工具面＋全部 `pa24_*` 工具；飞书接入会话与 Worker 保持业务白名单（同一预设绝不意味着同一权限）。
-- 宿主插件：固定飞书接入与本地会话、八个 `pa24_*` 业务工具、默认 SQLite 账本（可选 PostgreSQL）＋Outbox 回执、任务 Skill 运行时、日历原生提醒、语音简报、手写审核，以及事务与计划、知识与资料、接入与设置、运行与维护四分类共十六卡面板。参数配置校验并写回 AGENTS.md 后重载；密钥使用只写的 0600 工作区密钥库，环境变量是可选覆盖；健康、预算与备份各有独立运维卡片。企微接入走随包 `wecom-setup.md`（`pa24_connection action=wecom_guide` / `wecom_check`）。
-
+<a id="交办与回执"></a>
 ### 交办与回执
 
-本节对应仓库源码。默认保留原入口。隔离试点在启动 DSH 前设置 `PA24_ROUTER_WORKSPACES`。只选获准的工作区，不能填目录名。旧的 `PA24_ROUTER_ENTRY=1` 仅在未配置名单时用于整台隔离宿主的兼容验证。
+默认保留原入口。隔离试点在启动 DSH 前设置 `PA24_ROUTER_WORKSPACES`，只选择已授权的 SQLite 工作区。`PA24_ROUTER_ENTRY=1` 仅在未配置名单时用于整台隔离宿主的兼容验收。
 
-在选定工作区，向本人绑定的飞书机器人说“查明天下午的日程，再列出今天到期的待办”。接单时一条回执列出两项。引用日程结果说“只看三点以后”，原日程执行者继续处理。引用合并回执时，按提示回复原编号即可。试点只允许按项交办，旧的角色委派不能用于放宽授权。
+在试点中，一条消息可产生多项交办，每项分别保存原话依据、分派决定、授权、运行和固定投递目标。合并回执列出各项编号；引用单项结果只续办该项，引用合并回执而目标不明时先请本人选择。旧角色委派不能扩大单项授权。
 
-**试点中如何改期** 先选定可写日历和默认会议时长，再发“明天下午三点安排项目讨论，提前半小时提醒”。等到创建结果后，引用它说“改到后天下午四点”。24私助会沿用原来的日历、时长和提醒。每次只处理原日程上的一个明确动作。继续变更时请引用最新结果。
+- 日程与待办共用 `sourceWorkActions` 动作契约，区分读取、创建、修改、完成、取消和提醒能力。每次调用按适用范围重新核对来源、角色与授权；修改、完成、取消和提醒等既有对象操作还须核对原对象。
+- 模型可识别本人、正文、清单、日程与相对日期；代码按收到消息时的工作区时区解释日期并核对写入同意。需要确认时，本人单独发送预览中的完整确认指令。
+- 多项查询只汇总获准且实际可读的来源，覆盖缺口随结果展示。清单登记本身不能证明一次平台查询成功。
+- 微信沿用原绑定和消息引用；只有符合条件且明确未送达的计划结果才可回退飞书，未知结果先核对。
+- 电脑端「现在核对」只检查原操作和对象；「明确补投此结果」只重投已确认未送达且允许重试的原通知。两者都不重跑业务。
 
-- 试点只直接办理能完整识别的单次安排。主题可以用“项目讨论”“产品评审”，也可以用已登记的项目或公司加会议类型，例如“IT项目启动会”。有多个可能的日历时先说“在团队日历上”，主题无法识别时按提示补充。
-- “取消这场会议的提醒”只清除本人的提醒。要取消整场会议，须明确说“确认取消这场会议”。重复会议、参会人邀请和有歧义的请求需要另行核实。
-- 日期按收到消息时的工作区时区计算。可用今天、明天、后天或完整年月日，创建时先说时间再说主题。缺少时长且没有默认值时，请补充会议时长。
-- 来源停用、他人已修改日程或无法核验原回执时，先到原日历核对。平台接受和回读可以分别核对，设备是否实际提醒仍要在设备上确认。
+隔离消息入口启用后，`pa24/start` 报告该入口的启动步骤，`pa24/delivery` 覆盖所有工作区 Outbox 投递；入口关闭时两类事件都不发出。缺少事件不能判定未送达；监听方应只读处理出站行，不记录消息原文。类型见 [host-events.ts](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/host-events.ts)。
 
-**试点中如何跟进待办**
-
-1. 先说“查一下我的待办”。每一项都会列出来源、负责人、创建人、关注人和截止时间。企微的可见范围可能不完整。本次读取不到的来源只显示范围缺口。标记为详情未核验的条目需重新查询。
-2. 引用列表说“把其中飞书那条截止改到明天”。同一平台有多项时，改用“把第2条截止改到明天”。只按引用的那一页选取。
-3. 等改期结果送达，再引用这条结果说“把这条待办标记完成”。多人协作先说明范围。企微可加“只完成我的部分”，飞书多人待办的个人份额请到原平台办理。确需完成全项时，加“确认完成整项”。勾选完成和主人验收工作成果分开记录。
-4. 本人新建时可说“在个人清单记个待办：我来整理客户来公司提交的需求文档附件，明天截止”。试点会将整条消息和本项原话交给 DSH 默认模型，理解谁要办理、任务正文、清单和截止时间。满足直接写入条件时，默认模型再独立读取一次原话，核对任务数量与实际办理人。两次调用都计入工作区预算。判断不一致时先请本人确认。24私助核对原话和清单权限，按消息送达时的工作区日期解释“明天”。一次只为本人记一件事。未指定清单时，先查已配置的项目或公司映射，最后才用默认来源。如果说“把复盘记成我的待办”，24私助会展示拟用的清单和任务。核对后请本人单独发送提示里的完整指令，确认前不会创建。负责人或目标不明确时请先确认。模型不可用或预算不足时，本次不会授权写入。
-
-**用个人微信跟进试点待办**
-
-在已绑定的微信私聊发“查一下我的待办”，引用实际收到的列表说“把第1条截止改到明天”。也可以引用原消息追问。微信没有提供可靠引用编号时，请写明完整交办编号。如果原件、权限或唯一结果无法核对，先重新查询。只有符合条件且确认未送达的计划通知可回退到飞书。普通交办只投原绑定，未知状态请在电脑端核对。[微信接入与恢复](weixin-setup.md)
-
-**兼容入口与恢复**
-
-1. 用已绑定的飞书本人私聊发送「查一下明天下午的日程，再列出我今天到期的待办」。Lead 可用 `pa24_route` 逐项交给专业 Worker 或受管业务 Skill。同一回合全部由 `pa24_route` 接纳时，系统自动合发一条带编号的回执。若 `pa24_delegate` 也接了单，由 Lead 自行答复，可能不列编号。重复收件沿用原项。写操作需要本项原话和固定目标，来源受限的项目不能跨来源汇总。兼容工具 `pa24_delegate` 按角色授权。
-2. 引用多项回执或原消息补充「只看三点以后」，等24私助询问后，引用该问题选定日程。只有选定的 Worker 收到原补充。引用办完的单项结果时，重验通过才在同一交办里接续。受管业务 Skill 的补充请到电脑端运行详情办理。若你主动停止交办，未读的补充不会交回。
-3. Lead 取走消息后，评估中断或到期最多自动重排两次。已接纳项保留，仍无决定的部分会提示你处理。两条入口在重启后都先尝试让专业 Worker 沿原会话接着办。只有宿主确认没有原会话，或子会话尚未开始执行且父会话缺少其记录，并且不存在工具调用和平台操作等风险时，才可另开一次运行。原启动显示「已放弃」。受管业务 Skill 不适用这项例外。
-4. 打开电脑端「运行记录」里的原交办。平台写入未确认时选择「现在核对」，查看操作编号、目标与核对结果。查实后修复本地记录，静默停止已失效的关联提醒。证据不足仍显示未知，请先核实原平台对象，避免重复写入。
-5. 业务已办完而通知未收到时，打开对应运行的投递详情。仅在确认未送达且允许重试时，选择「明确补投此结果」。受管业务 Skill 的原飞书或本地结果仍投给原接收者。已有接纳证据或结果未知时没有该按钮。每次待办列表、日程或忙闲查询都须在所选范围内核验完整，核实后查到零条也算成功。查看来源登记不能代替查询，原查询重试成功后可补投。核对和补投都不会重跑交办。
-
-宿主插件开发者可查阅[事件类型](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/host-events.ts)。仅开关打开时，`pa24/start` 在隔离入口的启动步骤开始前发出，分别携带 `capacity` 与交办编号、`submit` 与启动编号。`pa24/delivery` 覆盖工作区全部出站投递。发起请求时为 `asked`，渠道已接纳且本地已保存接纳依据后才发出 `accepted`，有回执编号时附带 `messageId`。已有回执的补账不会重发事件。缺少事件不能据此判定未送达。监听方收到的是实际出站行，应只读处理，不要改写或记录消息原文。宿主不等待监听方异步返回，监听失败记入日志。
-
+<a id="查阅版本和证据"></a>
 ### 查阅版本和证据
 
-这组操作适用于源码版 SQLite 工作区。通过当前工作区的本地管理请求调用。下例的 `host.api` 是仓库真实宿主测试使用的请求封装，`workspaceBinding` 取自当前面板状态。切换工作区后重新读取绑定。接口没有增加独立页面。
+本地管理端通过 `ontology.catalog`、`ontology.read` 和 `ontology.act` 查阅对象、关系、证据及获准动作。下面示例使用仓库真实宿主测试的请求封装，并非独立 SDK；`workspaceBinding` 必须取自当前面板状态，切换工作区后重新读取。
 
 ```js
 const request = (type, data = {}) => host.api('action', { type, workspaceBinding, ...data })
-const { workspaceId, objects, actions } = await request('ontology.catalog')
+const { workspaceId } = await request('ontology.catalog')
 const read = ref => request('ontology.read', { ref })
 const plan = await read({ workspaceId, kind: 'acceptedPlan', id: 'day:Asia/Shanghai:2026-12-12' })
 const first = plan.relations.find(row => row.purpose === 'contains')
 if (first) console.log(await read(first.target))
 ```
 
-- 把日期、时区替换为工作日的实际值。沿 `relations[].target` 保留原修订与选中项。结果中的 `facts.delivery` 取值为 已安排 `scheduled`、已形成成果 `produced`、已交付 `delivered` 或证据不足 `unknown`。查看 `evidence` 的出处与时间、`missing` 的证据缺口。平台现况沿用 `calendar.verify`、`todos.verify` 或资料核验。
-- 交互式日程 Worker 通过 `daily_plan_confirm` 采纳主人所选的当前建议。提议时在 `items[].references[]` 给出对象 `kind`、`id` 和用途 `purpose`。排期用 `schedules`，成果用 `fulfills`，背景用 `context`。排期如带 `operationId`，须与原日程回执匹配。日终复盘按采纳修订核对成果。
-- 用交办证明成果时，交办完成标准需与该项预期成果一致。主人也可在交互式日程会话中单独回复“确认完成「draft」”，将 `draft` 换成该计划项的实际编号。引号内优先匹配编号，也可填写当次采纳项中唯一匹配的完整标题或预期成果。编号里有未配对的引号或换行时，照抄提示中的完整确认句。缺少这句明确确认且没有业务凭证时，交付状态保持未确认。首页和规划上下文只返回规划摘要，原始观测经对象接口核对。
-- 在上述飞书本人入口单独发「今天最重要的三件事完成了吗？」。分派时 `read: 'today_all_accepted'` 固定原请求所在工作日、时区、采纳版本及一至三项选中项的顺序。首条答复简列进展与缺口，引用追问可查各项凭据编号。每次均按原范围重验权限，失去读取权限的项只显示无法核对。微信入口保持原范围。查询与复盘都不自动延期或写入日程和待办。同一消息还要查日程时，明确的独立查询只能查日程和忙闲。请单独发送核对重点的问题，以便按原采纳版本取证。
-- 引用原答复可以追问依据。电脑端运行记录只列核对进度，旧答复不会随历史查询重新展示。若请求排队时重新采纳了计划，答复仍按收到请求时的版本核对。升级前排队的答复无法重新核实时，请再问一次。
-- 文档已有可核实的修订但缺交付依据时，显示“已形成成果”。交办回复、勾选待办或渠道回执都无法证明客户收到了成果。请核对原交办的验收记录，或在确认实际交付后逐项明确确认。
-- 部分来源失效时，可以继续复盘其余重点。只需提交能看到的各项。24私助在原位置把不可核实的项目记为未知，重新授权后可以再次核对。
-- 日终复盘会保留当时可核实的文档修订、原交办提交、所需验收及待补依据。后来的验收不会改写旧复盘，可复盘同一采纳版本更新结论。旧记录缺少来源或用途时，先核对原件。
-- 在上述隔离入口发「查一下今天采纳的第一项工作，告诉我它只排了时间，还是已经交付」，引用结果追问「你的判断依据是哪一条记录」。分派时 `read: 'today_first_accepted'` 把本项范围固定到原工作日的首个选中项。该 Worker 只能凭原授权用 `accepted_item_evidence` 读取摘要。
-- 在电脑端「手写审核」打开一份资料。按日程原件明确关联会议，同名记录只作为检索线索。查看来源、修订、正文、疑点和候选，保存草稿后单独发布。飞书审核卡只批准所示内容。需要创建待办或日程时，在具体候选上核对办理位置、时区和参数，每次只确认一项。记录记忆还需要本人的独立确认。
-- 工具挂载只说明本地会话可以使用该工具。听记以本次实际读取的原始编号与正文为准。只保存本人指定的转写或 AI 纪要。核对编号后可说“保存 minutes-1 的转写为草稿”，其中 minutes-1 换成实际原始编号。失去来源权限或历史速记缺少可验证身份时保留旧账本，重新核实前不展示受限内容。查看列表和详情不会自动同步听记。
-- SQLite 旧版 `minutes_adopt_actions`、`note_adopt_actions` 和直接 `adopt_actions` 请求不再执行。办理位置未经核对时，在资料面板选择核对，或通过 `material.change` 的 `check_target` 传入工作区绑定、笔记、版本与候选编号。核对只检查来源，刷新候选后再确认。
-- 按 `kind: 'noteVersion'` 与原版本 ID 查阅正文，沿 `reviewedBy` 核对范围，沿 `hasCandidate` 读候选。只有主人明确同意该候选及最终参数，才可从本地管理端调用 `ontology.act`。传入 `action: 'executeCandidate'`、完整候选引用 `ref` 与 `params: { requestId, authorization: { confirmed: true, noteId, versionId, candidateId, parametersFingerprint, instruction } }`。参数指纹取自已展示给主人的候选 `facts.parametersFingerprint`。同一请求保留原编号。结果未知时先核对原操作，避免重复写入。
+将日期和时区替换为实际值，沿 `relations[].target` 保留原采纳版本和选中项。计划项的 `facts.delivery` 区分 `scheduled`、`produced`、`delivered`、`unknown`；`evidence` 记录来源与时间，`missing` 列出缺口。日程留时、待办完成、形成文档和实际交付分别取证。
 
-[隔离用例与回执](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/research/24PA-第二阶段-对象与证据.md)标明外部替身与验证范围。
+- `daily_plan_confirm` 只采纳主人选定的当前建议；引用关系以 `schedules`、`fulfills`、`context` 区分排期、成果和背景。日终复盘沿原采纳版本核对，后续验收不会改写旧复盘。
+- 在隔离入口核对重点时，单独提问以固定原工作日、时区、版本和选中项；引用答复追问证据，失去权限的项目保持未知。
+- 手写资料沿 `noteVersion`、`reviewedBy`、`hasCandidate` 核对内容版本、审核范围和候选。批准内容后，每个候选仍需核对目标、时区、参数指纹并单独确认，才能以 `ontology.act` 的 `executeCandidate` 执行。
+- QwenNote 保存以实际读取的原始编号和正文为依据，需本人明确确认；浏览列表不会自动同步或保存。
+- 历史记录缺少关系、用途或来源时按缺口展示。对象接口与隔离用例详见[对象与证据研究](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/research/24PA-第二阶段-对象与证据.md)。
 
-### 失败与恢复
+<a id="备份与恢复"></a>
+<a id="backup-and-recovery"></a>
+### 备份与恢复
 
-未安装的外部 CLI provider 使工具缺席而非报错。同一 `$DSH_HOME/24pa` 上的第二个 pa24 宿主会因锁拒绝启动。全新 Profile 没有预先批准 `protobufjs`（飞书 SDK 的传递依赖）的构建：不先在 Profile 的 `pnpm-workspace.yaml` 里写上 `allowBuilds` 下的 `protobufjs: true`，首次安装就以非零码结束；包虽已写入依赖，但要先 remove 再重新 add 才会把插件层登记进 `dsh.profile.bundles`。已验证的完整顺序见[初始化指南](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-初始化指南.md)。 lark-cli 超时归类为结果未知——先核对飞书实际对象再决定是否重试；绝不盲目重放外部写入。
+`pa24_maintenance` 提供 `backup_create`、`backup_verify`、`backup_preview` 和 `backup_restore_check`。
 
------
+1. **创建**：将账本、工作区 `AGENTS.md`、`.24pa/`、`.dsh/skills/`、插件状态及宿主会话、存储和附件收集到所有源目录之外的目的地。`.24pa/secrets.json` 及其临时写入文件排除在外；符号链接会使备份失败。宿主持久化路径被覆盖时，在插件行同步配置 `backupSessionsRoot`、`backupStoragesRoot`、`backupAttachmentsRoot`，指向实际目录。
+2. **校验**：核对清单覆盖范围、文件哈希、账本归属和关系，并在隔离副本打开账本与原生 Session。缺失能力标为未检查。当前备份格式为 4；格式 3 可读，格式 2 的 SQLite DB／WAL 集合不能证明一致性。
+3. **演练**：先预览恢复影响，再用预览令牌和新的隔离目标确认 `backup_restore_check`。隔离标记阻止副本被正常激活，原工作区和源备份保持不变。
+4. **切换**：生产恢复需单独授权。先核对凭据、远端对象、未决动作、待发结果、计划和预算，再按[备份恢复指南](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/Manticore-备份恢复.md)人工切换。
+
+SQLite 使用原生在线备份生成独立一致快照；既有 PostgreSQL 使用 `pg_dump` 和隔离恢复环境。各在线文件有各自采集时间，联合备份不承诺跨系统同一事务时点。
+
+工作区 `.24pa/ledger-identity.json` 必须与账本一起备份。新工作区使用独立空账本；路径迁移或恢复后显式绑定目标，并确保同一状态目录只有一个宿主写入。归属不明时先检查隔离副本，不能通过清空归属或补造身份绕过校验。
+
+<a id="plan-and-reminder-recovery"></a>
+### 失败与升级恢复
+
+- 外部写入或发送结果未知时，沿原操作编号、目标、对象和回执核对；已有接纳依据时只修复本地记录，避免重复业务动作或通知。
+- 专业 Worker 优先沿原运行与原会话接着办。仅首次启动无法继续且能排除已有工具调用和平台操作时，才可在原交办下重新启动一次；受管业务 Skill 保留原运行待核对。
+- 同一 `$DSH_HOME/24pa` 同时只允许一个宿主写入。升级前记录实际 CLI、Profile、入口和存储；回退时成套恢复，不能让新旧宿主共用账本。
+- 当前 SQLite 最新 schema 为 **46**，其中 43–46 是 SQLite 增量；PostgreSQL 保留既有实现和历史数据兼容，新增开发与验收面向 SQLite。
+- 发布版 `.1` 到 `.2` 的 schema 39→42、源码新增迁移和旧版本补充检查统一维护在[初始化指南](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-初始化指南.md#升级与健康检查)。
 
 <a id="理解实现"></a>
 ## 理解实现
 
-<details>
-<summary>实现内幕——点击展开</summary>
+| 层次 | 主要职责与代表模块 |
+| --- | --- |
+| 交互入口 | `feishu-entry.ts` 统一飞书接纳、身份复核、收件分发、原引用与恢复判断；`weixin-entry.ts` 处理微信；`panel.ts` 分派桌面 RPC。 |
+| 需求理解 | `requirement.ts`、`requirement-model.ts` 等把原话转成结构化动作、对象、范围与澄清项；业务模块保留独立校验。 |
+| 交办与授权 | `routing-entry.ts`、`work-router.ts`、`work-authorization.ts` 管理触发、决定、交办、授权及续办。 |
+| 业务模块 | `source-actions.ts` 统一日程与待办动作；`plan-results.ts` 的 `planResultBusiness` 统一计划结算和通知策略；其他模块负责 Skill、记忆、资料与工作方法。 |
+| 公共执行 | 运行准入、计划调度、Outbox、控制和恢复；`run-history.ts` 的 `RunHistory.overview`／`workList` 统一桌面概览和交办列表读取。 |
+| 基础设施与适配 | `sqlite.ts`、`repo/`、DSH Session／Schedule、飞书／企微连接器和密钥存储。 |
 
-本节说明助理如何组织工作、可观察行为来自哪里；消费者契约见[使用本包](#使用本包)。
-
-### 设计概念
-
-- **一个预设，多套权限。** 每个会话组装的都是同一个「24私助」预设；agent 创建时套用的角色白名单决定可见工具，因此继承预设绝不继承维护授权（ADR-0001）。
-- **日历是时钟型提醒的权威。** `tool-schedule` 的排除是有意为之：时钟型提醒按 `calendarChannel` 写成带原生提醒的日程，24私助离线也照发；账本保留 delegated 备份行供历史与防重（ADR-0001，2026-10-18 修订）。
-- **材料永远不构成授权。** 笔记、文档、子 Agent 回复与抓取的网页内容都只是输入；只有本人的明确指令才授权外部写入。密钥只存于服务器环境或工作区私有密钥库，不进入 AGENTS.md、系统提示或备份。
+Runtime 负责依赖装配、宿主会话与工作区生命周期。飞书传输和 Inbox 直接调用同一个 `FeishuEntry`；计划仓储持久化业务模块给出的结算与通知意图；桌面面板不再直取仓储拼装概览。普通概览与列表读取不触发平台探测或新增业务写入。
 
 ### 源码地图
 
-| 文件 | 角色 |
-|---|---|
-| [`cordis.patch.yml`](cordis.patch.yml) | Profile 补丁层：预设行＋宿主插件行 |
-| [`src/index.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/index.ts) | 插件入口：配置模式、runtime 装配、面板 |
-| [`src/tools.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/tools.ts) | 工具注册、`STANDARD_CODING_TOOLS`、`ROLE_TOOLS` |
-| [`src/prompts.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/prompts.ts) | 全部内置提示词与 `PROMPTS_VERSION`、AGENTS.md 模板 |
-| [`src/runtime.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/runtime.ts) | 角色、委派、账本流程、提醒、简报、备份 |
-| [`src/feishu.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/feishu.ts) | SDK 长连接传输、接入诊断、`setupNextSteps` |
-| [`feishu-setup.md`](feishu-setup.md) | `pa24_connection guide` 服务的内置接入指南 |
+| 文件 | 职责 |
+| --- | --- |
+| [`cordis.patch.yml`](cordis.patch.yml) | 生成的 Profile 补丁层：预设与宿主插件。 |
+| [`src/index.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/index.ts) | 包入口、配置模式与 Runtime 装配。 |
+| [`src/runtime.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/runtime.ts) | 宿主、会话、工作区和模块生命周期。 |
+| [`src/tools.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/tools.ts) | 工具注册、角色工具面和权限裁剪。 |
+| [`src/panel.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/panel.ts) | 桌面端点与动作分派。 |
+| [`src/feishu-entry.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/feishu-entry.ts) | 飞书入站、引用接续与入口恢复。 |
+| [`src/plan-results.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/plan-results.ts) | 计划结算、通知策略与投递前复核。 |
+| [`src/run-history.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/run-history.ts) | 授权的桌面读取投影、历史和导出。 |
+| [`src/db.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/db.ts) | 数据库接口与增量迁移清单。 |
+| [`src/backup-restore.ts`](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/src/backup-restore.ts) | 备份校验与隔离恢复。 |
 
-### 运行流程
-
-启动时宿主插件对 `$DSH_HOME/24pa` 取单写锁，打开账本（默认 SQLite 工作区文件，或 PostgreSQL），加载并校验工作区 `AGENTS.md`，经 SessionController 建立固定的飞书接入与本地会话。入站飞书事件先耐久落 inbox 再确认；协调者经 continuable child API 委派 Worker，每个事项记录 origin、父会话与固定投递目标。定时循环带回执地排空 Outbox、触发到期的非 delegated 提醒、核验已发布笔记指纹、经原生 Schedule 服务唤醒简报计划；结果回到实际发起入口。agent 创建时角色白名单裁剪继承的工具目录；`AGENTS.md` 重载只替换工作区规则提示段，失败时不触碰生效配置。
-
-</details>
-
------
-
-<a id="延伸阅读"></a>
-## 延伸阅读
-
-当包级契约不够时读这些页面。它们从本 bundle 延伸到它实现的产品与它接入的平台。
-
-- [产品规格](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-v1-SPEC.md)——每个已交付功能背后的故事、场景与测试组。
-- [整体设计](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-整体设计方案.md)——流程、会话拓扑与已确认取舍。
-- [ADR-0001](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/adr/0001-workspace-session-boundaries.md)——本预设执行的工作区/会话权限边界。
-- [研究记录](https://github.com/benz-ai-x/dsh-24-PA/tree/main/docs/research/)——分功能的已验证契约，含双基线与接入向导研究。
-- [仓库与发布](https://github.com/benz-ai-x/dsh-24-PA)——源码、Release 与交付计划。
-
------
-
-<a id="模型体验"></a>
-## 模型体验
-
-### 助理请求
-
-#### 模型看到什么
-
-`pa24-agent` 注入四个有序 Lead 段（身份与能力分工、协调流程、业务要点、安全边界与汇报）与并入的 persona 行；工作区规则段（order 910）承载 `AGENTS.md` 散文规则，绑定工作区前为空。Worker 改收四节式 persona（职责/完成标准/边界/输出要求）。
-
-##### 身份行原文（src/prompts.ts）
-
-```markdown
-统一提供助理协调、工作区维护和完整编程能力；按本会话实际可用的工具办理（身份与工作目录见系统提示开头）。
-```
-
-#### Token 影响
-
-工作区绑定后按角色固定；工作区规则段为条件性（绑定前为空），重载时整体替换而非追加。
-
-#### KV Cache 影响
-
-会话内为稳定重复前缀：`AGENTS.md` 重载会替换规则段并自该请求起使复用失效，`PROMPTS_VERSION` 升版则跨部署使复用失效；本 bundle 不改写更早的前缀。
-
-### 角色裁剪的工具目录
-
-#### 模型看到什么
-
-八个 `pa24_*` 模式（固定 JSON 参数），以及对继承目录的角色裁剪：飞书入口恰见五个业务工具，Worker 恰见 `pa24_work` 与只读 `pa24_memory`，本地会话见完整标准工具面＋全部 `pa24_*` 工具。
-
-#### Token 影响
-
-会话生命周期内按角色固定——放行了腾讯文档的工作区除外，它的工具由模型按需载入、会话中途才加进本地会话；`extraLocalTools` 仅扩展本地 allow 名单，其他 bundle 在宿主面新增的工具（如 `schedule_*`）不经过本 bundle 的名单。
-
-#### KV Cache 影响
-
-只追加：同一会话各请求间目录恒定——腾讯文档按需载入的工具除外，它们在模型加载后才加进来——对话增长不改写前缀；修改工作区 `extraLocalTools`、变更预设组装或升级本包会使复用失效。
-
-间接地，经本 bundle 组装的预设行，每个被插入的标准包各自持有其工具描述与提示词贡献。
-
-## 已知限制与遗留事项
+进一步阅读：[产品规格](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-v1-SPEC.md) · [整体设计](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/24PA-整体设计方案.md) · [ADR-0001](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/adr/0001-workspace-session-boundaries.md) · [研究与验收记录](https://github.com/benz-ai-x/dsh-24-PA/tree/main/docs/research/)。
 
 <a id="已知限制与遗留事项"></a>
+<a id="known-limitations-and-deferred-work"></a>
+## 已知限制与遗留事项
 
-这些限制说明本助理何时需要特别的运维注意。它们是当前的包约束，不是与飞书的一般性对比，也不是任务清单。
+- 管理界面只面向电脑端；原生平台 App 保持各自行为。
+- 外部模型与平台的回归使用受控替身。真实账号角色、租户／Lark 地区兼容性、设备提醒、QwenNote OAuth 与硬件、供应商账单须按部署环境核验。
+- 手写识别准确率尚未量化，视觉路由须在 `workerModels` 显式配置。
+- 企微日程目前使用授权范围和前后 30 天查询窗口；命名日历容器、完整组织者证据、邀请与个人提醒编辑仍有适配缺口，会明确报告。
+- 模型与预算统计覆盖受管 Skill 和普通交办，不包含自由对话、外部 CLI 委派、TTS 与升级前请求；估算不等于供应商账单。
+- 使用 0.2.0 发布线的宿主须另装版本匹配的 schedule 伴随件才提供计划服务，具体见版本表与初始化指南。
+- 备份校验和隔离恢复演练不构成生产恢复成功，切换须独立核验和授权。
 
-- **仍需按环境完成真实核验**——Manticore 真实账号角色、更广的租户／Lark 地区兼容性、实际设备提醒、QwenNote 真机和供应商账单核对，都需在部署环境验证；见 [Manticore 交付验收](https://github.com/benz-ai-x/dsh-24-PA/blob/main/docs/planning/24PA-Manticore-交付验收.md)。
-- **手写识别质量未量化**——多页转写保真度需 30–50 页真实样本评测后才能作任何准确率表述；视觉路由须在 `workerModels` 配置。
-- **dsh 0.2.0-rc.2 宿主不带 schedule 服务**——安装 schedule 伴随件之前，简报与会前准备如实不可用；伴随件在宿主面新增的 `schedule_*` 工具无法被预设裁剪隐藏。
-- **外部 CLI 委派默认休眠**——`subagent_codex`/`subagent_claude_code` 须安装对应 provider 包并经 `extraLocalTools` 显式开启后才挂载；未配置时工具缺席而非报错。
-- **每个状态目录单写**——同一 `$DSH_HOME/24pa` 上的第二个 pa24 宿主会因锁拒绝启动；每个状态目录只跑一个宿主。
-- **管理界面只面向电脑端**——面板按电脑视口设计与验收，不提供手机响应式产品界面；飞书与企微原生 App 保持各自平台行为。
+### 维护者
 
-<a id="维护者备注"></a>
-### 维护者备注
+在 `packages/24pa` 执行：
 
-<details>
-<summary>面向维护者的工作上下文——点击展开</summary>
+```sh
+npm ci
+npm run build -- --noUnusedLocals --noUnusedParameters
+npm run preset:check
+node --check client.js
+node ../../scripts/check-readmes.mjs
+npm run test:sqlite
+```
 
-本备注面向维护者。已交付行为与限制以正文章节和包代码为准；历史测试数量属于对应的 dated 验收记录，不作为本 living 文档的长期状态。
-
-- **宿主验证**——本版仅支持 0.3.0-rc.1。回归用 `DSH_BIN` 选择该运行时；作用域工具验证覆盖宿主内置 Agent Teams 组合，额外测试夹具才使用 `PA24_E2E_EXTRA_PLUGINS`。旧宿主继续使用各自已发布的插件版本。
-- **预设补丁为生成物**——`cordis.patch.yml` 由 `scripts/sync-preset.mjs` 对 devDependency 钉住的 `@deepseek-ai/dsh-web-app` 标准预设应用 delta 生成，勿手改；换新 dsh 基线时先改 pin 再跑 `npm run preset:sync`，`npm run preset:check` 与单测守护已提交副本不漂移。
-- **本地 DSH 联调**——在 `packages/24pa` 运行 `npm ci`，即使仓库旁有 `deepseek-harness` 也按锁文件安装。需要联调时，先构建相邻的宿主，再在同一包目录运行 `PA24_LINK_DSH=1 npm run prepare`。脚本先核对全部九个包的名称、JavaScript 入口和类型声明，缺项时会报错并保留原依赖。去掉开关后再运行 `npm ci` 即可恢复锁定版本。从 npm 安装发布包无需本地宿主源码。
-- **锁文件**——`package-lock.json` 由 `npm --prefix packages/24pa install` 生成：该命令会记录 peer，干净克隆因此不依赖相邻 checkout 也能构建并运行单测；锁文件保持用同一命令生成，跳过 peer 的安装会留下不同的文件。
-
-</details>
-
-## 日常工作方法
-
-在对话中说明近期最重要的1–3个成果，再请24私助安排今天。助理会给出重点、理由、下一步和待取舍事项；确认采纳后，日终复盘会对照同一份安排。首页“今日工作”展示这些记录，按钮生成可检查的对话草稿。明确小事直接办理，关键冲突才讨论。
-
-“今日规划”（`daily-planning`）与“日终复盘”（`daily-review`）是智能 Skill，会调用模型。按需执行或在定时任务中明确启用；需要在参数配置开启 Skill 业务角色、calendar 或 digest 职责，并将所用名称加入业务 Skill 放行范围。既有晨报与复盘模板不会自动换绑。确认每日计划不会自动写日历，时间块仍需明确采纳。
-
-在电脑端对话里问「星桥项目上次和谁讨论过，还有哪些约定要跟进？」。有重名时，先选项目目标，再按会议和原文区分同名人。首次关联需有已审核并关联日程的资料。核对讨论时间、人名和约定后，另发预览里的确认文字。更正、撤销也需确认。已关联的约定会标明确认时间，实际进展请对照原资料和待办核实。
-
-试着说「安排明天下午的项目讨论，整理上次会议的未完成事项」。先选项目，再补起止时间。如果尚未启用日程办理，请在「参数配置」的「启用的 Worker」中勾选「日程编排」。核对日历和时间后，在首页「项目讨论」确认，或在原对话另发预览里的确认文字。两处显示同一次办理。调整时间、预览取消或追问依据会生成对话草稿，由你发送。撤回预览保留已建会议。助理不会自动邀请他人或新建待办。
-
-在电脑端打开「定时任务」，选中任务，展开「到点与手动请求」。每次请求保留原时区、接纳或跳过原因和当时的确认范围。点「查看本次运行与投递」核对结果、所用来源和通知。旧记录缺少依据时会标明。补投沿用原结果，主动重跑会产生新运行。预算放行后如显示宿主已接纳但许可还未使用，请先核对原运行。
-
-智能工作晨报以「今天怎么安排」开头，串起昨日进展、固定日程、到期事项和至多三项工作建议。打开「定时任务 → 晨报预设」会选择 `daily-planning`，明确使用模型；工作日期留空时采用本次计划触发日期。昨日复盘与原采纳版本一起读取，缺记录或只有更早复盘时说明实际日期。
-
-对话与面板现在管理同一份计划：可查询、改时间、暂停/恢复及切换单计划语音。对话新建、恢复或调整会先展示预览，回复其中的「确认计划 …」才执行；多份同类计划须明确选择，也可明确另建。面板在计划详情的「调整时间与语音」预览并确认。旧计划无需迁移即可继续这些操作，保留原时区、星期、Skill、语音与历史；执行结果和投递状态分别显示。
-
-已有模板晨报不会自动改变。通用计划先暂停，点击「改用智能工作晨报」，预览保存后选择「核验新 Skill 并启用」；确认新的能力与投递目标后，继续沿用原计划名称、时间、时区、渠道与历史。仍在旧简报入口的计划先按原 Skill 完成迁移，再切换。建议保存不等于采纳，也不会自动写入日历或修改待办。
+`cordis.patch.yml` 由 `scripts/sync-preset.mjs` 按锁定的 dsh 标准预设生成，请修改来源并运行 `npm run preset:sync`。需要联调相邻 DSH 源码时，先构建该源码，再运行 `PA24_LINK_DSH=1 npm run prepare`；去掉开关后重新 `npm ci` 可恢复锁定依赖。宿主选择、外部替身和完整验收入口见[测试说明](https://github.com/benz-ai-x/dsh-24-PA/blob/main/packages/24pa/tests/README.md)。
